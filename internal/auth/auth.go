@@ -87,7 +87,7 @@ func (s AuthStore) Load() ([]*Auth, error) {
 		// Bearer-only providers hold a long-lived API key and never refresh;
 		// the rest rotate tokens through a refresh_token. Custom providers
 		// carry their base URL and also authenticate with a bare key.
-		if a.RefreshToken == "" && !bearerOnlyProviders[a.Provider] && a.BaseURL == "" {
+		if a.RefreshToken == "" && refreshTokenProviders[a.Provider] {
 			return nil, fmt.Errorf("%s: an account has no refresh_token; run login again", s.Path)
 		}
 	}
@@ -107,6 +107,15 @@ var bearerOnlyProviders = map[string]bool{
 	"groq":       true,
 	"cloudflare": true,
 	"opencode":   true,
+}
+
+// refreshTokenProviders lists built-in providers whose credentials must be
+// refreshable. Unknown provider entries are retained so an unsupported or
+// future provider cannot prevent the configured providers from starting.
+var refreshTokenProviders = map[string]bool{
+	"antigravity": true,
+	"codex":       true,
+	"kiro":        true,
 }
 
 var storeMu sync.Mutex

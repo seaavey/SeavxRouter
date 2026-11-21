@@ -570,6 +570,8 @@ func groupAuths(auths []*auth.Auth) providerAccounts {
 	var accounts providerAccounts
 	for _, a := range auths {
 		switch a.Provider {
+		case "antigravity":
+			accounts.antigravity = append(accounts.antigravity, a)
 		case "codex":
 			accounts.codex = append(accounts.codex, a)
 		case "codebuddy":
@@ -596,7 +598,7 @@ func groupAuths(auths []*auth.Auth) providerAccounts {
 				accounts.custom[a.Provider] = append(accounts.custom[a.Provider], a)
 				continue
 			}
-			accounts.antigravity = append(accounts.antigravity, a)
+			slog.Warn("ignoring unsupported provider credential", "provider", a.Provider)
 		}
 	}
 	return accounts
