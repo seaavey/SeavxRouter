@@ -764,6 +764,36 @@ func TestQoderChatEndToEnd(t *testing.T) {
 	if machineID != wantMachine {
 		t.Fatalf("chat cosy-machineid = %q, want the token-bound %q", machineID, wantMachine)
 	}
+	if got, _ := body["session_id"].(string); got != qoderSessionID("qmodel_latest", []backend.ChatMessage{{Role: "user", Content: "hi there"}}) {
+		t.Fatalf("session_id = %q, want the conversation-derived id", got)
+	}
+}
+
+func TestQoderSessionIDSticky(t *testing.T) {
+	first := []backend.ChatMessage{{Role: "user", Content: "hi there"}}
+	grown := []backend.ChatMessage{
+		{Role: "user", Content: "hi there"},
+		{Role: "assistant", Content: "hello"},
+		{Role: "user", Content: "next question"},
+	}
+	id := qoderSessionID("qmodel_latest", first)
+	if got := qoderSessionID("qmodel_latest", grown); got != id {
+		t.Fatalf("session id should stay sticky as history grows: %q vs %q", got, id)
+	}
+	if got := qoderSessionID("qfmodel", grown); got == id {
+		t.Fatalf("session id must include the model, got %q both times", got)
+	}
+	if got := qoderSessionID("qmodel_latest", []backend.ChatMessage{{Role: "user", Content: "unrelated"}}); got == id {
+		t.Fatalf("distinct conversations must get distinct ids, got %q both times", got)
+	}
+	if len(id) != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' || id[14] != '4' {
+		t.Fatalf("session id %q is not a v4 UUID", id)
+	}
+
+	random := qoderSessionID("qmodel_latest", []backend.ChatMessage{{Role: "assistant", Content: "no user text"}})
+	if random == qoderSessionID("qmodel_latest", []backend.ChatMessage{{Role: "assistant", Content: "no user text"}}) {
+		t.Fatalf("no user text should fall back to a random id, got %q twice", random)
+	}
 }
 
 func TestQoderChatWithImages(t *testing.T) {

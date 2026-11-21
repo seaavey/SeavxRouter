@@ -1451,12 +1451,34 @@ func ptr[T any](v T) *T { return &v }
 
 type qoderChatPlan struct {
 	modelKey  string
+	sessionID string
 	messages  []qoderMessage
 	prompt    string
 	params    map[string]any
 	tools     []map[string]any
 	reasoning bool
 	vision    bool
+}
+
+// qoderSessionID derives a stable UUID from the model and the conversation's
+// first user message: a chat keeps the same session as its history grows, so
+// the upstream can reuse its implicit prompt cache across turns.
+func qoderSessionID(modelKey string, msgs []backend.ChatMessage) string {
+	h := sha256.New()
+	io.WriteString(h, "qoder-session\x00")
+	io.WriteString(h, modelKey)
+	for _, m := range msgs {
+		if m.Role == "user" && strings.TrimSpace(m.Content) != "" {
+			io.WriteString(h, "\x00")
+			io.WriteString(h, m.Content)
+			var b [16]byte
+			copy(b[:], h.Sum(nil))
+			b[6] = (b[6] & 0x0f) | 0x40
+			b[8] = (b[8] & 0x3f) | 0x80
+			return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+		}
+	}
+	return backend.UUID()
 }
 
 func qoderPlanChat(req *backend.ChatRequest, modelKey string, catalog *qoderCatalog, toolsEnabled bool) *qoderChatPlan {
@@ -1486,6 +1508,7 @@ func qoderPlanChat(req *backend.ChatRequest, modelKey string, catalog *qoderCata
 	}
 	return &qoderChatPlan{
 		modelKey:  modelKey,
+		sessionID: qoderSessionID(modelKey, req.Messages),
 		messages:  qoderBuildMessages(req.Messages, prompt, toolsEnabled),
 		prompt:    prompt,
 		params:    params,
@@ -1514,7 +1537,7 @@ func (p *qoderChatPlan) body(userType string) *qoderChatBody {
 			},
 			Text: qoderChatContextText{Type: "text", Text: p.prompt},
 		},
-		SessionID:      backend.UUID(),
+		SessionID:      p.sessionID,
 		Source:         1,
 		Version:        "3",
 		AliyunUserType: userType,
