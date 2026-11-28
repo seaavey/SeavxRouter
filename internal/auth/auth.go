@@ -109,6 +109,7 @@ var bearerOnlyProviders = map[string]bool{
 	"nvidia":     true,
 	"groq":       true,
 	"cloudflare": true,
+	"ccode":      true,
 	"opencode":   true,
 }
 

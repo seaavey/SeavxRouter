@@ -42,6 +42,13 @@ func anthropicHeaders(req *http.Request, a *auth.Auth) {
 	req.Header.Set("anthropic-version", AnthropicVersion)
 }
 
+// setUserAgent applies the engine's pinned client string, when one is set.
+func (e *Engine) setUserAgent(req *http.Request) {
+	if e.UserAgent != "" {
+		req.Header.Set("User-Agent", e.UserAgent)
+	}
+}
+
 type anthropicModelEntry struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
@@ -69,6 +76,7 @@ func (e *Engine) fetchAnthropicModels(ctx context.Context, a *auth.Auth) ([]back
 			return nil, err
 		}
 		anthropicHeaders(req, a)
+		e.setUserAgent(req)
 		req.Header.Set("Accept", "application/json")
 		resp, err := e.httpClient().Do(req)
 		if err != nil {
@@ -312,6 +320,7 @@ func (e *Engine) anthropicOnce(ctx context.Context, a *auth.Auth, model string, 
 		return nil, false, err
 	}
 	anthropicHeaders(req, a)
+	e.setUserAgent(req)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream, application/json")
 	resp, err := e.httpClient().Do(req)

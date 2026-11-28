@@ -4,7 +4,7 @@ import { faviconURL } from './favicon'
 const icons: Record<string, string> = {
   antigravity: 'ico', codex: 'ico', codebuddy: 'svg', qoder: 'svg',
   kiro: 'ico', verboo: 'ico', nvidia: 'ico', groq: 'ico',
-  cloudflare: 'ico', opencode: 'ico', caffeine: 'png', coarena: 'ico',
+  cloudflare: 'ico', ccode: 'svg', opencode: 'ico', caffeine: 'png', coarena: 'ico',
   lyber: 'png', respan: 'ico',
 }
 

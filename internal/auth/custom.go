@@ -11,7 +11,7 @@ import (
 // provider may not reuse one of these names.
 var BuiltinProviders = []string{
 	"antigravity", "codex", "codebuddy", "qoder", "kiro", "verboo",
-	"nvidia", "groq", "cloudflare", "opencode",
+	"nvidia", "groq", "cloudflare", "ccode", "opencode",
 }
 
 // customProviderNameRE constrains a custom provider's model prefix: it becomes

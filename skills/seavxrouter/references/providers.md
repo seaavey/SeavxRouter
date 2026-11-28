@@ -14,7 +14,13 @@ and prefixes for model IDs in `internal/multi`.
 | `nvidia` | API key (`nvapi-...`) | `seavxrouter login nvidia` | No |
 | `groq` | API key (`gsk_...`) | `seavxrouter login groq` | No |
 | `cloudflare` | API token + account ID | `seavxrouter login cloudflare` | No |
+| `ccode` | API key (`sk-...`) | `seavxrouter login ccode` | No |
 | `opencode` | None (local server) | `seavxrouter login opencode` | No |
+
+`ccode` sends `User-Agent: ccode/1.12.2` on every request: the gateway reserves
+its free tier for its own CLI and answers `403 plan_required` with an empty
+`/models` catalog to anything else. A free key therefore works through the
+router exactly as it does in the CCode app.
 
 Browser logins open automatically. API-key logins prompt on the terminal unless
 the matching environment variable is set (see

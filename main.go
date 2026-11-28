@@ -244,11 +244,11 @@ func main() {
 			err = engine.Login(ctx)
 		case "opencode":
 			err = opencode.Login(ctx, store, os.Stdout)
-		case "nvidia", "groq", "cloudflare":
+		case "nvidia", "groq", "cloudflare", "ccode":
 			p := upstream.Providers[loginProvider]
 			err = upstream.Login(ctx, p, store, os.Stdin, os.Stdout, "")
 		default:
-			slog.Error("unknown login provider (want antigravity, codex, codebuddy, qoder, kiro, verboo, nvidia, groq, cloudflare or opencode)", "provider", loginProvider)
+			slog.Error("unknown login provider (want antigravity, codex, codebuddy, qoder, kiro, verboo, nvidia, groq, cloudflare, ccode or opencode)", "provider", loginProvider)
 			os.Exit(1)
 		}
 		if err != nil {
@@ -262,7 +262,7 @@ func main() {
 	store := auth.AuthStore{Path: *authFile}
 	auths, err := store.Load()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cannot load credentials (%v)\nRun: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|opencode]\n", err)
+		fmt.Fprintf(os.Stderr, "cannot load credentials (%v)\nRun: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|ccode|opencode]\n", err)
 		os.Exit(1)
 	}
 	accounts := groupAuths(auths)
@@ -358,6 +358,15 @@ func main() {
 		}
 		engine.DefaultModel = pickDefault(*defaultModel, upstream.Providers["groq"].DefaultModel)
 		multi.Groq = engine
+	}
+	if len(accounts.ccode) > 0 {
+		engine, err := upstream.NewProviderEngine(upstream.Providers["ccode"], store, accounts.ccode)
+		if err != nil {
+			slog.Error("cannot start ccode", "err", err)
+			os.Exit(1)
+		}
+		engine.DefaultModel = pickDefault(*defaultModel, upstream.Providers["ccode"].DefaultModel)
+		multi.CCode = engine
 	}
 	if len(accounts.cloudflare) > 0 {
 		engine, err := upstream.NewEngine("cloudflare", upstream.Providers["cloudflare"].ResolveBaseURL(), store, accounts.cloudflare)
@@ -573,6 +582,7 @@ type providerAccounts struct {
 	nvidia      []*auth.Auth
 	groq        []*auth.Auth
 	cloudflare  []*auth.Auth
+	ccode       []*auth.Auth
 	opencode    []*auth.Auth
 	// custom collects user-defined providers (auth entries carrying a
 	// base_url), grouped by their model prefix.
@@ -599,6 +609,8 @@ func groupAuths(auths []*auth.Auth) providerAccounts {
 			accounts.groq = append(accounts.groq, a)
 		case "cloudflare":
 			accounts.cloudflare = append(accounts.cloudflare, a)
+		case "ccode":
+			accounts.ccode = append(accounts.ccode, a)
 		case "opencode":
 			accounts.opencode = append(accounts.opencode, a)
 		default:
@@ -635,6 +647,8 @@ func (p providerAccounts) list(name string) []*auth.Auth {
 		return p.groq
 	case "cloudflare":
 		return p.cloudflare
+	case "ccode":
+		return p.ccode
 	case "opencode":
 		return p.opencode
 	}
@@ -693,7 +707,7 @@ func newChecker(name string, accounts providerAccounts, store auth.AuthStore, ap
 		return verboo.NewEngine(store, accounts.verboo)
 	case "opencode":
 		return opencode.NewEngine(opencode.ConfigFromEnv())
-	case "nvidia", "groq", "cloudflare":
+	case "nvidia", "groq", "cloudflare", "ccode":
 		return upstream.NewProviderEngine(upstream.Providers[name], store, accounts.list(name))
 	}
 	return nil, fmt.Errorf("unknown provider %q", name)
@@ -706,7 +720,7 @@ func runCheck(ctx context.Context, authFile, apiBase string, providers []string)
 	store := auth.AuthStore{Path: authFile}
 	auths, err := store.Load()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cannot load credentials (%v)\nRun: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|opencode]\n", err)
+		fmt.Fprintf(os.Stderr, "cannot load credentials (%v)\nRun: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|ccode|opencode]\n", err)
 		return 1
 	}
 	accounts := groupAuths(auths)

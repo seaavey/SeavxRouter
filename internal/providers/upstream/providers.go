@@ -36,6 +36,11 @@ type Provider struct {
 	// BaseURLEnv optionally overrides BaseURL at runtime, which lets the same
 	// binary target a test upstream.
 	BaseURLEnv string
+	// UserAgent, when set, is sent on every request to this provider. Some
+	// gateways reserve their free tier for their own first-party CLI and answer
+	// 403 plan_required (with an empty /models catalog) to any other client
+	// string, so the provider entry pins the one it must present.
+	UserAgent string
 }
 
 // ResolveBaseURL returns the provider's base URL, honoring its override env var.
@@ -68,6 +73,16 @@ var Providers = map[string]Provider{
 		KeyPrefix:    "gsk_",
 		SignupURL:    "https://console.groq.com/keys",
 	},
+	"ccode": {
+		Name:         "ccode",
+		BaseURLEnv:   "CCODE_BASE_URL",
+		BaseURL:      "https://api.ccode.si/v1",
+		DefaultModel: "glm-5.3",
+		KeyEnv:       "CCODE_API_KEY",
+		KeyPrefix:    "sk-",
+		SignupURL:    "https://app.ccode.si/keys",
+		UserAgent:    CCodeUserAgent,
+	},
 	"cloudflare": {
 		Name:         "cloudflare",
 		BaseURLEnv:   "CLOUDFLARE_BASE_URL",
@@ -87,6 +102,9 @@ func NewProviderEngine(p Provider, store auth.AuthStore, auths []*auth.Auth) (*E
 		return nil, err
 	}
 	e.DefaultModel = p.DefaultModel
+	if p.UserAgent != "" {
+		e.UserAgent = p.UserAgent
+	}
 	if p.AccountIDEnv != "" {
 		e.ModelsPath = "accounts/%s/ai/models/search"
 		e.ChatPath = "accounts/%s/ai/v1/chat/completions"

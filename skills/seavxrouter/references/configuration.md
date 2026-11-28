@@ -65,6 +65,8 @@ ones also control how the running router reaches its local server:
 | --- | --- |
 | `NVIDIA_API_KEY` | Key read by `seavxrouter login nvidia` instead of prompting. |
 | `GROQ_API_KEY` | Key read by `seavxrouter login groq` instead of prompting. |
+| `CCODE_API_KEY` | Key read by `seavxrouter login ccode` instead of prompting. |
+| `CCODE_BASE_URL` | Overrides the ccode base URL (`https://api.ccode.si/v1`). |
 | `CLOUDFLARE_API_TOKEN` | Token read by `seavxrouter login cloudflare`. |
 | `CLOUDFLARE_ACCOUNT_ID` | Account ID used by Cloudflare requests and login. |
 | `OPENCODE_SERVER_URL` | Use an existing OpenCode v2 server instead of auto-starting one. |

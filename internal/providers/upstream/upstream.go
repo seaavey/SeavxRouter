@@ -40,8 +40,11 @@ type Engine struct {
 	ChatPath string
 	// DefaultModel is used when a request omits the model.
 	DefaultModel string
-	Store        auth.AuthStore
-	HTTP         *http.Client
+	// UserAgent, when set, replaces the Go default User-Agent on every request.
+	// A few gateways only serve the client string their own CLI presents.
+	UserAgent string
+	Store     auth.AuthStore
+	HTTP      *http.Client
 
 	mu        sync.Mutex
 	auths     []*auth.Auth
@@ -55,6 +58,11 @@ type Engine struct {
 // AnthropicVersion is the Messages API version header sent to Anthropic-
 // compatible upstreams.
 const AnthropicVersion = "2023-06-01"
+
+// CCodeUserAgent is the client string CCode's own CLI sends. The gateway
+// answers 403 plan_required and an empty model catalog to anything else on the
+// free plan, so requests must present it.
+const CCodeUserAgent = "ccode/1.12.2"
 
 // anthropic reports whether this engine speaks the Anthropic Messages API.
 func (e *Engine) anthropic() bool {
@@ -289,6 +297,9 @@ func (e *Engine) fetchModelsWith(ctx context.Context, a *auth.Auth) ([]backend.M
 
 func (e *Engine) authorize(req *http.Request, a *auth.Auth) {
 	req.Header.Set("Authorization", "Bearer "+a.AccessToken)
+	if e.UserAgent != "" {
+		req.Header.Set("User-Agent", e.UserAgent)
+	}
 	if a.ProjectID != "" {
 		// Grouped keys: NVIDIA ignores it, but sending the extra header keeps
 		// providers that scope requests by project working unchanged.

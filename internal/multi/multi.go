@@ -31,6 +31,7 @@ type MultiBackend struct {
 	NVIDIA      backend.BackendAPI
 	Groq        backend.BackendAPI
 	Cloudflare  backend.BackendAPI
+	CCode       backend.BackendAPI
 	OpenCode    backend.BackendAPI
 	// Custom holds user-defined providers keyed by their model prefix.
 	Custom map[string]backend.BackendAPI
@@ -105,6 +106,9 @@ func (m *MultiBackend) Default() string {
 	}
 	if m.Cloudflare != nil {
 		return m.Cloudflare.Default()
+	}
+	if m.CCode != nil {
+		return m.CCode.Default()
 	}
 	if m.OpenCode != nil {
 		return m.OpenCode.Default()
@@ -198,6 +202,11 @@ func (m *MultiBackend) resolveNamedUnchecked(ctx context.Context, model string) 
 				return nil, "", "", fmt.Errorf("groq provider not configured; run: seavxrouter login groq")
 			}
 			return m.Groq, id, name, nil
+		case "ccode":
+			if m.CCode == nil {
+				return nil, "", "", fmt.Errorf("ccode provider not configured; run: seavxrouter login ccode")
+			}
+			return m.CCode, id, name, nil
 		case "cloudflare", "cf":
 			if m.Cloudflare == nil {
 				return nil, "", "", fmt.Errorf("cloudflare provider not configured; run: seavxrouter login cloudflare")
@@ -243,6 +252,9 @@ func (m *MultiBackend) resolveNamedUnchecked(ctx context.Context, model string) 
 	}
 	if m.Cloudflare != nil {
 		return m.Cloudflare, model, "cloudflare", nil
+	}
+	if m.CCode != nil {
+		return m.CCode, model, "ccode", nil
 	}
 	if m.OpenCode != nil {
 		return m.OpenCode, model, "opencode", nil
@@ -323,6 +335,8 @@ func (m *MultiBackend) providerBackend(name string) (backend.BackendAPI, bool) {
 		return m.Groq, m.Groq != nil
 	case "cloudflare":
 		return m.Cloudflare, m.Cloudflare != nil
+	case "ccode":
+		return m.CCode, m.CCode != nil
 	case "opencode":
 		return m.OpenCode, m.OpenCode != nil
 	default:
@@ -408,6 +422,7 @@ func (m *MultiBackend) providerLists() []providerList {
 	add("kiro", m.Kiro)
 	add("verboo", m.Verboo)
 	add("nvidia", m.NVIDIA)
+	add("ccode", m.CCode)
 	add("groq", m.Groq)
 	add("cloudflare", m.Cloudflare)
 	add("opencode", m.OpenCode)
@@ -653,7 +668,7 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 		switch name {
 		case "cloudflare", "opencode":
 			return name
-		case "codex", "antigravity", "codebuddy", "qoder", "kiro", "verboo", "nvidia", "groq":
+		case "codex", "antigravity", "codebuddy", "qoder", "kiro", "verboo", "nvidia", "groq", "ccode":
 			return name
 		}
 		if _, ok := m.custom(name); ok {
@@ -691,6 +706,9 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 	if m.Cloudflare != nil {
 		return "cloudflare"
 	}
+	if m.CCode != nil {
+		return "ccode"
+	}
 	if m.OpenCode != nil {
 		return "opencode"
 	}
@@ -707,7 +725,7 @@ type quotaReporter interface {
 // Quota aggregates per-account quota across providers that expose it.
 func (m *MultiBackend) Quota() []auth.ProviderQuota {
 	out := []auth.ProviderQuota{}
-	for _, b := range []backend.BackendAPI{m.Antigravity, m.Codex, m.CodeBuddy, m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.OpenCode} {
+	for _, b := range []backend.BackendAPI{m.Antigravity, m.Codex, m.CodeBuddy, m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.CCode, m.OpenCode} {
 		if b == nil {
 			continue
 		}
