@@ -245,11 +245,11 @@ func main() {
 			err = engine.Login(ctx)
 		case "opencode":
 			err = opencode.Login(ctx, store, os.Stdout)
-		case "nvidia", "groq", "cloudflare":
+		case "nvidia", "groq", "cloudflare", "ccode":
 			p := upstream.Providers[loginProvider]
 			err = upstream.Login(ctx, p, store, os.Stdin, os.Stdout, "")
 		default:
-			slog.Error("unknown login provider (want antigravity, codex, codebuddy, qoder, kiro, verboo, nvidia, groq, cloudflare or opencode)", "provider", loginProvider)
+			slog.Error("unknown login provider (want antigravity, codex, codebuddy, qoder, kiro, verboo, nvidia, groq, cloudflare, ccode or opencode)", "provider", loginProvider)
 			os.Exit(1)
 		}
 		if err != nil {
@@ -263,7 +263,7 @@ func main() {
 	store := auth.AuthStore{Path: *authFile}
 	auths, err := store.Load()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cannot load credentials (%v)\nRun: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|opencode]\n", err)
+		fmt.Fprintf(os.Stderr, "cannot load credentials (%v)\nRun: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|ccode|opencode]\n", err)
 		os.Exit(1)
 	}
 	accounts := groupAuths(auths)
@@ -272,6 +272,7 @@ func main() {
 		combosPath = defaultCombosPath(*authFile)
 	}
 	multi := &multi.MultiBackend{Combos: multi.NewCombos(combosPath)}
+	var warmup []func()
 	if len(accounts.antigravity) > 0 {
 		engine, err := antigravity.NewEngine(store, *apiBase, accounts.antigravity)
 		if err != nil {
@@ -279,13 +280,7 @@ func main() {
 			os.Exit(1)
 		}
 		engine.DefaultModel = *defaultModel
-		if engine.DefaultModel == "" {
-			if models, err := engine.Models(ctx); err == nil {
-				engine.DefaultModel = antigravity.PreferredDefault(models)
-			} else {
-				slog.Warn("could not fetch default model", "provider", "antigravity", "err", err)
-			}
-		}
+		warmup = append(warmup, warmModels("antigravity", engine, ctx))
 		multi.Antigravity = engine
 	}
 	if len(accounts.codex) > 0 {
@@ -295,13 +290,7 @@ func main() {
 			os.Exit(1)
 		}
 		engine.DefaultModel = *defaultModel
-		if engine.DefaultModel == "" {
-			if models, err := engine.Models(ctx); err == nil {
-				engine.DefaultModel = models[0].ID
-			} else {
-				slog.Warn("could not fetch default model", "provider", "codex", "err", err)
-			}
-		}
+		warmup = append(warmup, warmModels("codex", engine, ctx))
 		multi.Codex = engine
 	}
 	if len(accounts.codebuddy) > 0 {
@@ -347,13 +336,7 @@ func main() {
 			os.Exit(1)
 		}
 		engine.DefaultModel = *defaultModel
-		if engine.DefaultModel == "" {
-			if models, err := engine.Models(ctx); err == nil && len(models) > 0 {
-				engine.DefaultModel = models[0].ID
-			} else if err != nil {
-				slog.Warn("could not fetch default model", "provider", "verboo", "err", err)
-			}
-		}
+		warmup = append(warmup, warmModels("verboo", engine, ctx))
 		multi.Verboo = engine
 	}
 	if len(accounts.nvidia) > 0 {
@@ -385,6 +368,15 @@ func main() {
 		engine.DefaultModel = pickDefault(*defaultModel, upstream.Providers["cloudflare"].DefaultModel)
 		multi.Cloudflare = engine
 	}
+	if len(accounts.ccode) > 0 {
+		engine, err := upstream.NewProviderEngine(upstream.Providers["ccode"], store, accounts.ccode)
+		if err != nil {
+			slog.Error("cannot start ccode", "err", err)
+			os.Exit(1)
+		}
+		engine.DefaultModel = pickDefault(*defaultModel, upstream.Providers["ccode"].DefaultModel)
+		multi.CCode = engine
+	}
 	multi.Custom = map[string]backend.BackendAPI{}
 	for _, name := range accounts.customNames() {
 		customAuths := accounts.custom[name]
@@ -399,16 +391,7 @@ func main() {
 			os.Exit(1)
 		}
 		engine.DefaultModel = *defaultModel
-		if engine.DefaultModel == "" {
-			defaultCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			models, err := engine.Models(defaultCtx)
-			cancel()
-			if err == nil && len(models) > 0 {
-				engine.DefaultModel = models[0].ID
-			} else if err != nil {
-				slog.Warn("could not fetch default model", "provider", name, "err", err)
-			}
-		}
+		warmup = append(warmup, warmModels(name, engine, ctx))
 		multi.Custom[name] = engine
 	}
 	if len(accounts.opencode) > 0 {
@@ -420,7 +403,7 @@ func main() {
 		defer engine.Close()
 		multi.OpenCode = engine
 	}
-	slog.Info("providers ready", "antigravity", len(accounts.antigravity), "codex", len(accounts.codex), "codebuddy", len(accounts.codebuddy), "qoder", len(accounts.qoder), "kiro", len(accounts.kiro), "verboo", len(accounts.verboo), "nvidia", len(accounts.nvidia), "groq", len(accounts.groq), "cloudflare", len(accounts.cloudflare), "opencode", len(accounts.opencode), "custom", len(accounts.custom))
+	slog.Info("providers ready", "antigravity", len(accounts.antigravity), "codex", len(accounts.codex), "codebuddy", len(accounts.codebuddy), "qoder", len(accounts.qoder), "kiro", len(accounts.kiro), "verboo", len(accounts.verboo), "nvidia", len(accounts.nvidia), "groq", len(accounts.groq), "cloudflare", len(accounts.cloudflare), "ccode", len(accounts.ccode), "opencode", len(accounts.opencode), "custom", len(accounts.custom))
 	if names := multi.Combos.Names(); len(names) > 0 {
 		slog.Info("model combos loaded", "file", combosPath, "combos", len(names))
 	}
@@ -510,6 +493,10 @@ func main() {
 		}
 	}()
 
+	for _, warm := range warmup {
+		go warm()
+	}
+
 	// Pricing is advisory for cost reporting, so the catalog fetch runs after
 	// the listener is up: requests use the built-in table until it lands.
 	go func() {
@@ -539,6 +526,16 @@ func main() {
 	slog.Info("stopped")
 }
 
+func warmModels(name string, engine backend.BackendAPI, parent context.Context) func() {
+	return func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), backend.DefaultFetchTimeout)
+		defer cancel()
+		if _, err := engine.Models(ctx); err != nil {
+			slog.Warn("could not warm model catalog", "provider", name, "err", err)
+		}
+	}
+}
+
 // pickDefault returns the configured override when set, otherwise the
 // provider's built-in default model.
 func pickDefault(override, fallback string) string {
@@ -548,7 +545,7 @@ func pickDefault(override, fallback string) string {
 	return fallback
 }
 
-var providerNames = []string{"antigravity", "codex", "codebuddy", "qoder", "kiro", "verboo", "nvidia", "groq", "cloudflare", "opencode"}
+var providerNames = []string{"antigravity", "codex", "codebuddy", "qoder", "kiro", "verboo", "nvidia", "groq", "cloudflare", "ccode", "opencode"}
 
 type providerAccounts struct {
 	antigravity []*auth.Auth
@@ -560,6 +557,7 @@ type providerAccounts struct {
 	nvidia      []*auth.Auth
 	groq        []*auth.Auth
 	cloudflare  []*auth.Auth
+	ccode       []*auth.Auth
 	opencode    []*auth.Auth
 	// custom collects user-defined providers (auth entries carrying a
 	// base_url), grouped by their model prefix.
@@ -588,6 +586,8 @@ func groupAuths(auths []*auth.Auth) providerAccounts {
 			accounts.groq = append(accounts.groq, a)
 		case "cloudflare":
 			accounts.cloudflare = append(accounts.cloudflare, a)
+		case "ccode":
+			accounts.ccode = append(accounts.ccode, a)
 		case "opencode":
 			accounts.opencode = append(accounts.opencode, a)
 		default:
@@ -624,6 +624,8 @@ func (p providerAccounts) list(name string) []*auth.Auth {
 		return p.groq
 	case "cloudflare":
 		return p.cloudflare
+	case "ccode":
+		return p.ccode
 	case "opencode":
 		return p.opencode
 	}
@@ -682,7 +684,7 @@ func newChecker(name string, accounts providerAccounts, store auth.AuthStore, ap
 		return verboo.NewEngine(store, accounts.verboo)
 	case "opencode":
 		return opencode.NewEngine(opencode.ConfigFromEnv())
-	case "nvidia", "groq", "cloudflare":
+	case "nvidia", "groq", "cloudflare", "ccode":
 		return upstream.NewProviderEngine(upstream.Providers[name], store, accounts.list(name))
 	}
 	return nil, fmt.Errorf("unknown provider %q", name)
@@ -695,7 +697,7 @@ func runCheck(ctx context.Context, authFile, apiBase string, providers []string)
 	store := auth.AuthStore{Path: authFile}
 	auths, err := store.Load()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cannot load credentials (%v)\nRun: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|opencode]\n", err)
+		fmt.Fprintf(os.Stderr, "cannot load credentials (%v)\nRun: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|ccode|opencode]\n", err)
 		return 1
 	}
 	accounts := groupAuths(auths)
@@ -717,7 +719,7 @@ func runCheck(ctx context.Context, authFile, apiBase string, providers []string)
 		selected = append(selected, accounts.customNames()...)
 	}
 	if len(selected) == 0 {
-		fmt.Fprintln(os.Stderr, "no providers configured; run: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|opencode] or seavxrouter provider add <name> -base-url URL")
+		fmt.Fprintln(os.Stderr, "no providers configured; run: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|ccode|opencode] or seavxrouter provider add <name> -base-url URL")
 		return 1
 	}
 
@@ -733,7 +735,7 @@ func runCheck(ctx context.Context, authFile, apiBase string, providers []string)
 
 	for _, name := range selected {
 		if !isProvider(name, accounts) {
-			failProvider(name, "unknown provider (built-ins: antigravity, codex, codebuddy, qoder, kiro, verboo, nvidia, groq, cloudflare, opencode; custom see: seavxrouter provider list)")
+			failProvider(name, "unknown provider (built-ins: antigravity, codex, codebuddy, qoder, kiro, verboo, nvidia, groq, cloudflare, ccode, opencode; custom see: seavxrouter provider list)")
 			continue
 		}
 		if accounts.count(name) == 0 {

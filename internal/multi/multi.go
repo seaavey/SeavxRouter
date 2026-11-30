@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"seavxrouter/internal/auth"
@@ -28,6 +29,7 @@ type MultiBackend struct {
 	NVIDIA      backend.BackendAPI
 	Groq        backend.BackendAPI
 	Cloudflare  backend.BackendAPI
+	CCode       backend.BackendAPI
 	OpenCode    backend.BackendAPI
 	// Custom holds user-defined providers keyed by their model prefix.
 	Custom map[string]backend.BackendAPI
@@ -93,6 +95,9 @@ func (m *MultiBackend) Default() string {
 	}
 	if m.Cloudflare != nil {
 		return m.Cloudflare.Default()
+	}
+	if m.CCode != nil {
+		return m.CCode.Default()
 	}
 	if m.OpenCode != nil {
 		return m.OpenCode.Default()
@@ -183,6 +188,11 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 				return nil, "", "", fmt.Errorf("cloudflare provider not configured; run: seavxrouter login cloudflare")
 			}
 			return m.Cloudflare, id, "cloudflare", nil
+		case "ccode":
+			if m.CCode == nil {
+				return nil, "", "", fmt.Errorf("ccode provider not configured; run: seavxrouter login ccode")
+			}
+			return m.CCode, id, name, nil
 		case "opencode":
 			if m.OpenCode == nil {
 				return nil, "", "", fmt.Errorf("opencode provider not configured; run: seavxrouter login opencode")
@@ -224,6 +234,9 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 	if m.Cloudflare != nil {
 		return m.Cloudflare, model, "cloudflare", nil
 	}
+	if m.CCode != nil {
+		return m.CCode, model, "ccode", nil
+	}
 	if m.OpenCode != nil {
 		return m.OpenCode, model, "opencode", nil
 	}
@@ -233,113 +246,154 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 	return nil, "", "", fmt.Errorf("no providers configured")
 }
 
+type providerList struct {
+	name    string
+	backend backend.BackendAPI
+}
+
 func (m *MultiBackend) Models(ctx context.Context) ([]backend.Model, error) {
+	providers, fetched, errs := m.fetchProviderModels(ctx)
+	models, _, err := m.modelsFromProviderFetch(providers, fetched, errs)
+	return models, err
+}
+
+func (m *MultiBackend) modelsFromProviderFetch(providers []providerList, fetched [][]backend.Model, errs []error) ([]backend.Model, [][]string, error) {
+	ids := modelIDs(providers, fetched)
+
 	out := []backend.Model{}
-	seen := map[string]bool{}
 	var lastErr error
-	if m.Antigravity != nil {
-		models, err := m.Antigravity.Models(ctx)
-		if err != nil {
-			lastErr = err
-			slog.Warn("antigravity models unavailable", "err", err)
+	for i := range providers {
+		if errs[i] != nil {
+			lastErr = errs[i]
 		}
-		for _, mo := range models {
-			out = append(out, mo)
-			seen[mo.ID] = true
-		}
-	}
-	if m.Codex != nil {
-		models, err := m.Codex.Models(ctx)
-		if err != nil {
-			lastErr = err
-			slog.Warn("codex models unavailable", "err", err)
-		}
-		for _, mo := range models {
-			id := mo.ID
-			if seen[id] {
-				id = "codex/" + id
-			}
-			out = append(out, backend.Model{ID: id, Name: mo.Name})
-		}
-	}
-	if m.CodeBuddy != nil {
-		models, err := m.CodeBuddy.Models(ctx)
-		if err != nil {
-			lastErr = err
-			slog.Warn("codebuddy models unavailable", "err", err)
-		}
-		for _, mo := range models {
-			out = append(out, backend.Model{ID: "codebuddy/" + mo.ID, Name: mo.Name})
-		}
-	}
-	if m.Qoder != nil {
-		models, err := m.Qoder.Models(ctx)
-		if err != nil {
-			lastErr = err
-			slog.Warn("qoder models unavailable", "err", err)
-		}
-		for _, mo := range models {
-			out = append(out, backend.Model{ID: "qoder/" + mo.ID, Name: mo.Name})
-		}
-	}
-	if m.Kiro != nil {
-		models, err := m.Kiro.Models(ctx)
-		if err != nil {
-			lastErr = err
-			slog.Warn("kiro models unavailable", "err", err)
-		}
-		for _, mo := range models {
-			out = append(out, backend.Model{ID: "kiro/" + mo.ID, Name: mo.Name})
-		}
-	}
-	if m.Verboo != nil {
-		models, err := m.Verboo.Models(ctx)
-		if err != nil {
-			lastErr = err
-			slog.Warn("verboo models unavailable", "err", err)
-		}
-		for _, mo := range models {
-			out = append(out, backend.Model{ID: "verboo/" + mo.ID, Name: mo.Name})
-		}
-	}
-	for _, p := range []struct {
-		name    string
-		backend backend.BackendAPI
-	}{
-		{"nvidia", m.NVIDIA},
-		{"groq", m.Groq},
-		{"cloudflare", m.Cloudflare},
-		{"opencode", m.OpenCode},
-	} {
-		if p.backend == nil {
-			continue
-		}
-		models, err := p.backend.Models(ctx)
-		if err != nil {
-			lastErr = err
-			slog.Warn(p.name+" models unavailable", "err", err)
-		}
-		for _, mo := range models {
-			out = append(out, backend.Model{ID: p.name + "/" + mo.ID, Name: mo.Name})
-		}
-	}
-	for _, name := range m.customNames() {
-		models, err := m.Custom[name].Models(ctx)
-		if err != nil {
-			lastErr = err
-			slog.Warn(name+" models unavailable", "err", err)
-		}
-		for _, mo := range models {
-			out = append(out, backend.Model{ID: name + "/" + mo.ID, Name: mo.Name})
+		for j, mo := range fetched[i] {
+			out = append(out, backend.Model{ID: ids[i][j], Name: mo.Name})
 		}
 	}
 	for _, name := range m.Combos.Names() {
 		out = append(out, backend.Model{ID: ComboPrefix + name, Name: ComboPrefix + name})
 	}
 	if len(out) == 0 && lastErr != nil {
-		return nil, lastErr
+		return nil, ids, lastErr
 	}
-	return out, nil
+	return out, ids, nil
+}
+
+func (m *MultiBackend) fetchProviderModels(ctx context.Context) ([]providerList, [][]backend.Model, []error) {
+	providers := m.providerLists()
+	fetched := make([][]backend.Model, len(providers))
+	errs := make([]error, len(providers))
+
+	var wg sync.WaitGroup
+	for i, p := range providers {
+		wg.Add(1)
+		go func(i int, p providerList) {
+			defer wg.Done()
+			fetchCtx, cancel := context.WithTimeout(ctx, backend.DefaultFetchTimeout)
+			defer cancel()
+			fetched[i], errs[i] = p.backend.Models(fetchCtx)
+		}(i, p)
+	}
+	wg.Wait()
+
+	for i, p := range providers {
+		if errs[i] != nil {
+			slog.Warn(p.name+" models unavailable", "err", errs[i])
+		}
+	}
+	return providers, fetched, errs
+}
+
+// ResolveDefault returns a listed default model, or the first listed model if
+// the configured default is no longer available.
+func (m *MultiBackend) ResolveDefault(ctx context.Context) (string, []backend.Model, error) {
+	providers, fetched, errs := m.fetchProviderModels(ctx)
+	models, ids, err := m.modelsFromProviderFetch(providers, fetched, errs)
+	if err != nil {
+		return "", nil, err
+	}
+	for i, p := range providers {
+		if errs[i] != nil || len(fetched[i]) == 0 {
+			continue
+		}
+		defaultModel := normalizeDefault(p.name, p.backend.Default())
+		for j, mo := range fetched[i] {
+			if mo.ID == defaultModel {
+				return ids[i][j], models, nil
+			}
+		}
+	}
+	if len(models) > 0 {
+		return models[0].ID, models, nil
+	}
+	return "", nil, fmt.Errorf("no models available")
+}
+
+func normalizeDefault(provider, model string) string {
+	if name, id, ok := strings.Cut(model, "/"); ok && (name == provider || provider == "cloudflare" && name == "cf") {
+		model = id
+	}
+	switch provider {
+	case "antigravity", "codex":
+		return normalizeModel(model)
+	case "codebuddy":
+		return codebuddy.ModelID(model)
+	case "kiro":
+		return kiro.ModelID(model)
+	}
+	return model
+}
+
+func modelIDs(providers []providerList, fetched [][]backend.Model) [][]string {
+	ids := make([][]string, len(providers))
+	seen := map[string]bool{}
+	for i, p := range providers {
+		ids[i] = make([]string, 0, len(fetched[i]))
+		for _, mo := range fetched[i] {
+			ids[i] = append(ids[i], modelID(p.name, mo.ID, seen))
+		}
+	}
+	return ids
+}
+
+func modelID(provider, id string, seen map[string]bool) string {
+	switch provider {
+	case "antigravity":
+	case "codex":
+		if seen[id] {
+			id = "codex/" + id
+		}
+	default:
+		id = provider + "/" + id
+	}
+	if provider == "antigravity" {
+		seen[id] = true
+	}
+	return id
+}
+
+func (m *MultiBackend) providerLists() []providerList {
+	providers := make([]providerList, 0, 16)
+	add := func(name string, b backend.BackendAPI) {
+		if b != nil {
+			providers = append(providers, providerList{name: name, backend: b})
+		}
+	}
+	add("antigravity", m.Antigravity)
+	add("codex", m.Codex)
+	add("codebuddy", m.CodeBuddy)
+	add("qoder", m.Qoder)
+	add("kiro", m.Kiro)
+	add("verboo", m.Verboo)
+	add("nvidia", m.NVIDIA)
+	add("ccode", m.CCode)
+	add("groq", m.Groq)
+	add("cloudflare", m.Cloudflare)
+	add("opencode", m.OpenCode)
+	for _, name := range m.customNames() {
+		add(name, m.Custom[name])
+	}
+	return providers
 }
 
 func (m *MultiBackend) HasModel(ctx context.Context, id string) bool {
@@ -563,7 +617,7 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 		switch name {
 		case "cloudflare", "opencode":
 			return name
-		case "codex", "antigravity", "codebuddy", "qoder", "kiro", "verboo", "nvidia", "groq":
+		case "codex", "antigravity", "codebuddy", "qoder", "kiro", "verboo", "nvidia", "groq", "ccode":
 			return name
 		}
 		if _, ok := m.custom(name); ok {
@@ -601,6 +655,9 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 	if m.Cloudflare != nil {
 		return "cloudflare"
 	}
+	if m.CCode != nil {
+		return "ccode"
+	}
 	if m.OpenCode != nil {
 		return "opencode"
 	}
@@ -617,7 +674,7 @@ type quotaReporter interface {
 // Quota aggregates per-account quota across providers that expose it.
 func (m *MultiBackend) Quota() []auth.ProviderQuota {
 	out := []auth.ProviderQuota{}
-	for _, b := range []backend.BackendAPI{m.Antigravity, m.Codex, m.CodeBuddy, m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.OpenCode} {
+	for _, b := range []backend.BackendAPI{m.Antigravity, m.Codex, m.CodeBuddy, m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.CCode, m.OpenCode} {
 		if b == nil {
 			continue
 		}

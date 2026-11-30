@@ -36,6 +36,8 @@ type Provider struct {
 	// BaseURLEnv optionally overrides BaseURL at runtime, which lets the same
 	// binary target a test upstream.
 	BaseURLEnv string
+	// UserAgent overrides the default request client string when required.
+	UserAgent string
 }
 
 // ResolveBaseURL returns the provider's base URL, honoring its override env var.
@@ -77,6 +79,16 @@ var Providers = map[string]Provider{
 		SignupURL:    "https://dash.cloudflare.com/profile/api-tokens",
 		AccountIDEnv: "CLOUDFLARE_ACCOUNT_ID",
 	},
+	"ccode": {
+		Name:         "ccode",
+		BaseURLEnv:   "CCODE_BASE_URL",
+		BaseURL:      "https://api.ccode.si/v1",
+		DefaultModel: "glm-5.3",
+		KeyEnv:       "CCODE_API_KEY",
+		KeyPrefix:    "sk-",
+		SignupURL:    "https://app.ccode.si/keys",
+		UserAgent:    CCodeUserAgent,
+	},
 }
 
 // NewProviderEngine builds an engine from a provider definition, applying the
@@ -87,6 +99,7 @@ func NewProviderEngine(p Provider, store auth.AuthStore, auths []*auth.Auth) (*E
 		return nil, err
 	}
 	e.DefaultModel = p.DefaultModel
+	e.UserAgent = p.UserAgent
 	if p.AccountIDEnv != "" {
 		e.ModelsPath = "accounts/%s/ai/models/search"
 		e.ChatPath = "accounts/%s/ai/v1/chat/completions"

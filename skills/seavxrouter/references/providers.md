@@ -14,6 +14,7 @@ and prefixes for model IDs in `internal/multi`.
 | `nvidia` | API key (`nvapi-...`) | `seavxrouter login nvidia` | No |
 | `groq` | API key (`gsk_...`) | `seavxrouter login groq` | No |
 | `cloudflare` | API token + account ID | `seavxrouter login cloudflare` | No |
+| `ccode` | API key (`sk-...`) | `seavxrouter login ccode` | No |
 | `opencode` | None (local server) | `seavxrouter login opencode` | No |
 
 Browser logins open automatically. API-key logins prompt on the terminal unless
@@ -67,6 +68,8 @@ an existing custom provider are picked up live.
   refreshed in the background while stale entries keep serving.
 - **NVIDIA, Groq, Cloudflare** — share `providers/upstream`; Cloudflare uses its
   account-scoped paths for model search and chat.
+- **CCode** — uses `providers/upstream` and sends `User-Agent: ccode/1.12.2`,
+  which its free tier requires.
 - **OpenCode** — serves only its free tier to requests made inside its own
   runtime, so the adapter proxies through a local `opencode serve` process
   instead of a public endpoint. It starts a private server on demand at
