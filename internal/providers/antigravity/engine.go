@@ -60,7 +60,22 @@ type Engine struct {
 	quotaLive map[*auth.Auth]liveQuota
 }
 
-func (e *Engine) Default() string { return e.DefaultModel }
+func (e *Engine) Default() string {
+	if e.DefaultModel != "" {
+		return e.DefaultModel
+	}
+	if e.catalog != nil {
+		if models, ok := e.catalog.Last(); ok && len(models) > 0 {
+			return PreferredDefault(models)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), backend.DefaultFetchTimeout)
+		defer cancel()
+		if models, err := e.catalog.Get(ctx); err == nil && len(models) > 0 {
+			return PreferredDefault(models)
+		}
+	}
+	return ""
+}
 
 // rememberSig caches a Gemini thoughtSignature by tool-call ID so it can be
 // echoed back on the next turn; Gemini 3 rejects functionCall parts without it.

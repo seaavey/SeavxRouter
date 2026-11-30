@@ -37,6 +37,7 @@ type Engine struct {
 	ChatPath string
 	// DefaultModel is used when a request omits the model.
 	DefaultModel string
+	UserAgent    string
 	Store        auth.AuthStore
 	HTTP         *http.Client
 
@@ -49,7 +50,28 @@ type Engine struct {
 
 var _ backend.BackendAPI = (*Engine)(nil)
 
-func (e *Engine) Default() string { return e.DefaultModel }
+// CCodeUserAgent is required for CCode's free-tier gateway.
+const CCodeUserAgent = "ccode/1.12.2"
+
+func (e *Engine) Default() string {
+	if e.DefaultModel != "" {
+		return e.DefaultModel
+	}
+	if e.catalog != nil {
+		if models, ok := e.catalog.Last(); ok && len(models) > 0 {
+			return models[0].ID
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), backend.DefaultFetchTimeout)
+		defer cancel()
+		if models, err := e.catalog.Get(ctx); err == nil && len(models) > 0 {
+			return models[0].ID
+		}
+	}
+	if p, ok := Providers[e.Name]; ok {
+		return p.DefaultModel
+	}
+	return ""
+}
 
 func (e *Engine) httpClient() *http.Client {
 	if e.HTTP != nil {
@@ -196,6 +218,9 @@ func (e *Engine) fetchModelsWith(ctx context.Context, a *auth.Auth) ([]backend.M
 
 func (e *Engine) authorize(req *http.Request, a *auth.Auth) {
 	req.Header.Set("Authorization", "Bearer "+a.AccessToken)
+	if e.UserAgent != "" {
+		req.Header.Set("User-Agent", e.UserAgent)
+	}
 	if a.ProjectID != "" {
 		// Grouped keys: NVIDIA ignores it, but sending the extra header keeps
 		// providers that scope requests by project working unchanged.

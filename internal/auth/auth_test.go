@@ -142,6 +142,20 @@ func TestCustomProviderAccountsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCCodeAPIKeyLoadsWithoutRefreshToken(t *testing.T) {
+	store := AuthStore{Path: t.TempDir() + "/auth.jsonc"}
+	if err := store.Save([]*Auth{{Provider: "ccode", AccessToken: "sk-test"}}); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) != 1 || accounts[0].Provider != "ccode" {
+		t.Fatalf("accounts = %+v", accounts)
+	}
+}
+
 func TestRemoveProvider(t *testing.T) {
 	dir := t.TempDir()
 	store := AuthStore{Path: dir + "/auth.jsonc"}

@@ -149,3 +149,48 @@ func TestCatalogLastWithoutFetch(t *testing.T) {
 		t.Fatalf("Last = %q, %v", got, ok)
 	}
 }
+
+func TestCatalogBoundsInitialFetch(t *testing.T) {
+	var remaining time.Duration
+	cat := NewCatalog("test", time.Hour, func(ctx context.Context) (string, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("initial fetch has no deadline")
+		}
+		remaining = time.Until(deadline)
+		return "value", nil
+	})
+	if _, err := cat.Get(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if remaining <= 0 || remaining > 20*time.Second {
+		t.Fatalf("initial fetch deadline has %s remaining, want at most 20s", remaining)
+	}
+}
+
+func TestCatalogBoundsRefresh(t *testing.T) {
+	var calls atomic.Int32
+	var remaining time.Duration
+	cat := NewCatalog("test", time.Nanosecond, func(ctx context.Context) (string, error) {
+		if calls.Add(1) > 1 {
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Error("background refresh has no deadline")
+			} else {
+				remaining = time.Until(deadline)
+			}
+		}
+		return "value", nil
+	})
+	if _, err := cat.Get(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Millisecond)
+	if _, err := cat.Get(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitRefreshed(t, cat)
+	if remaining <= 0 || remaining > 20*time.Second {
+		t.Fatalf("refresh deadline has %s remaining, want at most 20s", remaining)
+	}
+}

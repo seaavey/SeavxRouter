@@ -51,6 +51,52 @@ func TestModelsParsesCatalog(t *testing.T) {
 	}
 }
 
+func TestCCodeSendsPinnedUserAgentToModelsAndChat(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Path+" "+r.Header.Get("User-Agent"))
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"glm-5.3"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+
+	p := Providers["ccode"]
+	if p.Name != "ccode" || p.BaseURL != "https://api.ccode.si/v1" || p.DefaultModel != "glm-5.3" {
+		t.Fatalf("CCode provider = %+v", p)
+	}
+	p.BaseURL = srv.URL
+	p.BaseURLEnv = ""
+	e, err := NewProviderEngine(p, auth.AuthStore{}, []*auth.Auth{{Provider: "ccode", AccessToken: "sk-test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Default() != "glm-5.3" {
+		t.Fatalf("default model = %q, want glm-5.3", e.Default())
+	}
+	e.HTTP = srv.Client()
+	if _, err := e.Models(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Chat(context.Background(), &backend.ChatRequest{
+		Model:    "glm-5.3",
+		Messages: []backend.ChatMessage{{Role: "user", Content: "ping"}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("requests = %v", got)
+	}
+	for _, request := range got {
+		if !strings.HasSuffix(request, " ccode/1.12.2") {
+			t.Errorf("request %q missing pinned CCode User-Agent", request)
+		}
+	}
+}
+
 func TestChatFoldsSSEStream(t *testing.T) {
 	e, _ := newTestEngine(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/chat/completions" {
