@@ -64,7 +64,22 @@ func NewEngine(store auth.AuthStore, auths []*auth.Auth) (*Engine, error) {
 	return e, nil
 }
 
-func (e *Engine) Default() string { return e.DefaultModel }
+func (e *Engine) Default() string {
+	if e.DefaultModel != "" {
+		return e.DefaultModel
+	}
+	if e.catalog != nil {
+		if models, ok := e.catalog.Last(); ok && len(models) > 0 {
+			return models[0].ID
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), backend.DefaultFetchTimeout)
+		defer cancel()
+		if models, err := e.catalog.Get(ctx); err == nil && len(models) > 0 {
+			return models[0].ID
+		}
+	}
+	return ""
+}
 
 func (e *Engine) count() int {
 	e.mu.Lock()

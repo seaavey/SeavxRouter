@@ -27,7 +27,7 @@ accounts, tracks token usage and cost, and ships with a live terminal dashboard.
 
 - **Three wire formats** — OpenAI Chat Completions, Anthropic Messages, and
   OpenAI Responses, including SSE streaming, tool calls, and reasoning deltas.
-- **Ten provider adapters** — browser OAuth, device-code, bearer-token, and
+- **Eleven provider adapters** — browser OAuth, device-code, bearer-token, and
   API-key logins behind one interface.
 - **Custom OpenAI-compatible providers** — register any `/v1` endpoint and key
   from the terminal with `seavxrouter provider add`; the key is validated
@@ -86,6 +86,7 @@ the binary roughly in half and match the release build.
 ./seavxrouter login opencode      # free models via the local opencode CLI
 ./seavxrouter login antigravity   # opens a browser
 ./seavxrouter login groq          # prompts for an API key
+./seavxrouter login ccode         # CCode's free-tier gateway
 
 # 2. Verify credentials and list each account's models.
 ./seavxrouter check

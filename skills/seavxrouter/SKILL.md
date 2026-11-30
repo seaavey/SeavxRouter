@@ -13,7 +13,8 @@ provider wiring; everything else is under `internal/`:
 - `backend/` — shared chat types (`BackendAPI`, `ChatRequest`, `ChatDelta`,
   `Usage`), error classification, prompts.
 - `completions/` — OpenAI, Anthropic, and Responses wire formats;
-  `resolveModel` rejects unknown IDs through `HasModel`.
+  `resolveModel` rejects explicitly named unknown IDs while omitted or stale
+  defaults fall through to backend resolution.
 - `multi/` — prefix routing, combos, and provider selection; one provider per
   request unless the model is `combo/<name>`.
 - `auth/` — JSONC credential store, per-provider `AccountCache`, quotas.

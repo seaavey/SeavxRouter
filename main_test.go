@@ -324,6 +324,16 @@ func TestRunProviderCmd(t *testing.T) {
 	}
 }
 
+func TestCCodeIsRegisteredAsBuiltinProvider(t *testing.T) {
+	accounts := groupAuths([]*auth.Auth{{Provider: "ccode", AccessToken: "sk-test"}})
+	if len(accounts.list("ccode")) != 1 {
+		t.Fatalf("ccode accounts = %+v", accounts.list("ccode"))
+	}
+	if !isProvider("ccode", accounts) {
+		t.Fatal("ccode is not recognized as a provider")
+	}
+}
+
 func TestGroupAuthsCustom(t *testing.T) {
 	accounts := groupAuths([]*auth.Auth{
 		{Provider: "runcrate", AccessToken: "rc", BaseURL: "https://api.runcrate.ai/v1"},

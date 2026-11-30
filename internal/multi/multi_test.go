@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"seavxrouter/internal/backend"
 )
@@ -70,6 +71,30 @@ func TestOpenCodeRouting(t *testing.T) {
 	}
 }
 
+func TestCCodeBuiltinRouting(t *testing.T) {
+	ccode := &fakeBackend{models: map[string]bool{"glm-5.3": true}, def: "glm-5.3"}
+	m := &MultiBackend{CCode: ccode}
+	ctx := context.Background()
+
+	models, err := m.Models(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0].ID != "ccode/glm-5.3" {
+		t.Fatalf("models = %+v", models)
+	}
+	result, err := m.Chat(ctx, &backend.ChatRequest{Model: "ccode/glm-5.3"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Content != "ok" || ccode.calls != 1 || ccode.lastModel != "glm-5.3" {
+		t.Fatalf("result = %+v, calls = %d, model = %q", result, ccode.calls, ccode.lastModel)
+	}
+	if got := m.Provider(ctx, "ccode/glm-5.3"); got != "ccode" {
+		t.Fatalf("provider = %q, want ccode", got)
+	}
+}
+
 func TestCustomProviderRouting(t *testing.T) {
 	custom := &fakeBackend{models: map[string]bool{"deepseek-ai/deepseek-v3": true}, def: "deepseek-ai/deepseek-v3"}
 	m := &MultiBackend{Custom: map[string]backend.BackendAPI{"runcrate": custom}}
@@ -107,6 +132,58 @@ func TestCustomProviderKeepsModelIDsUnchanged(t *testing.T) {
 	ctx := context.Background()
 	if _, id, err := m.resolve(ctx, "runcrate/gemini-flash"); err != nil || id != "gemini-flash" {
 		t.Fatalf("custom model alias was rewritten: id=%q err=%v", id, err)
+	}
+}
+
+func TestModelsFetchProvidersConcurrentlyAndKeepOrder(t *testing.T) {
+	arrived := make(chan struct{}, 2)
+	release := make(chan struct{})
+	allStarted := make(chan struct{})
+	go func() {
+		timer := time.NewTimer(time.Second)
+		defer timer.Stop()
+		for i := 0; i < 2; i++ {
+			select {
+			case <-arrived:
+			case <-timer.C:
+				close(release)
+				return
+			}
+		}
+		close(allStarted)
+		close(release)
+	}()
+
+	alpha := &gatedModelsBackend{arrived: arrived, release: release}
+	beta := &gatedModelsBackend{arrived: arrived, release: release}
+	m := &MultiBackend{Custom: map[string]backend.BackendAPI{"alpha": alpha, "beta": beta}}
+	models, err := m.Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-allStarted:
+	default:
+		t.Fatal("provider model catalogs were not fetched concurrently")
+	}
+	if len(models) != 2 || models[0].ID != "alpha/model" || models[1].ID != "beta/model" {
+		t.Fatalf("models = %+v, want providers in stable order", models)
+	}
+}
+
+type gatedModelsBackend struct {
+	fakeBackend
+	arrived  chan<- struct{}
+	release  <-chan struct{}
+}
+
+func (b *gatedModelsBackend) Models(ctx context.Context) ([]backend.Model, error) {
+	b.arrived <- struct{}{}
+	select {
+	case <-b.release:
+		return []backend.Model{{ID: "model", Name: "model"}}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 

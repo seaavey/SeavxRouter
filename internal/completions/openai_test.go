@@ -3,6 +3,7 @@ package completions
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -11,11 +12,12 @@ import (
 )
 
 type chatStub struct {
-	gotReq     *backend.ChatRequest
-	result     *backend.ChatResult
-	deltas     []backend.ChatDelta
-	hasNoModel string
-	err        error
+	defaultModel string
+	gotReq       *backend.ChatRequest
+	result       *backend.ChatResult
+	deltas       []backend.ChatDelta
+	hasNoModel   string
+	err          error
 }
 
 func (c *chatStub) Models(context.Context) ([]backend.Model, error) {
@@ -39,7 +41,12 @@ func (c *chatStub) Chat(_ context.Context, req *backend.ChatRequest, onDelta fun
 	}
 	return c.result, c.err
 }
-func (c *chatStub) Default() string { return "m" }
+func (c *chatStub) Default() string {
+	if c.defaultModel != "" {
+		return c.defaultModel
+	}
+	return "m"
+}
 
 func TestOpenAIToolCalls(t *testing.T) {
 	t.Run("non-streaming", func(t *testing.T) {
@@ -499,5 +506,34 @@ func TestResponsesImageInput(t *testing.T) {
 	user := stub.gotReq.Messages[1]
 	if user.Content != "describe" || len(user.Images) != 1 || user.Images[0].Data != testPNGB64 {
 		t.Fatalf("user message = %+v", user)
+	}
+}
+
+func TestOmittedModelWithUnavailableDefaultFallsBackToBackend(t *testing.T) {
+	stub := &chatStub{
+		defaultModel: "stale-default",
+		hasNoModel:   "stale-default",
+		result:       &backend.ChatResult{},
+	}
+	s := &Server{backend: stub}
+	body := `{"messages":[{"role":"user","content":"hi"}]}`
+	w := httptest.NewRecorder()
+	s.HandleChat(w, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
+	if w.Code != 200 {
+		t.Fatalf("omitted model rejected: code %d body %s", w.Code, w.Body.String())
+	}
+	if stub.gotReq == nil || stub.gotReq.Model != "" {
+		t.Fatalf("backend model = %+v, want empty fallback", stub.gotReq)
+	}
+}
+
+func TestExplicitUnknownModelStillReturnsNotFound(t *testing.T) {
+	stub := &chatStub{hasNoModel: "unknown", result: &backend.ChatResult{}}
+	s := &Server{backend: stub}
+	body := `{"model":"unknown","messages":[{"role":"user","content":"hi"}]}`
+	w := httptest.NewRecorder()
+	s.HandleChat(w, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("explicit unknown model: code %d, want 404", w.Code)
 	}
 }
