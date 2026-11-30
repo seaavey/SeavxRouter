@@ -173,8 +173,8 @@ func TestModelsFetchProvidersConcurrentlyAndKeepOrder(t *testing.T) {
 
 type gatedModelsBackend struct {
 	fakeBackend
-	arrived  chan<- struct{}
-	release  <-chan struct{}
+	arrived chan<- struct{}
+	release <-chan struct{}
 }
 
 func (b *gatedModelsBackend) Models(ctx context.Context) ([]backend.Model, error) {
