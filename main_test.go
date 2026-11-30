@@ -348,8 +348,13 @@ func TestGroupAuthsCustom(t *testing.T) {
 	if len(accounts.custom) != 1 {
 		t.Fatalf("custom groups = %v", accounts.custom)
 	}
-	if len(accounts.antigravity) != 1 {
-		t.Fatalf("legacy unknown provider should still group with antigravity, got %d", len(accounts.antigravity))
+	// An unknown provider without a base_url has no endpoint to talk to, so it
+	// is logged and ignored rather than silently filed under a built-in.
+	if len(accounts.antigravity) != 0 {
+		t.Fatalf("legacy unknown provider must not group with antigravity, got %d", len(accounts.antigravity))
+	}
+	if got := accounts.count("legacy-unknown"); got != 0 {
+		t.Fatalf("unknown provider accounts = %d, want 0", got)
 	}
 }
 
