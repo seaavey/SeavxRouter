@@ -135,6 +135,25 @@ func TestCustomProviderKeepsModelIDsUnchanged(t *testing.T) {
 	}
 }
 
+func TestResolveDefaultNormalizesBuiltInAliases(t *testing.T) {
+	agy := &orderedModelsBackend{
+		fakeBackend: fakeBackend{def: "gemini-flash"},
+		models: []backend.Model{
+			{ID: "aaa"},
+			{ID: "gemini-3.8-flash-high"},
+		},
+	}
+	m := &MultiBackend{Antigravity: agy}
+
+	got, err := m.ResolveDefault(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "gemini-3.8-flash-high" {
+		t.Fatalf("ResolveDefault() = %q, want normalized alias target", got)
+	}
+}
+
 func TestModelsFetchProvidersConcurrentlyAndKeepOrder(t *testing.T) {
 	arrived := make(chan struct{}, 2)
 	release := make(chan struct{})
@@ -175,6 +194,15 @@ type gatedModelsBackend struct {
 	fakeBackend
 	arrived chan<- struct{}
 	release <-chan struct{}
+}
+
+type orderedModelsBackend struct {
+	fakeBackend
+	models []backend.Model
+}
+
+func (b *orderedModelsBackend) Models(context.Context) ([]backend.Model, error) {
+	return b.models, nil
 }
 
 func (b *gatedModelsBackend) Models(ctx context.Context) ([]backend.Model, error) {

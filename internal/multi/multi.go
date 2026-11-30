@@ -314,7 +314,7 @@ func (m *MultiBackend) ResolveDefault(ctx context.Context) (string, error) {
 		if errs[i] != nil || len(fetched[i]) == 0 {
 			continue
 		}
-		defaultModel := p.backend.Default()
+		defaultModel := normalizeDefault(p.name, p.backend.Default())
 		for j, mo := range fetched[i] {
 			if mo.ID == defaultModel {
 				return ids[i][j], nil
@@ -334,6 +334,16 @@ func (m *MultiBackend) ResolveDefault(ctx context.Context) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no models available")
+}
+
+func normalizeDefault(provider, model string) string {
+	if provider != "antigravity" && provider != "codex" {
+		return model
+	}
+	if name, id, ok := strings.Cut(model, "/"); ok && name == provider {
+		model = id
+	}
+	return normalizeModel(model)
 }
 
 func modelIDs(providers []providerList, fetched [][]backend.Model) [][]string {

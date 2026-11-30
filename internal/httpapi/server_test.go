@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"seavxrouter/internal/backend"
+	"seavxrouter/internal/multi"
 )
 
 func newTenantServer(t *testing.T, master string, stub *chatStub) (*Server, *KeyStore, *UsageStore) {
@@ -37,6 +40,47 @@ func doRequest(h http.Handler, method, path, token, body string) *httptest.Respo
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestDefaultResolutionThroughHiddenBackend(t *testing.T) {
+	hiddenPath := filepath.Join(t.TempDir(), "hidden-models.txt")
+	if err := os.WriteFile(hiddenPath, []byte("runcrate/m\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provider := &listedDefaultBackend{
+		chatStub: chatStub{
+			result:     &backend.ChatResult{Content: "ok", FinishReason: "stop"},
+			hasNoModel: "stale-default",
+		},
+		models: []backend.Model{{ID: "m", Name: "m"}, {ID: "n", Name: "n"}},
+		def:    "stale-default",
+	}
+	router := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"runcrate": provider}}
+	s := NewServer(router, "", nil, WithHiddenModelsFile(hiddenPath))
+	body := `{"messages":[{"role":"user","content":"hi"}]}`
+
+	rec := doRequest(s.Handler(), http.MethodPost, "/v1/chat/completions", "", body)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chat status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if provider.gotReq == nil || provider.gotReq.Model != "n" {
+		t.Fatalf("chat model = %+v, want visible fallback n", provider.gotReq)
+	}
+}
+
+type listedDefaultBackend struct {
+	chatStub
+	models []backend.Model
+	def    string
+}
+
+func (b *listedDefaultBackend) Models(context.Context) ([]backend.Model, error) {
+	return b.models, nil
+}
+
+func (b *listedDefaultBackend) Default() string {
+	return b.def
 }
 
 func TestTenantAuthMatrix(t *testing.T) {

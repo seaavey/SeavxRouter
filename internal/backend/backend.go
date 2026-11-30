@@ -15,6 +15,12 @@ type BackendAPI interface {
 	Default() string
 }
 
+// DefaultModelResolver optionally resolves a usable default model using the
+// request context and the provider's current model catalog.
+type DefaultModelResolver interface {
+	ResolveDefault(context.Context) (string, error)
+}
+
 // AccountCheck is the outcome of one account's live credential and model
 // check. Err is nil when the account is usable.
 type AccountCheck struct {

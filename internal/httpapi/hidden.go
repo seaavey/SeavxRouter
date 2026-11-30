@@ -190,6 +190,39 @@ func (h *hiddenBackend) HasModel(ctx context.Context, id string) bool {
 	return h.BackendAPI.HasModel(ctx, id)
 }
 
+// ResolveDefault delegates to context-aware resolvers and falls back only to
+// models that remain visible through the hidden-model filter.
+func (h *hiddenBackend) ResolveDefault(ctx context.Context) (string, error) {
+	defaultModel := ""
+	if resolver, ok := h.BackendAPI.(backend.DefaultModelResolver); ok {
+		var err error
+		defaultModel, err = resolver.ResolveDefault(ctx)
+		if err != nil {
+			return "", err
+		}
+		if defaultModel != "" && !h.hidden.Hidden(defaultModel) {
+			return defaultModel, nil
+		}
+	}
+
+	models, err := h.Models(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(models) == 0 {
+		return "", errors.New("no models available")
+	}
+	if defaultModel == "" {
+		defaultModel = h.BackendAPI.Default()
+	}
+	for _, model := range models {
+		if model.ID == defaultModel {
+			return model.ID, nil
+		}
+	}
+	return models[0].ID, nil
+}
+
 // Provider preserves provider attribution: embedding the BackendAPI interface
 // does not promote Provider, and without this the HTTP layer falls back to the
 // default owner for every model.
