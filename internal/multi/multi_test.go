@@ -145,12 +145,32 @@ func TestResolveDefaultNormalizesBuiltInAliases(t *testing.T) {
 	}
 	m := &MultiBackend{Antigravity: agy}
 
-	got, err := m.ResolveDefault(context.Background())
+	got, _, err := m.ResolveDefault(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != "gemini-3.8-flash-high" {
 		t.Fatalf("ResolveDefault() = %q, want normalized alias target", got)
+	}
+}
+
+func TestResolveDefaultFindsDefaultOwnedByLaterProvider(t *testing.T) {
+	agy := &orderedModelsBackend{
+		fakeBackend: fakeBackend{def: "gpt-5"},
+		models:      []backend.Model{{ID: "gemini-3.8-flash-high"}},
+	}
+	codex := &orderedModelsBackend{
+		fakeBackend: fakeBackend{def: "gpt-5"},
+		models:      []backend.Model{{ID: "gpt-5"}},
+	}
+	m := &MultiBackend{Antigravity: agy, Codex: codex}
+
+	got, _, err := m.ResolveDefault(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "gpt-5" {
+		t.Fatalf("ResolveDefault() = %q, want later provider's listed default", got)
 	}
 }
 

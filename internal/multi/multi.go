@@ -253,6 +253,11 @@ type providerList struct {
 
 func (m *MultiBackend) Models(ctx context.Context) ([]backend.Model, error) {
 	providers, fetched, errs := m.fetchProviderModels(ctx)
+	models, _, err := m.modelsFromProviderFetch(providers, fetched, errs)
+	return models, err
+}
+
+func (m *MultiBackend) modelsFromProviderFetch(providers []providerList, fetched [][]backend.Model, errs []error) ([]backend.Model, [][]string, error) {
 	ids := modelIDs(providers, fetched)
 
 	out := []backend.Model{}
@@ -269,9 +274,9 @@ func (m *MultiBackend) Models(ctx context.Context) ([]backend.Model, error) {
 		out = append(out, backend.Model{ID: ComboPrefix + name, Name: ComboPrefix + name})
 	}
 	if len(out) == 0 && lastErr != nil {
-		return nil, lastErr
+		return nil, ids, lastErr
 	}
-	return out, nil
+	return out, ids, nil
 }
 
 func (m *MultiBackend) fetchProviderModels(ctx context.Context) ([]providerList, [][]backend.Model, []error) {
@@ -301,14 +306,11 @@ func (m *MultiBackend) fetchProviderModels(ctx context.Context) ([]providerList,
 
 // ResolveDefault returns a listed default model, or the first listed model if
 // the configured default is no longer available.
-func (m *MultiBackend) ResolveDefault(ctx context.Context) (string, error) {
+func (m *MultiBackend) ResolveDefault(ctx context.Context) (string, []backend.Model, error) {
 	providers, fetched, errs := m.fetchProviderModels(ctx)
-	ids := modelIDs(providers, fetched)
-	var first string
-	for i := range providers {
-		if len(ids[i]) > 0 && first == "" {
-			first = ids[i][0]
-		}
+	models, ids, err := m.modelsFromProviderFetch(providers, fetched, errs)
+	if err != nil {
+		return "", nil, err
 	}
 	for i, p := range providers {
 		if errs[i] != nil || len(fetched[i]) == 0 {
@@ -317,33 +319,29 @@ func (m *MultiBackend) ResolveDefault(ctx context.Context) (string, error) {
 		defaultModel := normalizeDefault(p.name, p.backend.Default())
 		for j, mo := range fetched[i] {
 			if mo.ID == defaultModel {
-				return ids[i][j], nil
+				return ids[i][j], models, nil
 			}
 		}
-		break
 	}
-	if first != "" {
-		return first, nil
+	if len(models) > 0 {
+		return models[0].ID, models, nil
 	}
-	for _, name := range m.Combos.Names() {
-		return ComboPrefix + name, nil
-	}
-	for i := len(errs) - 1; i >= 0; i-- {
-		if errs[i] != nil {
-			return "", errs[i]
-		}
-	}
-	return "", fmt.Errorf("no models available")
+	return "", nil, fmt.Errorf("no models available")
 }
 
 func normalizeDefault(provider, model string) string {
-	if provider != "antigravity" && provider != "codex" {
-		return model
-	}
-	if name, id, ok := strings.Cut(model, "/"); ok && name == provider {
+	if name, id, ok := strings.Cut(model, "/"); ok && (name == provider || provider == "cloudflare" && name == "cf") {
 		model = id
 	}
-	return normalizeModel(model)
+	switch provider {
+	case "antigravity", "codex":
+		return normalizeModel(model)
+	case "codebuddy":
+		return codebuddy.ModelID(model)
+	case "kiro":
+		return kiro.ModelID(model)
+	}
+	return model
 }
 
 func modelIDs(providers []providerList, fetched [][]backend.Model) [][]string {

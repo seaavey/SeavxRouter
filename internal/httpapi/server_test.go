@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -55,7 +56,8 @@ func TestDefaultResolutionThroughHiddenBackend(t *testing.T) {
 		models: []backend.Model{{ID: "m", Name: "m"}, {ID: "n", Name: "n"}},
 		def:    "stale-default",
 	}
-	router := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"runcrate": provider}}
+	failing := &listedDefaultBackend{modelsErr: errors.New("catalog unavailable")}
+	router := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"runcrate": provider, "zzzfail": failing}}
 	s := NewServer(router, "", nil, WithHiddenModelsFile(hiddenPath))
 	body := `{"messages":[{"role":"user","content":"hi"}]}`
 
@@ -67,16 +69,22 @@ func TestDefaultResolutionThroughHiddenBackend(t *testing.T) {
 	if provider.gotReq == nil || provider.gotReq.Model != "n" {
 		t.Fatalf("chat model = %+v, want visible fallback n", provider.gotReq)
 	}
+	if failing.modelsCalls != 1 {
+		t.Fatalf("failing catalog fetched %d times; want one fetch", failing.modelsCalls)
+	}
 }
 
 type listedDefaultBackend struct {
 	chatStub
-	models []backend.Model
-	def    string
+	models      []backend.Model
+	modelsErr   error
+	modelsCalls int
+	def         string
 }
 
 func (b *listedDefaultBackend) Models(context.Context) ([]backend.Model, error) {
-	return b.models, nil
+	b.modelsCalls++
+	return b.models, b.modelsErr
 }
 
 func (b *listedDefaultBackend) Default() string {

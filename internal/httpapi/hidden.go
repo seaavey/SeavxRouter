@@ -192,35 +192,42 @@ func (h *hiddenBackend) HasModel(ctx context.Context, id string) bool {
 
 // ResolveDefault delegates to context-aware resolvers and falls back only to
 // models that remain visible through the hidden-model filter.
-func (h *hiddenBackend) ResolveDefault(ctx context.Context) (string, error) {
+func (h *hiddenBackend) ResolveDefault(ctx context.Context) (string, []backend.Model, error) {
 	defaultModel := ""
+	var models []backend.Model
 	if resolver, ok := h.BackendAPI.(backend.DefaultModelResolver); ok {
 		var err error
-		defaultModel, err = resolver.ResolveDefault(ctx)
+		defaultModel, models, err = resolver.ResolveDefault(ctx)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
+		visible := make([]backend.Model, 0, len(models))
+		for _, model := range models {
+			if !h.hidden.Hidden(model.ID) {
+				visible = append(visible, model)
+			}
+		}
+		models = visible
 		if defaultModel != "" && !h.hidden.Hidden(defaultModel) {
-			return defaultModel, nil
+			return defaultModel, models, nil
 		}
-	}
-
-	models, err := h.Models(ctx)
-	if err != nil {
-		return "", err
+	} else {
+		var err error
+		models, err = h.Models(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		defaultModel = h.BackendAPI.Default()
 	}
 	if len(models) == 0 {
-		return "", errors.New("no models available")
-	}
-	if defaultModel == "" {
-		defaultModel = h.BackendAPI.Default()
+		return "", nil, errors.New("no models available")
 	}
 	for _, model := range models {
 		if model.ID == defaultModel {
-			return model.ID, nil
+			return model.ID, models, nil
 		}
 	}
-	return models[0].ID, nil
+	return models[0].ID, models, nil
 }
 
 // Provider preserves provider attribution: embedding the BackendAPI interface

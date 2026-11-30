@@ -212,7 +212,7 @@ func (s *Server) resolveModel(w http.ResponseWriter, r *http.Request, requested 
 	if model == "" || model == "auto" || model == "default" {
 		if resolver, ok := s.backend.(backend.DefaultModelResolver); ok {
 			var err error
-			model, err = resolver.ResolveDefault(r.Context())
+			model, _, err = resolver.ResolveDefault(r.Context())
 			if err != nil {
 				writeError(w, err)
 				return "", false
