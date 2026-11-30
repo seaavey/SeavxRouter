@@ -507,6 +507,13 @@ func (e *qoderAuthError) Error() string {
 	return fmt.Sprintf("qoder HTTP %d: %s", e.status, e.detail)
 }
 
+func (e *qoderAuthError) Unwrap() error {
+	if e == nil || e.status < 400 {
+		return nil
+	}
+	return &backend.HTTPError{Status: e.status, Message: e.Error()}
+}
+
 type qoderBusyError struct {
 	status     int
 	message    string
@@ -522,6 +529,13 @@ func (e *qoderBusyError) Error() string {
 		s += fmt.Sprintf(" (retry after %s)", e.retryAfter)
 	}
 	return s
+}
+
+func (e *qoderBusyError) Unwrap() error {
+	if e == nil || e.status < 400 {
+		return nil
+	}
+	return &backend.HTTPError{Status: e.status, Message: e.Error()}
 }
 
 func qoderTruncateBody(body []byte) string {

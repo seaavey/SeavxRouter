@@ -3,6 +3,7 @@ package multi
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,6 +121,56 @@ func TestComboFailsOverAcrossProviders(t *testing.T) {
 	}
 }
 
+func TestComboFailsOverOnForbiddenError(t *testing.T) {
+	for _, operation := range []string{"chat", "complete", "stream"} {
+		t.Run(operation, func(t *testing.T) {
+			forbidden := &backend.HTTPError{
+				Status:  http.StatusForbidden,
+				Message: "403 Forbidden: account restricted",
+			}
+			agy := &fakeBackend{
+				models:      map[string]bool{"deepseek-4-1-flash": true},
+				errs:        []error{forbidden},
+				completeErr: forbidden,
+				streamErr:   forbidden,
+			}
+			codex := &fakeBackend{models: map[string]bool{"gpt-5": true}}
+			m := &MultiBackend{
+				Antigravity: agy,
+				Codex:       codex,
+				Combos:      &Combos{entries: map[string][]string{"fast": {"antigravity/deepseek-4-1-flash", "codex/gpt-5"}}},
+			}
+
+			switch operation {
+			case "chat":
+				result, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/fast"}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.Provider != "codex" || agy.calls != 1 || codex.calls != 1 {
+					t.Fatalf("chat result = %+v, antigravity=%d codex=%d", result, agy.calls, codex.calls)
+				}
+			case "complete":
+				result, err := m.Complete(context.Background(), "combo/fast", "hi")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.Response != "hello" || agy.completeCalls != 1 || codex.completeCalls != 1 {
+					t.Fatalf("complete result = %+v, antigravity=%d codex=%d", result, agy.completeCalls, codex.completeCalls)
+				}
+			case "stream":
+				result, err := m.Stream(context.Background(), "combo/fast", "hi", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.Response != "hello" || agy.streamCalls != 1 || codex.streamCalls != 1 {
+					t.Fatalf("stream result = %+v, antigravity=%d codex=%d", result, agy.streamCalls, codex.streamCalls)
+				}
+			}
+		})
+	}
+}
+
 func TestComboSkipsUnconfiguredMember(t *testing.T) {
 	codex := &fakeBackend{models: map[string]bool{"gpt-5": true}}
 	m := &MultiBackend{
@@ -137,7 +188,10 @@ func TestComboSkipsUnconfiguredMember(t *testing.T) {
 func TestComboStopsAfterOutput(t *testing.T) {
 	agy := &fakeBackend{
 		models: map[string]bool{"gemini-3.8-flash-high": true},
-		errs:   []error{errors.New("503 Service Unavailable")},
+		errs: []error{&backend.HTTPError{
+			Status:  http.StatusForbidden,
+			Message: "403 Forbidden: account restricted",
+		}},
 		deltas: []backend.ChatDelta{{Content: "partial"}},
 	}
 	codex := &fakeBackend{models: map[string]bool{"gpt-5": true}}
@@ -164,7 +218,10 @@ func TestComboStopsAfterOutput(t *testing.T) {
 func TestComboStopsOnNonRetryableError(t *testing.T) {
 	agy := &fakeBackend{
 		models: map[string]bool{"gemini-3.8-flash-high": true},
-		errs:   []error{errors.New("400 Bad Request: invalid request")},
+		errs: []error{&backend.HTTPError{
+			Status:  http.StatusBadRequest,
+			Message: "400 Bad Request: invalid request",
+		}},
 	}
 	codex := &fakeBackend{models: map[string]bool{"gpt-5": true}}
 	m := &MultiBackend{
@@ -177,6 +234,25 @@ func TestComboStopsOnNonRetryableError(t *testing.T) {
 	}
 	if codex.calls != 0 {
 		t.Fatalf("fell over on a non-retryable error: codex calls = %d", codex.calls)
+	}
+}
+
+func TestChatDoesNotFallbackOnForbiddenError(t *testing.T) {
+	agy := &fakeBackend{
+		models: map[string]bool{"deepseek-4-1-flash": true},
+		errs: []error{&backend.HTTPError{
+			Status:  http.StatusForbidden,
+			Message: "403 Forbidden: account restricted",
+		}},
+	}
+	codex := &fakeBackend{models: map[string]bool{"deepseek-4-1-flash": true}}
+	m := &MultiBackend{Antigravity: agy, Codex: codex}
+
+	if _, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "antigravity/deepseek-4-1-flash"}, nil); err == nil {
+		t.Fatal("expected error")
+	}
+	if agy.calls != 1 || codex.calls != 0 {
+		t.Fatalf("standalone model switched providers: antigravity=%d codex=%d", agy.calls, codex.calls)
 	}
 }
 

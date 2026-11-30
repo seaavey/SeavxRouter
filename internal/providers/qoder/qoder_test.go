@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,8 @@ import (
 
 	"seavxrouter/internal/auth"
 	"seavxrouter/internal/backend"
+	multirouter "seavxrouter/internal/multi"
+	"seavxrouter/internal/providers/upstream"
 )
 
 func TestQoderEncodeVectors(t *testing.T) {
@@ -993,6 +996,78 @@ func TestQoderChatQuotaDoesNotRefreshSession(t *testing.T) {
 	}
 	if mock.refreshCalls != 0 {
 		t.Fatalf("quota rejection must not refresh the session, saw %d refreshes", mock.refreshCalls)
+	}
+}
+
+func TestQoderForbiddenErrorsExposeStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body []byte
+	}{
+		{name: "auth rejection", body: []byte(`{"message":"account restricted"}`)},
+		{name: "busy response", body: []byte(`{"code":"10605","message":"gateway busy"}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := qoderAPIError(http.StatusForbidden, tc.body)
+			if got := backend.StatusCode(err); got != http.StatusForbidden {
+				t.Fatalf("StatusCode = %d, want %d (%v)", got, http.StatusForbidden, err)
+			}
+			if !backend.IsFailoverError(err) {
+				t.Fatalf("IsFailoverError(%v) = false, want true", err)
+			}
+		})
+	}
+}
+
+func TestQoder403FallsThroughCombo(t *testing.T) {
+	mock := &qoderMock{
+		statusTier: "personal_standard",
+		catalog:    qoderMockCatalog(),
+		chatFn: func(_ int, w http.ResponseWriter) {
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"message":"account restricted"}`)
+		},
+	}
+	qoderEngine := qoderTestEngine(t, mock, &auth.Auth{Provider: "qoder", AccessToken: "pt-restricted", Region: "cn"})
+
+	var fallbackCalls int
+	fallbackServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackCalls++
+		if r.URL.Path != "/chat/completions" {
+			t.Errorf("fallback path = %q", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"fallback\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(fallbackServer.Close)
+	fallbackEngine, err := upstream.NewEngine("fallback", fallbackServer.URL, auth.AuthStore{}, []*auth.Auth{
+		{Provider: "fallback", AccessToken: "fallback-token"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackEngine.HTTP = fallbackServer.Client()
+
+	comboPath := filepath.Join(t.TempDir(), "combos.jsonc")
+	if err := multirouter.SaveCombosFile(comboPath, map[string][]string{
+		"fast": {"qoder/Qwen-Unit", "fallback/Qwen-Unit"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	router := &multirouter.MultiBackend{
+		Qoder:  qoderEngine,
+		Custom: map[string]backend.BackendAPI{"fallback": fallbackEngine},
+		Combos: multirouter.NewCombos(comboPath),
+	}
+	result, err := router.Chat(context.Background(), &backend.ChatRequest{
+		Model:    "combo/fast",
+		Messages: []backend.ChatMessage{{Role: "user", Content: "hi"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Content != "fallback" || result.Provider != "fallback" || fallbackCalls != 1 {
+		t.Fatalf("result = %+v, fallback calls = %d", result, fallbackCalls)
 	}
 }
 

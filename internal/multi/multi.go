@@ -379,7 +379,7 @@ func (m *MultiBackend) Complete(ctx context.Context, model, prompt string) (*bac
 		}
 		slog.Warn("combo member failed", "combo", model, "model", member, "err", err)
 		lastErr = err
-		if ctx.Err() != nil || !backend.IsRetryableError(err) {
+		if ctx.Err() != nil || !backend.IsFailoverError(err) {
 			return nil, fmt.Errorf("combo %q: %w", comboName(model), err)
 		}
 	}
@@ -419,7 +419,7 @@ func (m *MultiBackend) Stream(ctx context.Context, model, prompt string, onDelta
 		}
 		slog.Warn("combo member failed", "combo", model, "model", member, "err", err)
 		lastErr = err
-		if started || ctx.Err() != nil || !backend.IsRetryableError(err) {
+		if started || ctx.Err() != nil || !backend.IsFailoverError(err) {
 			return nil, fmt.Errorf("combo %q: %w", comboName(model), err)
 		}
 	}
@@ -516,7 +516,7 @@ func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []st
 		}
 		slog.Warn("combo member failed", "combo", combo, "model", member, "err", err)
 		lastErr = err
-		if started || ctx.Err() != nil || !backend.IsRetryableError(err) {
+		if started || ctx.Err() != nil || !backend.IsFailoverError(err) {
 			return nil, fmt.Errorf("combo %q: %w", comboName(combo), err)
 		}
 	}

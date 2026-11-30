@@ -68,6 +68,12 @@ func IsRetryableError(err error) bool {
 	return msg == "eof"
 }
 
+// IsFailoverError reports whether an explicit provider combo should try its
+// next member after err.
+func IsFailoverError(err error) bool {
+	return IsRetryableError(err) || StatusCode(err) == http.StatusForbidden
+}
+
 // IsAuthError reports whether err looks like an authentication failure.
 func IsAuthError(err error) bool {
 	if err == nil {

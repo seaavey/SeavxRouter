@@ -327,6 +327,26 @@ func TestKiroChatRefreshesOnForbidden(t *testing.T) {
 	}
 }
 
+func TestKiroHTTPErrorPreservesForbiddenStatus(t *testing.T) {
+	resp := &http.Response{
+		Status:     "403 Forbidden",
+		StatusCode: http.StatusForbidden,
+		Body:       io.NopCloser(strings.NewReader(`{"message":"account restricted"}`)),
+	}
+	defer resp.Body.Close()
+
+	err := kiroHTTPError(resp)
+	if got := backend.StatusCode(err); got != http.StatusForbidden {
+		t.Fatalf("StatusCode = %d, want %d (%v)", got, http.StatusForbidden, err)
+	}
+	if !backend.IsFailoverError(err) {
+		t.Fatalf("IsFailoverError(%v) = false, want true", err)
+	}
+	if got, want := err.Error(), "403 Forbidden: account restricted"; got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+}
+
 func TestKiroChatRotatesOnQuota(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Header.Get("Authorization") {

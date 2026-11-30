@@ -388,15 +388,16 @@ func kiroHTTPError(resp *http.Response) error {
 		Error   string `json:"error"`
 	}
 	if json.Unmarshal(data, &body) == nil {
-		msg := body.Message
-		if msg == "" {
-			msg = body.Error
-		}
-		if msg != "" {
-			return fmt.Errorf("%s: %s", resp.Status, msg)
+		if body.Message != "" {
+			data = []byte(body.Message)
+		} else if body.Error != "" {
+			data = []byte(body.Error)
 		}
 	}
-	return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(data)))
+	return &backend.HTTPError{
+		Status:  resp.StatusCode,
+		Message: fmt.Sprintf("%s: %s", resp.Status, strings.TrimSpace(string(data))),
+	}
 }
 
 var kiroFingerprint = sync.OnceValue(func() string {
