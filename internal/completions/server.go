@@ -210,9 +210,24 @@ type ProviderNamer interface {
 func (s *Server) resolveModel(w http.ResponseWriter, r *http.Request, requested string) (string, bool) {
 	model := requested
 	if model == "" || model == "auto" || model == "default" {
-		model = s.backend.Default()
-		if model != "" && !s.backend.HasModel(r.Context(), model) {
-			model = ""
+		if resolver, ok := s.backend.(interface {
+			ResolveDefault(context.Context) (string, error)
+		}); ok {
+			var err error
+			model, err = resolver.ResolveDefault(r.Context())
+			if err != nil {
+				writeError(w, err)
+				return "", false
+			}
+			if model == "" {
+				writeError(w, &apiError{http.StatusServiceUnavailable, "no models available", "server_error", "model_unavailable"})
+				return "", false
+			}
+		} else {
+			model = s.backend.Default()
+			if model != "" && !s.backend.HasModel(r.Context(), model) {
+				model = ""
+			}
 		}
 	} else if !s.backend.HasModel(r.Context(), model) {
 		writeError(w, &apiError{http.StatusNotFound, "model not found: " + model, "invalid_request_error", "model_not_found"})

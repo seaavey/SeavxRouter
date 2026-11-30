@@ -252,45 +252,17 @@ type providerList struct {
 }
 
 func (m *MultiBackend) Models(ctx context.Context) ([]backend.Model, error) {
-	providers := m.providerLists()
-	fetched := make([][]backend.Model, len(providers))
-	errs := make([]error, len(providers))
-
-	var wg sync.WaitGroup
-	for i, p := range providers {
-		wg.Add(1)
-		go func(i int, p providerList) {
-			defer wg.Done()
-			fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backend.DefaultFetchTimeout)
-			defer cancel()
-			fetched[i], errs[i] = p.backend.Models(fetchCtx)
-		}(i, p)
-	}
-	wg.Wait()
+	providers, fetched, errs := m.fetchProviderModels(ctx)
+	ids := modelIDs(providers, fetched)
 
 	out := []backend.Model{}
-	seen := map[string]bool{}
 	var lastErr error
-	for i, p := range providers {
+	for i := range providers {
 		if errs[i] != nil {
 			lastErr = errs[i]
-			slog.Warn(p.name+" models unavailable", "err", errs[i])
 		}
-		for _, mo := range fetched[i] {
-			id := mo.ID
-			switch p.name {
-			case "antigravity":
-			case "codex":
-				if seen[id] {
-					id = "codex/" + id
-				}
-			default:
-				id = p.name + "/" + id
-			}
-			out = append(out, backend.Model{ID: id, Name: mo.Name})
-			if p.name == "antigravity" {
-				seen[mo.ID] = true
-			}
+		for j, mo := range fetched[i] {
+			out = append(out, backend.Model{ID: ids[i][j], Name: mo.Name})
 		}
 	}
 	for _, name := range m.Combos.Names() {
@@ -300,6 +272,96 @@ func (m *MultiBackend) Models(ctx context.Context) ([]backend.Model, error) {
 		return nil, lastErr
 	}
 	return out, nil
+}
+
+func (m *MultiBackend) fetchProviderModels(ctx context.Context) ([]providerList, [][]backend.Model, []error) {
+	providers := m.providerLists()
+	fetched := make([][]backend.Model, len(providers))
+	errs := make([]error, len(providers))
+
+	var wg sync.WaitGroup
+	for i, p := range providers {
+		wg.Add(1)
+		go func(i int, p providerList) {
+			defer wg.Done()
+			fetchCtx, cancel := context.WithTimeout(ctx, backend.DefaultFetchTimeout)
+			defer cancel()
+			fetched[i], errs[i] = p.backend.Models(fetchCtx)
+		}(i, p)
+	}
+	wg.Wait()
+
+	for i, p := range providers {
+		if errs[i] != nil {
+			slog.Warn(p.name+" models unavailable", "err", errs[i])
+		}
+	}
+	return providers, fetched, errs
+}
+
+// ResolveDefault returns a listed default model, or the first listed model if
+// the configured default is no longer available.
+func (m *MultiBackend) ResolveDefault(ctx context.Context) (string, error) {
+	providers, fetched, errs := m.fetchProviderModels(ctx)
+	ids := modelIDs(providers, fetched)
+	var first string
+	for i := range providers {
+		if len(ids[i]) > 0 && first == "" {
+			first = ids[i][0]
+		}
+	}
+	for i, p := range providers {
+		if errs[i] != nil || len(fetched[i]) == 0 {
+			continue
+		}
+		defaultModel := p.backend.Default()
+		for j, mo := range fetched[i] {
+			if mo.ID == defaultModel {
+				return ids[i][j], nil
+			}
+		}
+		break
+	}
+	if first != "" {
+		return first, nil
+	}
+	for _, name := range m.Combos.Names() {
+		return ComboPrefix + name, nil
+	}
+	for i := len(errs) - 1; i >= 0; i-- {
+		if errs[i] != nil {
+			return "", errs[i]
+		}
+	}
+	return "", fmt.Errorf("no models available")
+}
+
+func modelIDs(providers []providerList, fetched [][]backend.Model) [][]string {
+	ids := make([][]string, len(providers))
+	seen := map[string]bool{}
+	for i, p := range providers {
+		ids[i] = make([]string, 0, len(fetched[i]))
+		for _, mo := range fetched[i] {
+			ids[i] = append(ids[i], modelID(p.name, mo.ID, seen))
+		}
+	}
+	return ids
+}
+
+func modelID(provider, id string, seen map[string]bool) string {
+	switch provider {
+	case "antigravity":
+	case "codex":
+		if seen[id] {
+			id = "codex/" + id
+		}
+	default:
+		id = provider + "/" + id
+	}
+	if provider == "antigravity" {
+		seen[id] = true
+	}
+	return id
 }
 
 func (m *MultiBackend) providerLists() []providerList {

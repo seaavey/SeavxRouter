@@ -3,12 +3,14 @@ package completions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"seavxrouter/internal/backend"
+	"seavxrouter/internal/multi"
 )
 
 type chatStub struct {
@@ -17,10 +19,19 @@ type chatStub struct {
 	result       *backend.ChatResult
 	deltas       []backend.ChatDelta
 	hasNoModel   string
+	modelsErr    error
+	modelsCalls  int
+	defaultCalls int
+	modelsCtxErr error
 	err          error
 }
 
-func (c *chatStub) Models(context.Context) ([]backend.Model, error) {
+func (c *chatStub) Models(ctx context.Context) ([]backend.Model, error) {
+	c.modelsCalls++
+	c.modelsCtxErr = ctx.Err()
+	if c.modelsErr != nil {
+		return nil, c.modelsErr
+	}
 	return []backend.Model{{ID: "m"}}, nil
 }
 func (c *chatStub) HasModel(_ context.Context, id string) bool {
@@ -42,6 +53,7 @@ func (c *chatStub) Chat(_ context.Context, req *backend.ChatRequest, onDelta fun
 	return c.result, c.err
 }
 func (c *chatStub) Default() string {
+	c.defaultCalls++
 	if c.defaultModel != "" {
 		return c.defaultModel
 	}
@@ -524,6 +536,54 @@ func TestOmittedModelWithUnavailableDefaultFallsBackToBackend(t *testing.T) {
 	}
 	if stub.gotReq == nil || stub.gotReq.Model != "" {
 		t.Fatalf("backend model = %+v, want empty fallback", stub.gotReq)
+	}
+}
+
+func TestOmittedModelWithStaleCustomDefaultUsesListedModel(t *testing.T) {
+	stub := &chatStub{
+		defaultModel: "stale-default",
+		hasNoModel:   "stale-default",
+		result:       &backend.ChatResult{},
+	}
+	router := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"runcrate": stub}}
+	s := &Server{backend: router}
+	body := `{"messages":[{"role":"user","content":"hi"}]}`
+	w := httptest.NewRecorder()
+
+	s.HandleChat(w, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("stale default rejected: code %d body %s", w.Code, w.Body.String())
+	}
+	if stub.gotReq == nil || stub.gotReq.Model != "m" {
+		t.Fatalf("backend model = %+v, want listed fallback model m", stub.gotReq)
+	}
+}
+
+func TestOmittedModelWithColdFailedCatalogRespectsCancellation(t *testing.T) {
+	stub := &chatStub{
+		defaultModel: "stale-default",
+		modelsErr:    errors.New("catalog unavailable"),
+		result:       &backend.ChatResult{},
+	}
+	router := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"runcrate": stub}}
+	s := &Server{backend: router}
+	body := `{"messages":[{"role":"user","content":"hi"}]}`
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)).WithContext(ctx)
+	w := httptest.NewRecorder()
+
+	s.HandleChat(w, req)
+
+	if w.Code == http.StatusOK {
+		t.Fatalf("request unexpectedly reached chat with no catalog: body %s", w.Body.String())
+	}
+	if stub.modelsCalls != 1 || stub.modelsCtxErr != context.Canceled {
+		t.Fatalf("catalog calls = %d, context error = %v; want one canceled fetch", stub.modelsCalls, stub.modelsCtxErr)
+	}
+	if stub.defaultCalls != 0 {
+		t.Fatalf("Default called %d times after the catalog failed; want no retry", stub.defaultCalls)
 	}
 }
 
