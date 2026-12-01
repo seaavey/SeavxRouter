@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -54,13 +55,102 @@ func (b *comboHandlerBackend) Chat(_ context.Context, _ *backend.ChatRequest, on
 }
 func (*comboHandlerBackend) Default() string { return "m" }
 
+func TestComboHandlerAllRateLimitsAreQuotaExhausted(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusTooManyRequests, Message: "429 rate limit"}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusTooManyRequests, Message: "429 rate limit"}}
+	comboFile := filepath.Join(t.TempDir(), "rate-limits.jsonc")
+	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m","second/m"]}`), 0600); err != nil { t.Fatal(err) }
+	response := httptest.NewRecorder()
+	New(&multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first, "second": second}, Combos: multi.NewCombos(comboFile)}).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
+	if response.Code != http.StatusTooManyRequests || !strings.Contains(response.Body.String(), `"type":"rate_limit_error"`) || !strings.Contains(response.Body.String(), `"code":"combo_providers_exhausted"`) || first.chatCalls != 1 || second.chatCalls != 1 {
+		t.Fatalf("status/body/calls = %d/%s/%d/%d", response.Code, response.Body.String(), first.chatCalls, second.chatCalls)
+	}
+}
+
+func TestComboHandlerQuotaAndAmbiguous422IsMixed(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "This request is too large for the remaining trial balance or model context. Reduce the conversation context or upgrade your plan."}}
+	comboFile := filepath.Join(t.TempDir(), "quota-ambiguous.jsonc")
+	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m","second/m"]}`), 0600); err != nil { t.Fatal(err) }
+	response := httptest.NewRecorder()
+	New(&multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first, "second": second}, Combos: multi.NewCombos(comboFile)}).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "combo_provider_failures") || strings.Contains(response.Body.String(), "combo_providers_exhausted") || first.chatCalls != 1 || second.chatCalls != 1 {
+		t.Fatalf("status/body/calls = %d/%s/%d/%d", response.Code, response.Body.String(), first.chatCalls, second.chatCalls)
+	}
+}
+
+func TestComboHandlerTemporaryFailuresOnlyAreGatewayError(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusServiceUnavailable, Message: "temporary outage"}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusBadGateway, Message: "gateway timeout"}}
+	comboFile := filepath.Join(t.TempDir(), "temporary.jsonc")
+	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m","second/m"]}`), 0600); err != nil { t.Fatal(err) }
+	response := httptest.NewRecorder()
+	New(&multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first, "second": second}, Combos: multi.NewCombos(comboFile)}).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "combo_provider_failures") || strings.Contains(response.Body.String(), "invalid_request") || first.chatCalls != 1 || second.chatCalls != 1 {
+		t.Fatalf("status/body/calls = %d/%s/%d/%d", response.Code, response.Body.String(), first.chatCalls, second.chatCalls)
+	}
+}
+
+func TestComboHandlerQuotaOutageThenSuccess(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusServiceUnavailable, Message: "temporary outage"}}
+	third := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, result: &backend.ChatResult{Content: "Provider C completion"}}
+	comboFile := filepath.Join(t.TempDir(), "success-after-mixed.jsonc")
+	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m","second/m","third/m"]}`), 0600); err != nil { t.Fatal(err) }
+	response := httptest.NewRecorder()
+	New(&multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first, "second": second, "third": third}, Combos: multi.NewCombos(comboFile)}).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "Provider C completion") || first.chatCalls != 1 || second.chatCalls != 1 || third.chatCalls != 1 {
+		t.Fatalf("status/body/calls = %d/%s/%d/%d/%d", response.Code, response.Body.String(), first.chatCalls, second.chatCalls, third.chatCalls)
+	}
+}
+
+func TestComboHandlerWrappedFailureClassifications(t *testing.T) {
+	for _, tc := range []struct { name string; upstream error; wantStatus int; wantCode string }{
+		{"wrapped quota", fmt.Errorf("provider wrapper: %w", &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}), http.StatusTooManyRequests, "combo_providers_exhausted"},
+		{"wrapped ambiguous", fmt.Errorf("provider wrapper: %w", &backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "trial balance or context"}), http.StatusBadGateway, "combo_provider_failures"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: tc.upstream}
+			comboFile := filepath.Join(t.TempDir(), "wrapped.jsonc")
+			if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m"]}`), 0600); err != nil { t.Fatal(err) }
+			response := httptest.NewRecorder()
+			New(&multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first}, Combos: multi.NewCombos(comboFile)}).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
+			if response.Code != tc.wantStatus || !strings.Contains(response.Body.String(), tc.wantCode) || first.chatCalls != 1 { t.Fatalf("status/body/calls=%d/%s/%d", response.Code,response.Body.String(),first.chatCalls) }
+		})
+	}
+}
+
+func TestComboHandlerTemporaryOutageMixedWithQuota(t *testing.T) {
+	for _, members := range [][]string{{"first/m", "second/m"}, {"second/m", "first/m"}} {
+		quota := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusTooManyRequests, Message: "rate limit"}}
+		outage := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusServiceUnavailable, Message: "temporary outage"}}
+		comboFile := filepath.Join(t.TempDir(), "mixed-quota-outage.jsonc")
+		encoded, _ := json.Marshal(map[string][]string{"demo": members})
+		if err := os.WriteFile(comboFile, encoded, 0600); err != nil { t.Fatal(err) }
+		response := httptest.NewRecorder()
+		New(&multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": quota, "second": outage}, Combos: multi.NewCombos(comboFile)}).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
+		if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "combo_provider_failures") || strings.Contains(response.Body.String(), "combo_providers_exhausted") || quota.chatCalls != 1 || outage.chatCalls != 1 { t.Fatalf("members=%v status/body/calls=%d/%s/%d/%d", members,response.Code,response.Body.String(),quota.chatCalls,outage.chatCalls) }
+	}
+}
+
+func TestComboHandlerAmbiguous422OnlyIsNotQuota(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "This request is too large for the remaining trial balance or model context."}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "This request is too large for the remaining trial balance or model context."}}
+	comboFile := filepath.Join(t.TempDir(), "ambiguous-only.jsonc")
+	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m","second/m"]}`), 0600); err != nil { t.Fatal(err) }
+	response := httptest.NewRecorder()
+	New(&multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first, "second": second}, Combos: multi.NewCombos(comboFile)}).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "combo_provider_failures") || strings.Contains(response.Body.String(), "combo_providers_exhausted") || first.chatCalls != 1 || second.chatCalls != 1 { t.Fatalf("status/body/calls=%d/%s/%d/%d",response.Code,response.Body.String(),first.chatCalls,second.chatCalls) }
+}
+
 func TestComboHandlerFallbackOutcomeUsesHTTPErrorBody(t *testing.T) {
 	quota := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: errors.New("quota exhausted")}
 	comboFile := filepath.Join(t.TempDir(), "combos.jsonc")
-	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m"]}`), 0600); err != nil {
+	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m","second/m"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	b := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": quota}, Combos: multi.NewCombos(comboFile)}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: errors.New("quota exhausted")}
+	b := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": quota, "second": second}, Combos: multi.NewCombos(comboFile)}
 	s := New(b)
 	body := `{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`
 	w := httptest.NewRecorder()
@@ -70,6 +160,9 @@ func TestComboHandlerFallbackOutcomeUsesHTTPErrorBody(t *testing.T) {
 	}
 	if quotaCalls := quota.chatCalls; quotaCalls != 1 {
 		t.Fatalf("first attempts = %d, want 1", quotaCalls)
+	}
+	if second.chatCalls != 1 {
+		t.Fatalf("second attempts = %d, want 1", second.chatCalls)
 	}
 	var got struct {
 		Error struct {

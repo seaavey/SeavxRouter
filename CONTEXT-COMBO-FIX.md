@@ -53,6 +53,13 @@
 - Final verification logs: `/tmp/seavxrouter-task02/{backend,multi,completions,task01,task02,race,diff}.log`; `results.txt` records exit 0 for all seven commands: backend, multi, completions, Task 01 regression, Task 02 matrix, race suite, and diff check.
 - Remaining risks: custom bare model IDs with slash are inherently ambiguous with unknown provider prefixes; provider-specific model catalog validation behavior depends on each backend's `HasModel` implementation. No broad full-repository tests run.
 - Next Task 03 action: inspect the Task 03 scope/checkpoint and create its own isolated implementation/test plan; do not begin it as part of this commit.
+## Task 03 — Mixed failure HTTP handler integration
+- Added `internal/completions/combo_handler_agent_test.go` coverage for quota-only, all rate limits, quota+ambiguous 422, quota+503, rate limit+temporary outage in both orders, ambiguous-only, temporary-only, wrapped quota/ambiguous, and quota+outage followed by success.
+- Verified contract: quota-only → HTTP 429 `rate_limit_error` / `combo_providers_exhausted`; mixed/outage/ambiguous → HTTP 502 `backend_error` / `combo_provider_failures`; successful fallback → HTTP 200 with Provider C response. Calls and attempts are checked. Task 03 focused matrix exit 0.
+- Verification logs: `/tmp/seavxrouter-task03/`. `results.txt` records exit 0 for backend, multi, completions, race, legacy custom routing, Task 01, Task 02, Task 03 matrix, and diff check.
+- No Task 03 production defect demonstrated. Existing aggregation and handler mapping passed. Wrapped errors preserve classification. Risks: arbitrary unknown slash-prefix remains ambiguous with legacy slash-containing bare model IDs; mixed streaming handler coverage is not included.
+- Next Task 04 action: inspect its scope and acceptance criteria; do not combine its work with Task 03.
+
 - Test: `internal/completions/combo_handler_agent_test.go::TestComboHandlerFallsBackAfterAmbiguous422`.
 - Setup: real `multi.MultiBackend` Combo with deterministic custom backends; provider A returns HTTP 422 with the exact ambiguous trial-balance/context message; provider B returns `response from Provider B`.
 - Assertions: HTTP 200; body content comes from provider B; A called once; B called once (combo config establishes A→B attempt order).
