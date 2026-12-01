@@ -1,0 +1,55 @@
+# Combo fallback incident — Milestone 1 checkpoint
+
+## Scope and status
+- Repository: `/root/SeavxRouter`; branch: `fix/combo-provider-fallback`; base checkpoint: `b5c4c7d29276fbe2876ba5c0c34cd7e0c5ed3cc0`.
+- Milestone 1 includes provider-specific error classification, wrapped status preservation, ambiguous 422 handling, Chat/Complete/Stream fallback, deterministic `ComboFailure` aggregation, correct HTTP/SSE metadata, and compatibility tests.
+- Milestone 2 is deferred and is not a delivery blocker absent a demonstrated Milestone 1 safety/correctness dependency.
+- Existing user work preserved; no reset/stash. No commit, push, PR, merge, or production change has been performed.
+
+## Proven root cause
+- `internal/multi/multi.go` retries combo members only when `backend.IsFailoverError` classifies the upstream error retryable. Typed 422 errors describing remaining trial balance OR model context were not failover-eligible in the base classifier.
+- The phrase is ambiguous and cannot establish quota exhaustion. Exact incident regression coverage was observed failing before the classifier change. No production logs were available to establish the specific production trigger.
+
+## Implementation present
+- `internal/backend/errors.go`: typed/wrapped status classification, context/client/auth/access/temporary/ambiguous/capacity/rate-limit classes, safe upstream message sanitization.
+- `internal/multi/multi.go`: ComboFailure tracks attempts and aggregate outcome; Chat/Complete/Stream use fallback before stream output and do not retry after output commitment.
+- `internal/completions/server.go`, `openai.go`, `anthropic.go`: normalized OpenAI-compatible response and SSE metadata, with combo exhaustion metadata only for ComboFailure. Streaming log status retains upstream status except legacy quota→429 mapping.
+- Existing changes in `internal/providers/upstream/custom.go` and tests remain part of the tree.
+
+## Acceptance and verification evidence
+- Real-combo handler test: `internal/completions/combo_handler_agent_test.go::TestComboHandlerFallbackOutcomeUsesHTTPErrorBody`; quota-only error returns JSON 429, OpenAI type/code asserted, attempts asserted (one quota provider; second member uncalled). PASS.
+- Non-combo metadata: `internal/completions/combo_handler_agent_test.go::TestStandaloneHandlerErrorHasNoComboMetadata`. PASS.
+- SSE post-commit error event: `internal/completions/combo_handler_agent_test.go::TestStreamingHandlerWritesErrorEventAfterProviderFailure`. PASS; only one provider and no fallback output duplication is not asserted through a real combo.
+- Aggregate classification: `internal/multi/aggregation_agent_test.go::TestAggregateComboFailureKinds` includes quota+unclassified outage => mixed, preventing quota-only. `TestAggregateComboFailureOrderIndependent` covers quota/context reversed. PASS.
+- Provider outage resolution classification: `internal/multi/aggregation_agent_test.go::TestAggregateComboFailureKinds` covers provider-not-configured => unavailable. `upstreamError` maps this to 502 `combo_providers_unavailable`. Focused multi/completions tests PASS.
+- Final quality gate on the current source after all implemented changes: `git diff --check`, `go test ./... -count=1`, `go test -race ./... -count=1`, `go vet ./...`, `go build ./...`: PASS (exit 0 for the combined command).
+- No repository CI workflow/Makefile/Taskfile was found. No PR exists yet.
+
+
+## Reviewer findings and resolution
+- Independent reviewer found: quota + unclassified/outage member could incorrectly aggregate as quota-only, yielding false HTTP 429. Patched `aggregateComboFailure` to classify any quota+terminal mixture as mixed; added regression in `internal/multi/aggregation_agent_test.go`. Focused multi/completions tests pass after this change.
+- Reviewer also noted custom `HTTPError.Is` ignores added metadata fields. It currently matches typed HTTP errors by status/message, consistent with the pre-existing identity semantics; no distinct sentinel-identity requirement was evidenced and the fields are transport metadata, not identity keys. Reassess if callers depend on metadata-sensitive `errors.Is`.
+- No Critical/High findings were reported; the false-429 P2 finding was corrected.
+
+## Deferred Milestone 2 requirements
+- Unified provider cooldown interface.
+- Generic Retry-After infrastructure.
+- Capability-aware provider eligibility architecture.
+- Request ID propagation infrastructure.
+- Expanded structured observability.
+
+## Remaining gaps and risks
+- Handler-level acceptance matrix remains incomplete: no verified HTTP cases yet for fallback success after ambiguous 422 or confirmed quota exhaustion, all-provider rate-limits, quota+ambiguous response mapping, all-context failure response, terminal client error, wrapped ambiguous handler path, resolution+quota/outage HTTP response, or equivalent reversed order at the handler seam.
+- Streaming: no verified real-combo SSE tests for pre-commit fallback success, pre-commit all-quota actual HTTP 429, mixed failures, or no duplicate partial tokens/tool calls after commitment. Existing stream unit coverage verifies error event, not full required output assertions.
+- Provider resolution classification is currently detected from error text (`provider not configured`) and classified as unavailable; errors from provider-specific configuration/resolution paths should be exercised at the HTTP handler seam before release.
+- Final quality gate has passed on current source, but no commit/push/PR/review-after-full-acceptance has occurred.
+
+## Task 01 — Ambiguous 422 fallback integration
+- Test: `internal/completions/combo_handler_agent_test.go::TestComboHandlerFallsBackAfterAmbiguous422`.
+- Setup: real `multi.MultiBackend` Combo with deterministic custom backends; provider A returns HTTP 422 with the exact ambiguous trial-balance/context message; provider B returns `response from Provider B`.
+- Assertions: HTTP 200; body content comes from provider B; A called once; B called once (combo config establishes A→B attempt order).
+- Targeted test command: `go test ./internal/completions -run '^TestComboHandlerFallsBackAfterAmbiguous422$' -count=1 -v` — PASS.
+- Package tests: `go test ./internal/completions -count=1` — PASS.
+- `git diff --check` — PASS.
+- No production code change required; existing error classification/fallback path passed this HTTP integration test.
+- Not yet committed; Task 01 file changes are staged for an isolated checkpoint commit after checking that no unrelated changes enter it.
