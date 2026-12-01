@@ -44,7 +44,15 @@
 - Provider resolution classification is currently detected from error text (`provider not configured`) and classified as unavailable; errors from provider-specific configuration/resolution paths should be exercised at the HTTP handler seam before release.
 - Final quality gate has passed on current source, but no commit/push/PR/review-after-full-acceptance has occurred.
 
-## Task 01 — Ambiguous 422 fallback integration
+## Task 02.1 — Regression recovery and verification
+- `internal/multi` initial failure: `TestCustomProviderRouting`; assertion at `multi_test.go:125`, expected bare model fallback to resolve the sole custom provider, actual `unknown provider "deepseek-ai"`.
+- Root cause: unknown slash-prefix resolution returned immediately, preventing legacy fallback for bare model IDs containing `/` (e.g. `deepseek-ai/deepseek-v3`). Restored the existing single-custom-provider fallback; targeted test and full multi package pass.
+- Existing fixed-prefix resolution now validates model availability for providers exposing model catalogs; unavailable member failures are recorded and aggregated without upstream requests. Resolution-only and mixed cases use 502 (`backend_error`, `combo_providers_unavailable` or `combo_provider_failures`); mixed quota/outage is not mislabeled 429 or client-side 4xx. Temporary upstream errors participate in mixed classification; quota-only remains 429.
+- Integration tests: `TestComboHandlerAllResolutionFailuresAreUnavailable` PASS; `TestComboHandlerResolutionFailureFallsBackToSuccess` PASS; `TestComboHandlerResolutionAndQuotaIsMixed` PASS (both member orders); `TestComboHandlerResolutionAndOutageIsGatewayError` PASS (both member orders). The unknown arbitrary-prefix case is not asserted as unknown because it is ambiguous with legacy bare-model fallback.
+- Task 01 `TestComboHandlerFallsBackAfterAmbiguous422`: PASS on final state.
+- Final verification logs: `/tmp/seavxrouter-task02/{backend,multi,completions,task01,task02,race,diff}.log`; `results.txt` records exit 0 for all seven commands: backend, multi, completions, Task 01 regression, Task 02 matrix, race suite, and diff check.
+- Remaining risks: custom bare model IDs with slash are inherently ambiguous with unknown provider prefixes; provider-specific model catalog validation behavior depends on each backend's `HasModel` implementation. No broad full-repository tests run.
+- Next Task 03 action: inspect the Task 03 scope/checkpoint and create its own isolated implementation/test plan; do not begin it as part of this commit.
 - Test: `internal/completions/combo_handler_agent_test.go::TestComboHandlerFallsBackAfterAmbiguous422`.
 - Setup: real `multi.MultiBackend` Combo with deterministic custom backends; provider A returns HTTP 422 with the exact ambiguous trial-balance/context message; provider B returns `response from Provider B`.
 - Assertions: HTTP 200; body content comes from provider B; A called once; B called once (combo config establishes A→B attempt order).

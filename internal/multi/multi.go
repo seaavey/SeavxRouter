@@ -147,30 +147,48 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			if m.Codex == nil {
 				return nil, "", "", fmt.Errorf("codex provider not configured; run: seavxrouter login codex")
 			}
+			if !m.Codex.HasModel(ctx, normalizeModel(id)) {
+				return nil, "", "", fmt.Errorf("codex provider cannot resolve model %q", id)
+			}
 			return m.Codex, normalizeModel(id), name, nil
 		case "antigravity":
 			if m.Antigravity == nil {
 				return nil, "", "", fmt.Errorf("antigravity provider not configured; run: seavxrouter login")
+			}
+			if !m.Antigravity.HasModel(ctx, normalizeModel(id)) {
+				return nil, "", "", fmt.Errorf("antigravity provider cannot resolve model %q", id)
 			}
 			return m.Antigravity, normalizeModel(id), name, nil
 		case "codebuddy":
 			if m.CodeBuddy == nil {
 				return nil, "", "", fmt.Errorf("codebuddy provider not configured; run: seavxrouter login codebuddy")
 			}
+			if !m.CodeBuddy.HasModel(ctx, codebuddy.ModelID(id)) {
+				return nil, "", "", fmt.Errorf("codebuddy provider cannot resolve model %q", id)
+			}
 			return m.CodeBuddy, codebuddy.ModelID(id), name, nil
 		case "qoder":
 			if m.Qoder == nil {
 				return nil, "", "", fmt.Errorf("qoder provider not configured; run: seavxrouter login qoder")
+			}
+			if !m.Qoder.HasModel(ctx, id) {
+				return nil, "", "", fmt.Errorf("qoder provider cannot resolve model %q", id)
 			}
 			return m.Qoder, id, name, nil
 		case "kiro":
 			if m.Kiro == nil {
 				return nil, "", "", fmt.Errorf("kiro provider not configured; run: seavxrouter login kiro")
 			}
+			if !m.Kiro.HasModel(ctx, kiro.ModelID(id)) {
+				return nil, "", "", fmt.Errorf("kiro provider cannot resolve model %q", id)
+			}
 			return m.Kiro, kiro.ModelID(id), name, nil
 		case "verboo":
 			if m.Verboo == nil {
 				return nil, "", "", fmt.Errorf("verboo provider not configured; run: seavxrouter login verboo")
+			}
+			if !m.Verboo.HasModel(ctx, id) {
+				return nil, "", "", fmt.Errorf("verboo provider cannot resolve model %q", id)
 			}
 			return m.Verboo, id, name, nil
 		case "nvidia":
@@ -182,26 +200,42 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			if m.Groq == nil {
 				return nil, "", "", fmt.Errorf("groq provider not configured; run: seavxrouter login groq")
 			}
+			if !m.Groq.HasModel(ctx, id) {
+				return nil, "", "", fmt.Errorf("groq provider cannot resolve model %q", id)
+			}
 			return m.Groq, id, name, nil
 		case "cloudflare", "cf":
 			if m.Cloudflare == nil {
 				return nil, "", "", fmt.Errorf("cloudflare provider not configured; run: seavxrouter login cloudflare")
+			}
+			if !m.Cloudflare.HasModel(ctx, id) {
+				return nil, "", "", fmt.Errorf("cloudflare provider cannot resolve model %q", id)
 			}
 			return m.Cloudflare, id, "cloudflare", nil
 		case "ccode":
 			if m.CCode == nil {
 				return nil, "", "", fmt.Errorf("ccode provider not configured; run: seavxrouter login ccode")
 			}
+			if !m.CCode.HasModel(ctx, id) {
+				return nil, "", "", fmt.Errorf("ccode provider cannot resolve model %q", id)
+			}
 			return m.CCode, id, name, nil
 		case "opencode":
 			if m.OpenCode == nil {
 				return nil, "", "", fmt.Errorf("opencode provider not configured; run: seavxrouter login opencode")
+			}
+			if !m.OpenCode.HasModel(ctx, id) {
+				return nil, "", "", fmt.Errorf("opencode provider cannot resolve model %q", id)
 			}
 			return m.OpenCode, id, name, nil
 		}
 		if b, ok := m.custom(name); ok {
 			return b, id, name, nil
 		}
+		if len(m.Custom) > 0 {
+			return m.Custom[m.customNames()[0]], model, m.customNames()[0], nil
+		}
+		return nil, "", "", fmt.Errorf("unknown provider %q", name)
 	}
 	model = normalizeModel(model)
 	if m.Codex != nil && model != "" && m.Codex.HasModel(ctx, model) {
@@ -419,12 +453,12 @@ func (m *MultiBackend) Complete(ctx context.Context, model, prompt string) (*bac
 		}
 		return b.Complete(ctx, id, prompt)
 	}
-	var lastErr error
+	attempts := make([]ComboAttempt, 0, len(members))
 	for _, member := range members {
 		b, id, _, err := m.resolveNamed(ctx, member)
 		if err != nil {
 			slog.Warn("combo member unavailable", "combo", model, "model", member, "err", err)
-			lastErr = err
+			attempts = append(attempts, ComboAttempt{Model: member, Err: err})
 			continue
 		}
 		result, err := b.Complete(ctx, id, prompt)
@@ -432,12 +466,12 @@ func (m *MultiBackend) Complete(ctx context.Context, model, prompt string) (*bac
 			return result, nil
 		}
 		slog.Warn("combo member failed", "combo", model, "model", member, "err", err)
-		lastErr = err
+		attempts = append(attempts, ComboAttempt{Model: member, Err: err})
 		if ctx.Err() != nil || !backend.IsFailoverError(err) {
-			return nil, fmt.Errorf("combo %q: %w", comboName(model), err)
+			return nil, aggregateComboFailure(model, attempts)
 		}
 	}
-	return nil, comboError(model, lastErr)
+	return nil, aggregateComboFailure(model, attempts)
 }
 
 func (m *MultiBackend) Stream(ctx context.Context, model, prompt string, onDelta func(string)) (*backend.Result, error) {
@@ -452,12 +486,12 @@ func (m *MultiBackend) Stream(ctx context.Context, model, prompt string, onDelta
 		}
 		return b.Stream(ctx, id, prompt, onDelta)
 	}
-	var lastErr error
+	attempts := make([]ComboAttempt, 0, len(members))
 	for _, member := range members {
 		b, id, _, err := m.resolveNamed(ctx, member)
 		if err != nil {
 			slog.Warn("combo member unavailable", "combo", model, "model", member, "err", err)
-			lastErr = err
+			attempts = append(attempts, ComboAttempt{Model: member, Err: err})
 			continue
 		}
 		var started bool
@@ -472,12 +506,12 @@ func (m *MultiBackend) Stream(ctx context.Context, model, prompt string, onDelta
 			return result, nil
 		}
 		slog.Warn("combo member failed", "combo", model, "model", member, "err", err)
-		lastErr = err
+		attempts = append(attempts, ComboAttempt{Model: member, Err: err})
 		if started || ctx.Err() != nil || !backend.IsFailoverError(err) {
-			return nil, fmt.Errorf("combo %q: %w", comboName(model), err)
+			return nil, aggregateComboFailure(model, attempts)
 		}
 	}
-	return nil, comboError(model, lastErr)
+	return nil, aggregateComboFailure(model, attempts)
 }
 
 // Chat sends one request to the provider that owns the model. Failures never
@@ -539,17 +573,18 @@ func (m *MultiBackend) Chat(ctx context.Context, req *backend.ChatRequest, onDel
 // moves to the next member; after output the stream cannot switch, and a
 // non-retryable failure would fail on every member, so both end the request.
 func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []string, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
-	var lastErr error
+	attempts := make([]ComboAttempt, 0, len(members))
 	for _, member := range members {
 		if strings.HasPrefix(member, ComboPrefix) {
-			lastErr = fmt.Errorf("combo %q cannot contain combo %q", combo, member)
+			lastErr := fmt.Errorf("combo %q cannot contain combo %q", combo, member)
+			attempts = append(attempts, ComboAttempt{Model: member, Err: lastErr})
 			slog.Warn("combo member is another combo", "combo", combo, "model", member)
 			continue
 		}
 		b, id, provider, err := m.resolveNamed(ctx, member)
 		if err != nil {
 			slog.Warn("combo member unavailable", "combo", combo, "model", member, "err", err)
-			lastErr = err
+			attempts = append(attempts, ComboAttempt{Model: member, Err: err})
 			continue
 		}
 		var started bool
@@ -569,23 +604,118 @@ func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []st
 			return result, nil
 		}
 		slog.Warn("combo member failed", "combo", combo, "model", member, "err", err)
-		lastErr = err
+		attempts = append(attempts, ComboAttempt{Model: member, Err: err})
 		if started || ctx.Err() != nil || !backend.IsFailoverError(err) {
-			return nil, fmt.Errorf("combo %q: %w", comboName(combo), err)
+			return nil, aggregateComboFailure(combo, attempts)
 		}
 	}
-	return nil, comboError(combo, lastErr)
+	return nil, aggregateComboFailure(combo, attempts)
 }
 
 func comboName(model string) string {
 	return strings.TrimPrefix(model, ComboPrefix)
 }
 
+type ComboFailureClass string
+
+const (
+	ComboFailureQuotaOnly   ComboFailureClass = "quota_only"
+	ComboFailureContextOnly ComboFailureClass = "context_only"
+	ComboFailureMixed       ComboFailureClass = "mixed_or_ambiguous"
+	ComboFailureTerminal    ComboFailureClass = "terminal"
+	ComboFailureUnavailable ComboFailureClass = "provider_unavailable"
+)
+
+type ComboAttempt struct {
+	Model string
+	Err   error
+	Class backend.ErrorClass
+}
+
+type ComboFailure struct {
+	Name          string
+	Cause         error
+	Attempts      []ComboAttempt
+	Class         ComboFailureClass
+	QuotaOnly     bool
+	EligibleTried int
+}
+
+func (e *ComboFailure) Error() string {
+	if e.Cause == nil {
+		return fmt.Sprintf("combo %q has no usable members", e.Name)
+	}
+	return fmt.Sprintf("combo %q exhausted: %v", e.Name, e.Cause)
+}
+func (e *ComboFailure) Unwrap() error { return e.Cause }
+
+func aggregateComboFailure(combo string, attempts []ComboAttempt) *ComboFailure {
+	f := &ComboFailure{Name: comboName(combo), Attempts: append([]ComboAttempt(nil), attempts...)}
+	quota, contextOnly, terminal, ambiguous := false, false, false, false
+	for i := range f.Attempts {
+		a := &f.Attempts[i]
+		if a.Err == nil {
+			continue
+		}
+		f.Cause = a.Err
+		if strings.Contains(strings.ToLower(a.Err.Error()), "provider not configured") || strings.Contains(strings.ToLower(a.Err.Error()), "unknown provider") || strings.Contains(strings.ToLower(a.Err.Error()), "cannot resolve model") {
+			a.Class = backend.ErrorClassProviderAccess
+		} else {
+			a.Class = backend.ClassifyError(a.Err)
+		}
+		switch a.Class {
+		case backend.ErrorClassRateLimited, backend.ErrorClassCapacityExhausted:
+			quota = true
+			f.EligibleTried++
+		case backend.ErrorClassContextLimit:
+			contextOnly = true
+			f.EligibleTried++
+		case backend.ErrorClassAmbiguous:
+			ambiguous = true
+			f.EligibleTried++
+		case backend.ErrorClassTemporary, backend.ErrorClassProviderAuth:
+			terminal = true
+			f.EligibleTried++
+			if backend.ClassifyError(a.Err) == backend.ErrorClassTemporary {
+				ambiguous = true
+			}
+		case backend.ErrorClassProviderAccess:
+			terminal = true
+		default:
+			terminal = true
+		}
+	}
+	switch {
+	case len(attempts) > 0 && quota && !contextOnly && !terminal && !ambiguous:
+		f.Class, f.QuotaOnly = ComboFailureQuotaOnly, true
+	case len(attempts) > 0 && contextOnly && !quota && !terminal && !ambiguous:
+		f.Class = ComboFailureContextOnly
+	case ambiguous || quota && (contextOnly || terminal) || contextOnly && terminal:
+		f.Class = ComboFailureMixed
+	case len(attempts) > 0 && !quota && !contextOnly && !ambiguous && terminal:
+		allUnavailable := true
+		for _, attempt := range f.Attempts {
+			if attempt.Class != backend.ErrorClassUnknown && attempt.Class != backend.ErrorClassProviderAccess {
+				allUnavailable = false
+				break
+			}
+		}
+		if allUnavailable {
+			f.Class = ComboFailureUnavailable
+		} else {
+			f.Class = ComboFailureTerminal
+		}
+	default:
+		f.Class = ComboFailureTerminal
+	}
+	return f
+}
+
 func comboError(combo string, err error) error {
 	if err == nil {
-		return fmt.Errorf("combo %q has no usable members", comboName(combo))
+		return aggregateComboFailure(combo, nil)
 	}
-	return fmt.Errorf("combo %q exhausted: %w", comboName(combo), err)
+	return aggregateComboFailure(combo, []ComboAttempt{{Err: err}})
 }
 
 // retryBackoff is the pause before retrying a transient, non-quota failure on
