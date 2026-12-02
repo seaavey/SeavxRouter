@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +31,9 @@ type comboHandlerBackend struct {
 	chatCalls    int
 	lastRequest  *backend.ChatRequest
 	requestOrder []string
+	orderMu      *sync.Mutex
+	orderLog     *[]string
+	providerTag  string
 
 	// deltas are delivered through the Chat callback, in order.
 	deltas []string
@@ -71,6 +75,11 @@ func (b *comboHandlerBackend) Stream(context.Context, string, string, func(strin
 func (b *comboHandlerBackend) Chat(ctx context.Context, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
 	b.chatCalls++
 	b.lastRequest = req
+	if b.orderMu != nil && b.orderLog != nil {
+		b.orderMu.Lock()
+		*b.orderLog = append(*b.orderLog, b.providerTag)
+		b.orderMu.Unlock()
+	}
 	if b.started != nil {
 		select {
 		case b.started <- struct{}{}:
@@ -866,6 +875,10 @@ func TestComboStreamingFixtureSanity(t *testing.T) {
 func TestComboStreamingFallbackAfterAmbiguous422(t *testing.T) {
 	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "This request is too large for the remaining trial balance or model context. Reduce the conversation context or upgrade your plan."}}
 	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"Provider B response"}}
+	var orderMu sync.Mutex
+	var order []string
+	first.orderMu, first.orderLog, first.providerTag = &orderMu, &order, "first"
+	second.orderMu, second.orderLog, second.providerTag = &orderMu, &order, "second"
 	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
 	response, body := postStreamCombo(t, server.URL)
 	out := parseStream(t, body)
@@ -877,6 +890,11 @@ func TestComboStreamingFallbackAfterAmbiguous422(t *testing.T) {
 	}
 	if first.chatCalls != 1 || second.chatCalls != 1 {
 		t.Fatalf("Chat attempts = %d/%d, want ordered 1/1", first.chatCalls, second.chatCalls)
+	}
+	orderMu.Lock()
+	defer orderMu.Unlock()
+	if len(order) != 2 || order[0] != "first" || order[1] != "second" {
+		t.Fatalf("provider order = %v, want [first second]", order)
 	}
 }
 
