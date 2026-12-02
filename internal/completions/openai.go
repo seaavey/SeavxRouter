@@ -411,11 +411,20 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		s.logFailure(r, status, err)
 		if !committed {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return
+			}
 			writeError(w, err)
 			return
 		}
 		metadata := streamErrorMetadata(err)
-		errorBody := map[string]any{"message": err.Error(), "type": metadata.typ, "code": metadata.code}
+		if status := backend.StatusCode(err); status > 0 {
+			metadata.status = status
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return
+		}
+		errorBody := map[string]any{"message": err.Error(), "type": metadata.typ, "code": metadata.code, "status": metadata.status}
 		if metadata.combo {
 			errorBody["combo_providers_exhausted"] = true
 		}

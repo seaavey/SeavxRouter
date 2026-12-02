@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -617,10 +618,19 @@ func postStreamCombo(t *testing.T, serverURL string) (*http.Response, string) {
 
 // streamOutcome is what a client can observe in an SSE completion stream.
 type streamOutcome struct {
-	content  string
-	errors   []string
-	finishes []string
-	terminat bool
+	content       string
+	errors        []string
+	finishes      []string
+	terminat      bool
+	roles         int
+	reasoning     []string
+	toolIDs       []string
+	toolNames     []string
+	toolIndexes   []int
+	arguments     []string
+	errorTypes    []string
+	errorCodes    []string
+	errorStatuses []int
 }
 
 // parseStream reassembles the deltas so assertions cover the whole visible
@@ -641,12 +651,25 @@ func parseStream(t *testing.T, body string) streamOutcome {
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
-					Content string `json:"content"`
+					Role      string `json:"role"`
+					Content   string `json:"content"`
+					Reasoning string `json:"reasoning_content"`
+					ToolCalls []struct {
+						ID       string `json:"id"`
+						Index    int    `json:"index"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
 				} `json:"delta"`
 				FinishReason *string `json:"finish_reason"`
 			} `json:"choices"`
 			Error *struct {
 				Message string `json:"message"`
+				Type    string `json:"type"`
+				Code    string `json:"code"`
+				Status  int    `json:"status"`
 			} `json:"error"`
 		}
 		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
@@ -654,9 +677,32 @@ func parseStream(t *testing.T, body string) streamOutcome {
 		}
 		if chunk.Error != nil {
 			out.errors = append(out.errors, chunk.Error.Message)
+			out.errorTypes = append(out.errorTypes, chunk.Error.Type)
+			out.errorCodes = append(out.errorCodes, chunk.Error.Code)
+			out.errorStatuses = append(out.errorStatuses, chunk.Error.Status)
 		}
 		for _, choice := range chunk.Choices {
-			out.content += choice.Delta.Content
+			if choice.Delta.Role == "assistant" {
+				out.roles++
+			}
+			if choice.Delta.Content != "" {
+				out.content += choice.Delta.Content
+			}
+			if choice.Delta.Reasoning != "" {
+				out.reasoning = append(out.reasoning, choice.Delta.Reasoning)
+			}
+			for _, tool := range choice.Delta.ToolCalls {
+				out.toolIndexes = append(out.toolIndexes, tool.Index)
+				if tool.ID != "" {
+					out.toolIDs = append(out.toolIDs, tool.ID)
+				}
+				if tool.Function.Name != "" {
+					out.toolNames = append(out.toolNames, tool.Function.Name)
+				}
+				if tool.Function.Arguments != "" {
+					out.arguments = append(out.arguments, tool.Function.Arguments)
+				}
+			}
 			if choice.FinishReason != nil {
 				out.finishes = append(out.finishes, *choice.FinishReason)
 			}
@@ -775,6 +821,46 @@ func TestComboHandlerStreamLateFailureStopsWithoutFallback(t *testing.T) {
 	}
 	if !out.terminat {
 		t.Fatalf("stream missing [DONE] after late failure; body=%s", body)
+	}
+}
+
+func TestComboHandlerStreamCancelDuringFirstProviderPreventsFallback(t *testing.T) {
+	started := make(chan struct{}, 1)
+	canceled := make(chan struct{})
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, started: started, release: make(chan struct{}), canceled: canceled, err: &backend.HTTPError{Status: 503, Message: "would retry if not canceled"}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	ctx, cancel := context.WithCancel(context.Background())
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(streamComboBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		response, err := (&http.Client{Timeout: 8 * time.Second}).Do(request)
+		if err == nil {
+			response.Body.Close()
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("provider did not start")
+	}
+	cancel()
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first provider did not observe cancellation")
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler/client did not terminate")
+	}
+	if first.chatCalls != 1 || second.chatCalls != 0 {
+		t.Fatalf("provider attempts=%d/%d, want only first", first.chatCalls, second.chatCalls)
 	}
 }
 
@@ -1300,6 +1386,89 @@ func TestComboStreamingFlushFailureCancelsWithoutFallback(t *testing.T) {
 	}
 	if first.calls != 1 || second.chatCalls != 0 {
 		t.Fatalf("calls=%d/%d", first.calls, second.chatCalls)
+	}
+}
+
+func TestComboStreamingPostCommitFailureSafety(t *testing.T) {
+	cases := []struct {
+		name              string
+		deltas            []backend.ChatDelta
+		err               error
+		wantContent       string
+		wantReasoning     []string
+		wantIDs           []string
+		wantNames         []string
+		wantArgs          []string
+		wantIndexes       []int
+		wantErrorTypes    []string
+		wantErrorCodes    []string
+		wantErrorStatuses []int
+	}{
+		{"single text", []backend.ChatDelta{{Content: "once"}}, &backend.HTTPError{Status: 503, Message: "outage"}, "once", nil, nil, nil, nil, nil, []string{"backend_error"}, []string{"combo_provider_failures"}, []int{503}},
+		{"multiple ordered text", []backend.ChatDelta{{Content: "one"}, {Content: "two"}}, &backend.HTTPError{Status: 503, Message: "outage"}, "onetwo", nil, nil, nil, nil, nil, []string{"backend_error"}, []string{"combo_provider_failures"}, []int{503}},
+		{"reasoning", []backend.ChatDelta{{Thinking: "private reasoning"}}, &backend.HTTPError{Status: 503, Message: "outage"}, "", []string{"private reasoning"}, nil, nil, nil, nil, []string{"backend_error"}, []string{"combo_provider_failures"}, []int{503}},
+		{"partial tool", []backend.ChatDelta{{ToolCalls: []backend.ToolCall{{ID: "call-partial", Name: "lookup", Arguments: `{"q":`}}}}, &backend.HTTPError{Status: 503, Message: "outage"}, "", nil, []string{"call-partial"}, []string{"lookup"}, []string{`{"q":`}, []int{0}, []string{"backend_error"}, []string{"combo_provider_failures"}, []int{503}},
+		{"complete tool", []backend.ChatDelta{{ToolCalls: []backend.ToolCall{{ID: "call-complete", Name: "lookup", Arguments: `{"q":"x"}`}}}}, &backend.HTTPError{Status: 503, Message: "outage"}, "", nil, []string{"call-complete"}, []string{"lookup"}, []string{`{"q":"x"}`}, []int{0}, []string{"backend_error"}, []string{"combo_provider_failures"}, []int{503}},
+		{"multiple tools", []backend.ChatDelta{{ToolCalls: []backend.ToolCall{{ID: "call-1", Name: "one", Arguments: "{"}, {ID: "call-2", Name: "two", Arguments: "[]"}}}}, &backend.HTTPError{Status: 503, Message: "outage"}, "", nil, []string{"call-1", "call-2"}, []string{"one", "two"}, []string{"{", "[]"}, []int{0, 1}, []string{"backend_error"}, []string{"combo_provider_failures"}, []int{503}},
+
+		{"quota after output", []backend.ChatDelta{{Content: "before quota"}}, &backend.HTTPError{Status: 429, Message: "quota exhausted"}, "before quota", nil, nil, nil, nil, nil, []string{"rate_limit_error"}, []string{"combo_providers_exhausted"}, []int{429}},
+		{"rate-limit after output", []backend.ChatDelta{{Content: "before 429"}}, &backend.HTTPError{Status: 429, Message: "rate limited"}, "before 429", nil, nil, nil, nil, nil, []string{"rate_limit_error"}, []string{"combo_providers_exhausted"}, []int{429}},
+		{"metadata only retries", []backend.ChatDelta{{}}, &backend.HTTPError{Status: 503, Message: "ambiguous metadata"}, "fallback only", nil, nil, nil, nil, nil, nil, nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var order []string
+			first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, callbackDeltas: tc.deltas, lateErr: tc.err, orderMu: &mu, orderLog: &order, providerTag: "first"}
+			second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"fallback only"}, orderMu: &mu, orderLog: &order, providerTag: "second"}
+			server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+			response, body := postStreamCombo(t, server.URL)
+			out := parseStream(t, body)
+			if response.StatusCode != 200 {
+				t.Fatalf("status=%d", response.StatusCode)
+			}
+			if len(tc.wantErrorTypes) == 0 {
+				if first.chatCalls != 1 || second.chatCalls != 1 || out.content != tc.wantContent || len(out.errors) != 0 || out.roles != 1 || len(out.finishes) != 1 || out.finishes[0] != "stop" || !out.terminat {
+					t.Fatalf("safe fallback calls=%d/%d outcome=%+v body=%s", first.chatCalls, second.chatCalls, out, body)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if len(order) != 2 || order[0] != "first" || order[1] != "second" {
+					t.Fatalf("order=%v", order)
+				}
+				return
+			}
+			if first.chatCalls != 1 || second.chatCalls != 0 {
+				t.Fatalf("unsafe fallback calls=%d/%d", first.chatCalls, second.chatCalls)
+			}
+			if tc.wantContent != "" && strings.Count(out.content, tc.wantContent) != 1 {
+				t.Fatalf("content occurrences=%d, expected once", strings.Count(out.content, tc.wantContent))
+			}
+			if tc.wantReasoning != nil && !reflect.DeepEqual(out.reasoning, tc.wantReasoning) {
+				t.Fatalf("reasoning=%v want=%v", out.reasoning, tc.wantReasoning)
+			}
+			if tc.wantIDs != nil && !reflect.DeepEqual(out.toolIDs, tc.wantIDs) {
+				t.Fatalf("tool IDs=%v want=%v", out.toolIDs, tc.wantIDs)
+			}
+			if tc.wantNames != nil && !reflect.DeepEqual(out.toolNames, tc.wantNames) {
+				t.Fatalf("tool names=%v want=%v", out.toolNames, tc.wantNames)
+			}
+			if tc.wantArgs != nil && !reflect.DeepEqual(out.arguments, tc.wantArgs) {
+				t.Fatalf("arguments=%v want=%v", out.arguments, tc.wantArgs)
+			}
+			if tc.wantIndexes != nil && !reflect.DeepEqual(out.toolIndexes, tc.wantIndexes) {
+				t.Fatalf("indexes=%v want=%v", out.toolIndexes, tc.wantIndexes)
+			}
+			if strings.Contains(out.content, "fallback only") && len(tc.wantErrorTypes) > 0 {
+				t.Fatal("failed provider output contaminated response")
+			}
+			if out.roles != 1 || !out.terminat || len(out.errors) != 1 || !reflect.DeepEqual(out.errorTypes, tc.wantErrorTypes) || !reflect.DeepEqual(out.errorCodes, tc.wantErrorCodes) || len(out.finishes) != 0 {
+				t.Fatalf("termination/error mismatch %+v body=%s", out, body)
+			}
+			if len(tc.wantErrorStatuses) > 0 && !reflect.DeepEqual(out.errorStatuses, tc.wantErrorStatuses) {
+				t.Fatalf("error HTTP status metadata=%v, want %v", out.errorStatuses, tc.wantErrorStatuses)
+			}
+		})
 	}
 }
 

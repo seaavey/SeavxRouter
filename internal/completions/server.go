@@ -297,6 +297,10 @@ func streamErrorMetadata(err error) streamErrorInfo {
 	class := backend.ClassifyError(err)
 	var combo *multi.ComboFailure
 	isCombo := errors.As(err, &combo)
+	info := streamErrorInfo{status: ae.status, typ: ae.typ, code: ae.code, anthropicType: "api_error", combo: isCombo && combo.Class == multi.ComboFailureQuotaOnly}
+	if class == backend.ErrorClassContextLimit {
+		info.status = http.StatusUnprocessableEntity
+	}
 	if isCombo {
 		switch combo.Class {
 		case multi.ComboFailureQuotaOnly:
@@ -313,7 +317,6 @@ func streamErrorMetadata(err error) streamErrorInfo {
 			class = backend.ErrorClassUnknown
 		}
 	}
-	info := streamErrorInfo{status: ae.status, typ: ae.typ, code: ae.code, anthropicType: "api_error", combo: isCombo && combo.Class == multi.ComboFailureQuotaOnly}
 	switch class {
 	case backend.ErrorClassRateLimited, backend.ErrorClassCapacityExhausted:
 		info.anthropicType = "rate_limit_error"
@@ -321,6 +324,10 @@ func streamErrorMetadata(err error) streamErrorInfo {
 		info.anthropicType = "invalid_request_error"
 	case backend.ErrorClassAmbiguous:
 		info.anthropicType = "api_error"
+	}
+	var upstreamHTTPError *backend.HTTPError
+	if errors.As(err, &upstreamHTTPError) && upstreamHTTPError.Status > 0 && (upstreamHTTPError.Status == http.StatusTooManyRequests || upstreamHTTPError.Status == http.StatusBadGateway || upstreamHTTPError.Status == http.StatusServiceUnavailable || upstreamHTTPError.Status == http.StatusPaymentRequired) {
+		info.status = upstreamHTTPError.Status
 	}
 	return info
 }
