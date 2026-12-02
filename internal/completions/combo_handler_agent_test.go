@@ -34,11 +34,14 @@ type comboHandlerBackend struct {
 	orderMu      *sync.Mutex
 	orderLog     *[]string
 	providerTag  string
+	chatCtx      context.Context
 
 	// deltas are delivered through the Chat callback, in order.
 	deltas []string
 	// callbackDeltas exercise reasoning, tool-call and metadata-only callbacks.
 	callbackDeltas []backend.ChatDelta
+	// deltaWait gates immediately after the next callback, for deterministic writer-error tests.
+	deltaWait chan struct{}
 	// lateErr fails the request after every delta was already delivered, which
 	// is what a provider does when it dies mid-stream.
 	lateErr error
@@ -80,6 +83,9 @@ func (b *comboHandlerBackend) Chat(ctx context.Context, req *backend.ChatRequest
 		*b.orderLog = append(*b.orderLog, b.providerTag)
 		b.orderMu.Unlock()
 	}
+	if b.chatCtx != nil {
+		ctx = b.chatCtx
+	}
 	if b.started != nil {
 		select {
 		case b.started <- struct{}{}:
@@ -109,6 +115,9 @@ func (b *comboHandlerBackend) Chat(ctx context.Context, req *backend.ChatRequest
 	for _, delta := range b.callbackDeltas {
 		if onDelta != nil {
 			onDelta(delta)
+		}
+		if b.deltaWait != nil {
+			<-b.deltaWait
 		}
 	}
 	for _, piece := range b.deltas {
@@ -1047,6 +1056,250 @@ func TestComboStreamingSuccessfulEmptyCompletion(t *testing.T) {
 	response, body := postStreamCombo(t, server.URL)
 	if response.StatusCode != http.StatusOK || !strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") || strings.Count(body, `"role":"assistant"`) != 1 || !strings.Contains(body, `"finish_reason":"stop"`) || !strings.Contains(body, "data: [DONE]") {
 		t.Fatalf("empty completion = %d/%q/%s", response.StatusCode, response.Header.Get("Content-Type"), body)
+	}
+}
+
+type writerFailureBackend struct {
+	*comboHandlerBackend
+	calls int
+}
+
+func (b *writerFailureBackend) Chat(ctx context.Context, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
+	b.calls++
+	if b.orderMu != nil && b.orderLog != nil {
+		b.orderMu.Lock()
+		*b.orderLog = append(*b.orderLog, b.providerTag)
+		b.orderMu.Unlock()
+	}
+	if b.started != nil {
+		select {
+		case b.started <- struct{}{}:
+		default:
+		}
+	}
+	defer func() {
+		if b.canceled != nil && ctx.Err() != nil {
+			close(b.canceled)
+		}
+	}()
+	if len(b.callbackDeltas) > 0 && b.callbackDeltas[0].Content == "delta one" {
+		if onDelta != nil {
+			onDelta(b.callbackDeltas[0])
+		}
+		<-b.deltaWait
+		if onDelta != nil {
+			onDelta(b.callbackDeltas[1])
+		}
+		select {
+		case <-b.deltaWait:
+		default:
+		}
+	} else if onDelta != nil {
+		onDelta(backend.ChatDelta{Content: "first delta"})
+	}
+	<-ctx.Done()
+	return nil, &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}
+}
+
+type controlledFailWriter struct {
+	header      http.Header
+	writes      int
+	failAt      int
+	writeErr    error
+	flushErr    error
+	flushes     int
+	writeNotify chan struct{}
+}
+
+func (w *controlledFailWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+func (w *controlledFailWriter) WriteHeader(int) {}
+func (w *controlledFailWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writeNotify != nil {
+		select {
+		case w.writeNotify <- struct{}{}:
+		default:
+		}
+	}
+	if w.failAt > 0 && w.writes == w.failAt {
+		return 0, w.writeErr
+	}
+	return len(p), nil
+}
+func (w *controlledFailWriter) Flush()            { w.flushes++ }
+func (w *controlledFailWriter) FlushError() error { w.flushes++; return w.flushErr }
+
+func TestComboStreamingWriterFailureCancelsUpstreamAndPreventsFallback(t *testing.T) {
+	started, canceled := make(chan struct{}, 1), make(chan struct{})
+	first := &writerFailureBackend{comboHandlerBackend: &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, started: started, canceled: canceled}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}}
+	var orderMu sync.Mutex
+	var order []string
+	first.orderMu, first.orderLog, first.providerTag = &orderMu, &order, "first"
+	second.orderMu, second.orderLog, second.providerTag = &orderMu, &order, "second"
+	comboFile := filepath.Join(t.TempDir(), "writer-failure.jsonc")
+	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m","second/m"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	combo := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first, "second": second}, Combos: multi.NewCombos(comboFile)}
+	writer := &controlledFailWriter{failAt: 1, writeErr: errors.New("write failed")}
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(streamComboBody))
+	requestCtx, requestCancel := context.WithCancel(request.Context())
+	request = request.WithContext(requestCtx)
+	defer requestCancel()
+	done := make(chan struct{})
+	go func() { defer close(done); New(combo).HandleChat(writer, request) }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("backend not started")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream context not canceled after downstream write failure")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not terminate")
+	}
+	if first.calls != 1 || second.chatCalls != 0 {
+		t.Fatalf("calls first=%d second=%d", first.calls, second.chatCalls)
+	}
+	orderMu.Lock()
+	defer orderMu.Unlock()
+	if len(order) != 1 || order[0] != "first" {
+		t.Fatalf("attempt order=%v, want only first", order)
+	}
+	if writer.writes != 1 {
+		t.Fatalf("writes=%d, want stop at first failed write", writer.writes)
+	}
+}
+
+func TestComboStreamingSecondDeltaWriteFailureCancelsWithoutFallback(t *testing.T) {
+	started, canceled := make(chan struct{}, 1), make(chan struct{})
+	base := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, started: started, canceled: canceled, callbackDeltas: []backend.ChatDelta{{Content: "delta one"}, {Content: "delta two"}}, deltaWait: make(chan struct{})}
+	first := &writerFailureBackend{comboHandlerBackend: base}
+	first.orderMu, first.orderLog, first.providerTag = &sync.Mutex{}, new([]string), "first"
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}}
+	second.orderMu, second.orderLog, second.providerTag = first.orderMu, first.orderLog, "second"
+	comboFile := filepath.Join(t.TempDir(), "writer-second.jsonc")
+	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m","second/m"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	combo := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first, "second": second}, Combos: multi.NewCombos(comboFile)}
+	writer := &controlledFailWriter{failAt: 3, writeErr: errors.New("second delta write failed")}
+	writer.writeNotify = make(chan struct{}, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		New(combo).HandleChat(writer, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(streamComboBody)))
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("backend not started")
+	}
+	select {
+	case <-writer.writeNotify:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first write missing")
+	}
+	select {
+	case <-writer.writeNotify:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first delta write missing")
+	}
+	close(base.deltaWait)
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream not canceled")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not return")
+	}
+	if len(*first.orderLog) != 1 || (*first.orderLog)[0] != "first" || first.calls != 1 || second.chatCalls != 0 || writer.writes != 3 {
+		t.Fatalf("order=%v calls=%d/%d writes=%d", *first.orderLog, first.calls, second.chatCalls, writer.writes)
+	}
+}
+
+func TestComboStreamingToolWriteFailureCancelsWithoutFallback(t *testing.T) {
+	started, canceled := make(chan struct{}, 1), make(chan struct{})
+	base := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, started: started, canceled: canceled, callbackDeltas: []backend.ChatDelta{{ToolCalls: []backend.ToolCall{{ID: "call"}}}}}
+	first := &writerFailureBackend{comboHandlerBackend: base}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}}
+	file := filepath.Join(t.TempDir(), "writer-tool.jsonc")
+	if err := os.WriteFile(file, []byte(`{"demo":["first/m","second/m"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	combo := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first, "second": second}, Combos: multi.NewCombos(file)}
+	writer := &controlledFailWriter{failAt: 2, writeErr: errors.New("tool write failed")}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		New(combo).HandleChat(writer, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(streamComboBody)))
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("backend not started")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream not canceled")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler not returned")
+	}
+	if first.calls != 1 || second.chatCalls != 0 || writer.writes != 2 {
+		t.Fatalf("calls=%d/%d writes=%d", first.calls, second.chatCalls, writer.writes)
+	}
+}
+
+func TestComboStreamingFlushFailureCancelsWithoutFallback(t *testing.T) {
+	started, canceled := make(chan struct{}, 1), make(chan struct{})
+	first := &writerFailureBackend{comboHandlerBackend: &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, started: started, canceled: canceled}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}}
+	file := filepath.Join(t.TempDir(), "writer-flush.jsonc")
+	if err := os.WriteFile(file, []byte(`{"demo":["first/m","second/m"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	combo := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first, "second": second}, Combos: multi.NewCombos(file)}
+	writer := &controlledFailWriter{flushErr: errors.New("flush failed")}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		New(combo).HandleChat(writer, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(streamComboBody)))
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("backend not started")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("flush failure did not cancel upstream")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not return")
+	}
+	if first.calls != 1 || second.chatCalls != 0 {
+		t.Fatalf("calls=%d/%d", first.calls, second.chatCalls)
 	}
 }
 

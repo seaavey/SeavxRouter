@@ -1,7 +1,9 @@
 package completions
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -333,6 +335,12 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &apiError{http.StatusInternalServerError, "streaming unsupported", "server_error", "streaming_unsupported"})
 		return
 	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	writer := &cancelOnWriteError{ResponseWriter: w, cancel: cancel}
+	w = writer
+	flusher = writer
+
 	includeUsage := req.StreamOptions != nil && req.StreamOptions.IncludeUsage
 	committed := false
 	var chunk func(map[string]any, any)
@@ -366,7 +374,11 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	toolIndex := 0
-	result, err := s.backend.Chat(r.Context(), cr, func(d backend.ChatDelta) {
+	result, err := s.backend.Chat(ctx, cr, func(d backend.ChatDelta) {
+		if writer.Failed() {
+			cancel()
+			return
+		}
 		if d.Content == "" && d.Thinking == "" && len(d.ToolCalls) == 0 {
 			return
 		}
@@ -393,7 +405,11 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		slog.Warn("chat stream failed", "err", err)
-		s.logFailure(r, failureStatus(err), err)
+		status := failureStatus(err)
+		if errors.Is(err, context.Canceled) && status == http.StatusBadGateway {
+			status = http.StatusRequestTimeout
+		}
+		s.logFailure(r, status, err)
 		if !committed {
 			writeError(w, err)
 			return

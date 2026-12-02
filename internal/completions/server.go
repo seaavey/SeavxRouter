@@ -12,6 +12,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"seavxrouter/internal/backend"
 	"seavxrouter/internal/multi"
@@ -162,6 +164,48 @@ func sseEventPayload(event string, payload map[string]any) string {
 	payload["type"] = event
 	data, _ := json.Marshal(payload)
 	return fmt.Sprintf("event: %s\ndata: %s\n\n", event, data)
+}
+
+type cancelOnWriteError struct {
+	http.ResponseWriter
+	cancel context.CancelFunc
+	once   sync.Once
+	failed atomic.Bool
+}
+
+func (w *cancelOnWriteError) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *cancelOnWriteError) Write(p []byte) (int, error) {
+	if w.failed.Load() {
+		return 0, context.Canceled
+	}
+	n, err := w.ResponseWriter.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		w.failed.Store(true)
+		w.once.Do(w.cancel)
+	}
+	return n, err
+}
+
+func (w *cancelOnWriteError) Failed() bool { return w.failed.Load() }
+
+func (w *cancelOnWriteError) FlushError() error {
+	if w.failed.Load() {
+		return context.Canceled
+	}
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if err != nil {
+		w.failed.Store(true)
+		w.once.Do(w.cancel)
+	}
+	return err
+}
+
+func (w *cancelOnWriteError) Flush() {
+	_ = w.FlushError()
 }
 
 type apiError struct {
