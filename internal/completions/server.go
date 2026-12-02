@@ -8,10 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
 	"seavxrouter/internal/backend"
+	"seavxrouter/internal/multi"
 )
 
 // UsageRecorder persists token usage for one completed request.
@@ -109,6 +112,58 @@ func New(b backend.BackendAPI, opts ...Option) *Server {
 	return s
 }
 
+// sseStream writes a Server-Sent Events completion stream whose HTTP
+// commitment is deferred until the first event. Sending 200 and the SSE
+// content type up front made a failure that produced no output impossible to
+// report with its own status: the client had already been told the request
+// succeeded, so a 429 or 422 could only arrive as an in-band error event.
+// Deferring WriteHeader keeps successful streams byte-identical (the protocol
+// preamble is written immediately before the first event) while letting a
+// pre-output failure surface as a normal JSON error envelope.
+type sseStream struct {
+	w       http.ResponseWriter
+	flusher http.Flusher
+	// begin is the protocol preamble for the endpoint (OpenAI role chunk,
+	// Anthropic message_start, Responses creation events). It is written once,
+	// right after the headers, so the frame order clients already see holds.
+	begin   string
+	started bool
+}
+
+func newSSEStream(w http.ResponseWriter, flusher http.Flusher, begin string) *sseStream {
+	return &sseStream{w: w, flusher: flusher, begin: begin}
+}
+
+// WriteEvent commits the response on first use and then writes one framed
+// event. After commitment the status line is immutable, which is why handlers
+// must check Committed before choosing between an event and an error envelope.
+func (s *sseStream) WriteEvent(event string) {
+	if !s.started {
+		s.started = true
+		h := s.w.Header()
+		h.Set("Content-Type", "text/event-stream")
+		h.Set("Cache-Control", "no-cache")
+		s.w.WriteHeader(http.StatusOK)
+		if s.begin != "" {
+			_, _ = io.WriteString(s.w, s.begin)
+		}
+	}
+	_, _ = io.WriteString(s.w, event)
+	s.flusher.Flush()
+}
+
+// Committed reports whether the status line is already on the wire.
+func (s *sseStream) Committed() bool { return s.started }
+
+// sseEventPayload renders one named SSE event as a frame. The event name is
+// also mirrored into the JSON body, which both the Anthropic and the Responses
+// streams require.
+func sseEventPayload(event string, payload map[string]any) string {
+	payload["type"] = event
+	data, _ := json.Marshal(payload)
+	return fmt.Sprintf("event: %s\ndata: %s\n\n", event, data)
+}
+
 type apiError struct {
 	status int
 	msg    string
@@ -135,19 +190,95 @@ func writeError(w http.ResponseWriter, err error) {
 // right now": return 429 so clients back off or switch models instead of
 // treating it as a gateway fault.
 func upstreamError(err error) *apiError {
-	if backend.IsQuotaError(err) {
-		return &apiError{http.StatusTooManyRequests, err.Error(), "insufficient_quota", "insufficient_quota"}
+	class := backend.ClassifyError(err)
+	var combo *multi.ComboFailure
+	if errors.As(err, &combo) {
+		switch combo.Class {
+		case multi.ComboFailureQuotaOnly:
+			return &apiError{http.StatusTooManyRequests, "All eligible providers for this combo are currently rate limited or have exhausted their quota.", "rate_limit_error", "combo_providers_exhausted"}
+		case multi.ComboFailureUnavailable:
+			return &apiError{http.StatusBadGateway, err.Error(), "backend_error", "combo_providers_unavailable"}
+		case multi.ComboFailureContextOnly:
+			return &apiError{http.StatusUnprocessableEntity, err.Error(), "invalid_request_error", "context_length_exceeded"}
+		case multi.ComboFailureMixed:
+			return &apiError{http.StatusBadGateway, err.Error(), "backend_error", "combo_provider_failures"}
+		case multi.ComboFailureTerminal:
+			return &apiError{http.StatusBadRequest, err.Error(), "invalid_request_error", "invalid_request"}
+		default:
+			return &apiError{http.StatusServiceUnavailable, err.Error(), "server_error", "combo_no_eligible_providers"}
+		}
 	}
-	return &apiError{http.StatusBadGateway, err.Error(), "backend_error", "backend_error"}
+	switch class {
+	case backend.ErrorClassRateLimited, backend.ErrorClassCapacityExhausted:
+		return &apiError{http.StatusTooManyRequests, err.Error(), "insufficient_quota", "insufficient_quota"}
+	case backend.ErrorClassContextLimit:
+		return &apiError{http.StatusUnprocessableEntity, err.Error(), "invalid_request_error", "context_length_exceeded"}
+	case backend.ErrorClassClient:
+		return &apiError{backend.StatusCode(err), err.Error(), "invalid_request_error", "invalid_request"}
+	case backend.ErrorClassProviderAuth:
+		return &apiError{http.StatusBadGateway, err.Error(), "backend_error", "provider_authentication_failure"}
+	case backend.ErrorClassProviderAccess:
+		return &apiError{http.StatusBadGateway, err.Error(), "backend_error", "provider_access_failure"}
+	case backend.ErrorClassAmbiguous:
+		return &apiError{http.StatusBadGateway, err.Error(), "backend_error", "ambiguous_provider_rejection"}
+	default:
+		return &apiError{http.StatusBadGateway, err.Error(), "backend_error", "backend_error"}
+	}
 }
 
 // failureStatus is the status recorded when a failure arrives after the
 // streaming response has already sent its 200 headers.
 func failureStatus(err error) int {
-	if backend.IsQuotaError(err) {
-		return http.StatusTooManyRequests
+	// Preserve the legacy quota override in logs, while retaining provider-
+	// specific upstream statuses for other failures.
+	classified := upstreamError(err).status
+	if classified == http.StatusTooManyRequests {
+		return classified
 	}
 	return backend.StatusCode(err)
+}
+
+type streamErrorInfo struct {
+	status        int
+	typ           string
+	code          string
+	anthropicType string
+	combo         bool
+}
+
+// streamErrorMetadata uses the same normalized classification for both wire
+// formats. Combo exhaustion metadata is emitted only for an explicit aggregate.
+func streamErrorMetadata(err error) streamErrorInfo {
+	ae := upstreamError(err)
+	class := backend.ClassifyError(err)
+	var combo *multi.ComboFailure
+	isCombo := errors.As(err, &combo)
+	if isCombo {
+		switch combo.Class {
+		case multi.ComboFailureQuotaOnly:
+			class = backend.ErrorClassCapacityExhausted
+		case multi.ComboFailureContextOnly:
+			class = backend.ErrorClassContextLimit
+		case multi.ComboFailureTerminal:
+			class = backend.ErrorClassClient
+		case multi.ComboFailureUnavailable:
+			class = backend.ErrorClassTemporary
+		case multi.ComboFailureMixed:
+			class = backend.ErrorClassAmbiguous
+		default:
+			class = backend.ErrorClassUnknown
+		}
+	}
+	info := streamErrorInfo{status: ae.status, typ: ae.typ, code: ae.code, anthropicType: "api_error", combo: isCombo && combo.Class == multi.ComboFailureQuotaOnly}
+	switch class {
+	case backend.ErrorClassRateLimited, backend.ErrorClassCapacityExhausted:
+		info.anthropicType = "rate_limit_error"
+	case backend.ErrorClassContextLimit, backend.ErrorClassClient:
+		info.anthropicType = "invalid_request_error"
+	case backend.ErrorClassAmbiguous:
+		info.anthropicType = "api_error"
+	}
+	return info
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

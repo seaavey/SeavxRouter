@@ -342,11 +342,12 @@ func (s *Server) HandleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		slog.Warn("anthropic stream failed", "err", err)
 		s.logFailure(r, failureStatus(err), err)
-		errType := "backend_error"
-		if backend.IsQuotaError(err) {
-			errType = "rate_limit_error"
+		metadata := streamErrorMetadata(err)
+		errorBody := map[string]any{"type": metadata.anthropicType, "message": err.Error()}
+		if metadata.combo {
+			errorBody["combo_providers_exhausted"] = true
 		}
-		send("error", map[string]any{"error": map[string]any{"type": errType, "message": err.Error()}})
+		send("error", map[string]any{"error": errorBody})
 		return
 	}
 	s.recordResult(r, "messages", model, result)

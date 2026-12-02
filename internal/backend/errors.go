@@ -10,17 +10,21 @@ import (
 	"strings"
 )
 
-// HTTPError is a non-2xx upstream response that keeps the status code, so
-// handlers can report the real failure after a 200 was already sent.
 type HTTPError struct {
-	Status  int
-	Message string
+	Status            int
+	Message           string
+	ErrorCode         string
+	ErrorType         string
+	RetryAfterSeconds int
 }
 
 func (e *HTTPError) Error() string { return e.Message }
 
-// StatusCode returns the upstream HTTP status carried by err, or 502 when err
-// is not an HTTPError.
+func (e *HTTPError) Is(target error) bool {
+	var other *HTTPError
+	return e == other || errors.As(target, &other) && e.Status == other.Status && e.Message == other.Message
+}
+
 func StatusCode(err error) int {
 	var he *HTTPError
 	if errors.As(err, &he) && he.Status >= 400 {
@@ -29,76 +33,128 @@ func StatusCode(err error) int {
 	return http.StatusBadGateway
 }
 
-// IsQuotaError reports whether err looks like a quota or rate-limit failure
-// worth retrying on another account.
-func IsQuotaError(err error) bool {
+type ErrorClass string
+
+const (
+	ErrorClassRateLimited       ErrorClass = "rate_limited"
+	ErrorClassCapacityExhausted ErrorClass = "provider_capacity_exhausted"
+	ErrorClassContextLimit      ErrorClass = "context_limit"
+	ErrorClassClient            ErrorClass = "client_error"
+	ErrorClassProviderAuth      ErrorClass = "provider_authentication_failure"
+	ErrorClassProviderAccess    ErrorClass = "provider_access_failure"
+	ErrorClassTemporary         ErrorClass = "temporary_upstream_failure"
+	ErrorClassAmbiguous         ErrorClass = "ambiguous_provider_rejection"
+	ErrorClassUnknown           ErrorClass = "unclassified"
+)
+
+// ClassifyError preserves typed upstream status through wrapping. Status takes
+// precedence over generic message heuristics; messages refine relevant statuses.
+func ClassifyError(err error) ErrorClass {
 	if err == nil {
-		return false
+		return ErrorClassUnknown
 	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "quota") || strings.Contains(msg, "429") ||
-		strings.Contains(msg, "resource_exhausted") || strings.Contains(msg, "usage_limit") ||
-		strings.Contains(msg, "rate_limit") || strings.Contains(msg, "rate limit") ||
-		// Qoder's plan cap: "Billing daily count exceeded" or a bare
-		// {"pricingUrl":...} 403. Both mean the plan is out of allowance.
-		strings.Contains(msg, "billing") || strings.Contains(msg, "pricingurl")
+	var he *HTTPError
+	wrappedHTTPError := errors.As(err, &he)
+	if wrappedHTTPError {
+		switch he.Status {
+		case http.StatusTooManyRequests:
+			return ErrorClassRateLimited
+		case http.StatusPaymentRequired:
+			return ErrorClassCapacityExhausted
+		case http.StatusUnprocessableEntity:
+			if containsAny(msg, "trial balance") {
+				return ErrorClassAmbiguous
+			}
+			if isContextLimitMessage(msg) {
+				return ErrorClassContextLimit
+			}
+			return ErrorClassClient
+		case http.StatusBadRequest:
+			return ErrorClassClient
+		case http.StatusUnauthorized:
+			return ErrorClassProviderAuth
+		case http.StatusForbidden:
+			if containsAny(msg, "billing daily count exceeded", "insufficient credits", "insufficient_credit", "pricingurl") {
+				return ErrorClassCapacityExhausted
+			}
+			if strings.Contains(msg, "forbidden") {
+				return ErrorClassProviderAuth
+			}
+			return ErrorClassProviderAccess
+		case 492:
+			if containsAny(msg, "quota exceeded", "usage_limit", "usage limit") {
+				return ErrorClassCapacityExhausted
+			}
+		}
+		if he.Status == http.StatusServiceUnavailable && containsAny(msg, "free inference is paused", "free_tokens_accounting_pending") {
+			return ErrorClassCapacityExhausted
+		}
+		if he.Status >= 500 && he.Status <= 599 {
+			return ErrorClassTemporary
+		}
+		return ErrorClassUnknown
+	}
+	if containsAny(msg, "quota exhausted", "quota: 402", "quota exceeded", "insufficient balance", "billing daily count exceeded", "pricingurl", "usage_limit", "resource_exhausted") {
+		return ErrorClassCapacityExhausted
+	}
+	if containsAny(msg, "rate limit", "rate_limit", "too many requests", "429") {
+		return ErrorClassRateLimited
+	}
+	if isContextLimitMessage(msg) {
+		return ErrorClassContextLimit
+	}
+	if containsAny(msg, "unauthorized", "invalid_token", "invalid token") {
+		return ErrorClassProviderAuth
+	}
+	if containsAny(msg, "internal server error", "bad gateway", "service unavailable", "gateway timeout", "timeout", "timed out", "connection reset", "connection refused", "broken pipe", "unexpected eof", "temporarily unavailable", "overloaded", "transport is closing") || msg == "eof" {
+		return ErrorClassTemporary
+	}
+	return ErrorClassUnknown
 }
 
-// IsRetryableError reports whether err is a transient upstream failure worth
-// retrying, either on the same provider or on a fallback provider. Quota and
-// auth failures qualify because another provider may serve the same model.
-func IsRetryableError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if IsQuotaError(err) || IsAuthError(err) {
-		return true
-	}
-	msg := strings.ToLower(err.Error())
-	for _, s := range []string{
-		"internal server error", "bad gateway", "service unavailable",
-		"gateway timeout", "overloaded", "temporarily unavailable",
-		"timeout", "timed out", "connection reset", "connection refused",
-		"broken pipe", "unexpected eof", "stream error", "transport is closing",
-	} {
-		if strings.Contains(msg, s) {
+func isContextLimitMessage(msg string) bool {
+	return containsAny(msg, "context length", "context_length_exceeded", "maximum context", "max context", "too many tokens", "prompt is too long")
+}
+
+func containsAny(msg string, needles ...string) bool {
+	for _, needle := range needles {
+		if strings.Contains(msg, needle) {
 			return true
 		}
 	}
-	return msg == "eof"
+	return false
 }
 
-// IsFailoverError reports whether an explicit provider combo should try its
-// next member after err.
-func IsFailoverError(err error) bool {
-	return IsRetryableError(err) || StatusCode(err) == http.StatusForbidden
+func IsQuotaError(err error) bool {
+	class := ClassifyError(err)
+	if class == ErrorClassRateLimited || class == ErrorClassCapacityExhausted {
+		return true
+	}
+	if class == ErrorClassProviderAccess && containsAny(strings.ToLower(err.Error()), "billing", "pricingurl") {
+		return true
+	}
+	return false
 }
 
-// IsAuthError reports whether err looks like an authentication failure.
-func IsAuthError(err error) bool {
-	if err == nil {
+func IsRetryableError(err error) bool {
+	switch ClassifyError(err) {
+	case ErrorClassRateLimited, ErrorClassCapacityExhausted, ErrorClassProviderAuth, ErrorClassProviderAccess, ErrorClassTemporary, ErrorClassAmbiguous, ErrorClassContextLimit:
+		return true
+	default:
 		return false
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "401") || strings.Contains(msg, "unauthorized") ||
-		strings.Contains(msg, "invalid_token") || strings.Contains(msg, "invalid token")
 }
 
-// APIHTTPError converts a non-200 upstream response into a descriptive error.
-// Upstream bodies are reduced to a short, sanitized message: provider internals
-// such as account IDs, function UUIDs and raw JSON envelopes never reach the
-// client.
+func IsFailoverError(err error) bool { return IsRetryableError(err) }
+
+func IsAuthError(err error) bool { return ClassifyError(err) == ErrorClassProviderAuth }
+
 func APIHTTPError(resp *http.Response) error {
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-	return &HTTPError{
-		Status:  resp.StatusCode,
-		Message: fmt.Sprintf("%s: %s", resp.Status, sanitizeUpstreamMessage(data)),
-	}
+	return &HTTPError{Status: resp.StatusCode, Message: fmt.Sprintf("%s: %s", resp.Status, sanitizeUpstreamMessage(data))}
 }
 
-// sanitizeUpstreamMessage extracts the human-readable part of an upstream error
-// body, accepting the OpenAI ({"error":{"message"}}), NVIDIA
-// ({"title","detail"}) and plain-text shapes.
 func sanitizeUpstreamMessage(data []byte) string {
 	raw := strings.TrimSpace(string(data))
 	var envelope struct {
@@ -113,8 +169,6 @@ func sanitizeUpstreamMessage(data []byte) string {
 		case envelope.Error != nil && envelope.Error.Message != "":
 			return redactInternals(envelope.Error.Message)
 		case envelope.Detail != "":
-			// The HTTP status line already carries the title, so only the detail
-			// is kept, with provider-internal identifiers removed.
 			if detail := redactInternals(envelope.Detail); detail != "" {
 				return detail
 			}
@@ -123,21 +177,16 @@ func sanitizeUpstreamMessage(data []byte) string {
 			return redactInternals(envelope.Title)
 		}
 	}
-	// Not JSON: keep a bounded prefix so a stray HTML page cannot flood the
-	// response.
 	if len(raw) > 200 {
 		raw = raw[:200] + "..."
 	}
 	return redactInternals(raw)
 }
 
-// redactInternals strips provider-internal identifiers from an error message.
-// NVIDIA, for example, reports the upstream account and function UUID.
 var internalDetail = regexp.MustCompile(`(?i)\s*for account '[^']*'|Function '[^']*':?`)
 
 func redactInternals(msg string) string {
 	msg = internalDetail.ReplaceAllString(msg, "")
-	// Tidy the punctuation left behind by the removed clauses.
 	msg = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(msg), ":"))
 	msg = strings.Join(strings.Fields(msg), " ")
 	return strings.TrimSuffix(msg, ":")
