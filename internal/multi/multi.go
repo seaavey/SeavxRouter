@@ -575,6 +575,9 @@ func (m *MultiBackend) Chat(ctx context.Context, req *backend.ChatRequest, onDel
 func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []string, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
 	attempts := make([]ComboAttempt, 0, len(members))
 	for _, member := range members {
+		if err := ctx.Err(); err != nil {
+			return nil, aggregateComboFailure(combo, append(attempts, ComboAttempt{Err: err}))
+		}
 		if strings.HasPrefix(member, ComboPrefix) {
 			lastErr := fmt.Errorf("combo %q cannot contain combo %q", combo, member)
 			attempts = append(attempts, ComboAttempt{Model: member, Err: lastErr})
@@ -582,6 +585,9 @@ func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []st
 			continue
 		}
 		b, id, provider, err := m.resolveNamed(ctx, member)
+		if ctx.Err() != nil {
+			return nil, aggregateComboFailure(combo, append(attempts, ComboAttempt{Model: member, Err: ctx.Err()}))
+		}
 		if err != nil {
 			slog.Warn("combo member unavailable", "combo", combo, "model", member, "err", err)
 			attempts = append(attempts, ComboAttempt{Model: member, Err: err})

@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +31,8 @@ type comboHandlerBackend struct {
 	err          error
 	result       *backend.ChatResult
 	chatCalls    int
+	callCount    *atomic.Int32
+	countMu      *sync.Mutex
 	lastRequest  *backend.ChatRequest
 	requestOrder []string
 	orderMu      *sync.Mutex
@@ -52,11 +55,14 @@ type comboHandlerBackend struct {
 	release chan struct{}
 	// canceled is closed when Chat observes context cancellation.
 	canceled chan struct{}
+	// cancelAfterErr cancels at the failure boundary for deterministic selection tests.
+	cancelAfterErr context.CancelFunc
 }
 
 func (b *comboHandlerBackend) Models(context.Context) ([]backend.Model, error) {
 	return b.models, nil
 }
+
 func (b *comboHandlerBackend) HasModel(_ context.Context, id string) bool {
 	for _, model := range b.models {
 		if model.ID == id {
@@ -77,6 +83,9 @@ func (b *comboHandlerBackend) Stream(context.Context, string, string, func(strin
 }
 
 func (b *comboHandlerBackend) Chat(ctx context.Context, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
+	if b.callCount != nil {
+		b.callCount.Add(1)
+	}
 	b.chatCalls++
 	b.lastRequest = req
 	if b.orderMu != nil && b.orderLog != nil {
@@ -98,14 +107,22 @@ func (b *comboHandlerBackend) Chat(ctx context.Context, req *backend.ChatRequest
 		case <-b.release:
 		case <-ctx.Done():
 			if b.canceled != nil {
-				close(b.canceled)
+				select {
+				case <-b.canceled:
+				default:
+					close(b.canceled)
+				}
 			}
 			return nil, ctx.Err()
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		if b.canceled != nil {
-			close(b.canceled)
+			select {
+			case <-b.canceled:
+			default:
+				close(b.canceled)
+			}
 		}
 		return nil, err
 	}
@@ -113,6 +130,7 @@ func (b *comboHandlerBackend) Chat(ctx context.Context, req *backend.ChatRequest
 	if b.err != nil {
 		return nil, b.err
 	}
+
 	for _, delta := range b.callbackDeltas {
 		if onDelta != nil {
 			onDelta(delta)
@@ -821,6 +839,74 @@ func TestComboHandlerStreamLateFailureStopsWithoutFallback(t *testing.T) {
 	}
 	if !out.terminat {
 		t.Fatalf("stream missing [DONE] after late failure; body=%s", body)
+	}
+}
+
+func TestComboHandlerStreamCancellationBeforeProviderSelection(t *testing.T) {
+	started := make(chan struct{}, 1)
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, started: started}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first}, map[string][]string{"demo": {"first/m"}})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(streamComboBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	response, err := client.Do(request)
+	if err == nil {
+		response.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("expected canceled request")
+	}
+	select {
+	case <-started:
+		t.Fatal("provider invoked despite pre-canceled request")
+	default:
+	}
+	if first.chatCalls != 0 {
+		t.Fatalf("provider calls=%d", first.chatCalls)
+	}
+}
+
+func TestComboHandlerStreamCancellationDuringSecondProvider(t *testing.T) {
+	started := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	var firstCalls, secondCalls atomic.Int32
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: 503, Message: "retryable outage"}, callCount: &firstCalls}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, started: started, release: make(chan struct{}), canceled: make(chan struct{}), callCount: &secondCalls}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(streamComboBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+		if err == nil {
+			response.Body.Close()
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("provider B was not selected")
+	}
+	cancel()
+	select {
+	case <-second.canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("provider B did not observe cancellation")
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler did not terminate")
+	}
+	if firstCalls.Load() != 1 || secondCalls.Load() != 1 {
+		t.Fatalf("attempts=%d/%d", firstCalls.Load(), secondCalls.Load())
 	}
 }
 
