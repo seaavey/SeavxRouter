@@ -5,17 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"seavxrouter/internal/backend"
 	"seavxrouter/internal/multi"
 )
 
+// comboHandlerBackend is a deterministic backend.BackendAPI fixture. Streaming
+// handlers reach a provider through Chat's delta callback and never through
+// Stream, so every streaming behaviour under test (success, failure before the
+// first delta, failure after output, cancellation) is expressed by the Chat
+// fields below.
 type comboHandlerBackend struct {
 	models       []backend.Model
 	err          error
@@ -23,6 +30,20 @@ type comboHandlerBackend struct {
 	chatCalls    int
 	lastRequest  *backend.ChatRequest
 	requestOrder []string
+
+	// deltas are delivered through the Chat callback, in order.
+	deltas []string
+	// callbackDeltas exercise reasoning, tool-call and metadata-only callbacks.
+	callbackDeltas []backend.ChatDelta
+	// lateErr fails the request after every delta was already delivered, which
+	// is what a provider does when it dies mid-stream.
+	lateErr error
+	// started is signalled once Chat is entered; release gates progress so a
+	// test can cancel while the provider is still working.
+	started chan struct{}
+	release chan struct{}
+	// canceled is closed when Chat observes context cancellation.
+	canceled chan struct{}
 }
 
 func (b *comboHandlerBackend) Models(context.Context) ([]backend.Model, error) {
@@ -39,22 +60,64 @@ func (b *comboHandlerBackend) HasModel(_ context.Context, id string) bool {
 func (b *comboHandlerBackend) Complete(context.Context, string, string) (*backend.Result, error) {
 	return nil, b.err
 }
+
+// Stream exists only to satisfy BackendAPI. The streaming HTTP handlers never
+// call it: they stream through Chat's delta callback, so a test that reached
+// this method would be testing a path production code does not take.
 func (b *comboHandlerBackend) Stream(context.Context, string, string, func(string)) (*backend.Result, error) {
-	return nil, b.err
+	return nil, errors.New("test fixture: stream handlers must use Chat, not Stream")
 }
-func (b *comboHandlerBackend) Chat(_ context.Context, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
+
+func (b *comboHandlerBackend) Chat(ctx context.Context, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
 	b.chatCalls++
 	b.lastRequest = req
+	if b.started != nil {
+		select {
+		case b.started <- struct{}{}:
+		default:
+		}
+	}
+	if b.release != nil {
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			if b.canceled != nil {
+				close(b.canceled)
+			}
+			return nil, ctx.Err()
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		if b.canceled != nil {
+			close(b.canceled)
+		}
+		return nil, err
+	}
+	// A provider can fail after the request was accepted but before any output.
 	if b.err != nil {
 		return nil, b.err
 	}
-	if b.result == nil {
+	for _, delta := range b.callbackDeltas {
+		if onDelta != nil {
+			onDelta(delta)
+		}
+	}
+	for _, piece := range b.deltas {
+		if onDelta != nil {
+			onDelta(backend.ChatDelta{Content: piece})
+		}
+	}
+	// ...or after output was committed, which forbids falling back.
+	if b.lateErr != nil {
+		return nil, b.lateErr
+	}
+	if b.result != nil {
+		return b.result, nil
+	}
+	if len(b.deltas) == 0 && len(b.callbackDeltas) == 0 {
 		return nil, errors.New("unexpected success without result")
 	}
-	if onDelta != nil {
-		onDelta(backend.ChatDelta{Content: "partial"})
-	}
-	return b.result, nil
+	return &backend.ChatResult{Content: strings.Join(b.deltas, ""), FinishReason: "stop"}, nil
 }
 func (*comboHandlerBackend) Default() string { return "m" }
 
@@ -489,10 +552,491 @@ func TestStandaloneHandlerErrorHasNoComboMetadata(t *testing.T) {
 	}
 }
 
+// streamComboServer mounts a real HTTP server so streaming tests observe the
+// status code and SSE framing the client actually receives. A recorder cannot
+// show whether a status was committed before the provider was called.
+func streamComboServer(t *testing.T, members map[string]backend.BackendAPI, combo map[string][]string) *httptest.Server {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "stream-combo.jsonc")
+	encoded, err := json.Marshal(combo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		New(&multi.MultiBackend{Custom: members, Combos: multi.NewCombos(file)}).HandleChat(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+const streamComboBody = `{"model":"combo/demo","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+
+// postStreamCombo sends the streaming request under a hard deadline so a handler
+// regression fails the test instead of hanging the suite.
+func postStreamCombo(t *testing.T, serverURL string) (*http.Response, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/v1/chat/completions", strings.NewReader(streamComboBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 12 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("stream request failed: %v", err)
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read stream body: %v", err)
+	}
+	return response, string(data)
+}
+
+// streamOutcome is what a client can observe in an SSE completion stream.
+type streamOutcome struct {
+	content  string
+	errors   []string
+	finishes []string
+	terminat bool
+}
+
+// parseStream reassembles the deltas so assertions cover the whole visible
+// output, which is how a duplicated fallback token or a truncated stream shows
+// up instead of being hidden by a substring match.
+func parseStream(t *testing.T, body string) streamOutcome {
+	t.Helper()
+	var out streamOutcome
+	for _, line := range strings.Split(body, "\n") {
+		payload, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		if payload == "[DONE]" {
+			out.terminat = true
+			continue
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+				FinishReason *string `json:"finish_reason"`
+			} `json:"choices"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+			t.Fatalf("malformed SSE payload %q: %v", payload, err)
+		}
+		if chunk.Error != nil {
+			out.errors = append(out.errors, chunk.Error.Message)
+		}
+		for _, choice := range chunk.Choices {
+			out.content += choice.Delta.Content
+			if choice.FinishReason != nil {
+				out.finishes = append(out.finishes, *choice.FinishReason)
+			}
+		}
+	}
+	return out
+}
+
+func TestComboHandlerStreamSuccessCompatibility(t *testing.T) {
+	provider := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"hello", " world"}}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": provider}, map[string][]string{"demo": {"first/m"}})
+	response, body := postStreamCombo(t, server.URL)
+
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", response.StatusCode, body)
+	}
+	if got := response.Header.Get("Content-Type"); !strings.Contains(got, "text/event-stream") {
+		t.Fatalf("content-type = %q", got)
+	}
+	out := parseStream(t, body)
+	if out.content != "hello world" {
+		t.Fatalf("streamed content = %q, want %q", out.content, "hello world")
+	}
+	if len(out.errors) != 0 {
+		t.Fatalf("successful stream carried errors: %v", out.errors)
+	}
+	if len(out.finishes) != 1 || out.finishes[0] != "stop" {
+		t.Fatalf("finish reasons = %v, want one stop", out.finishes)
+	}
+	if !out.terminat {
+		t.Fatalf("stream missing [DONE]; body=%s", body)
+	}
+	if provider.chatCalls != 1 {
+		t.Fatalf("provider calls = %d, want 1", provider.chatCalls)
+	}
+}
+
+func TestComboHandlerStreamEarlyFailureBeforeOutputFallsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"quota", &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}},
+		{"rate limit", &backend.HTTPError{Status: http.StatusTooManyRequests, Message: "rate limit"}},
+		{"temporary", &backend.HTTPError{Status: http.StatusServiceUnavailable, Message: "temporary outage"}},
+		{"ambiguous 422", &backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "This request is too large for the remaining trial balance or model context. Reduce the conversation context or upgrade your plan."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: tc.err}
+			second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"provider B stream"}}
+			server := streamComboServer(t,
+				map[string]backend.BackendAPI{"first": first, "second": second},
+				map[string][]string{"demo": {"first/m", "second/m"}})
+
+			response, body := postStreamCombo(t, server.URL)
+			out := parseStream(t, body)
+			if response.StatusCode != http.StatusOK || !strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
+				t.Fatalf("status/content-type = %d/%s; body=%s", response.StatusCode, response.Header.Get("Content-Type"), body)
+			}
+			if out.content != "provider B stream" {
+				t.Fatalf("streamed content = %q, want only the fallback provider output; body=%s", out.content, body)
+			}
+			if len(out.errors) != 0 {
+				t.Fatalf("successful fallback carried errors: %v", out.errors)
+			}
+			if !out.terminat || len(out.finishes) != 1 || out.finishes[0] != "stop" {
+				t.Fatalf("terminator/finish = %v/%v; body=%s", out.terminat, out.finishes, body)
+			}
+			if first.chatCalls != 1 || second.chatCalls != 1 {
+				t.Fatalf("attempts: first=%d second=%d, want 1 each", first.chatCalls, second.chatCalls)
+			}
+		})
+	}
+}
+
+func TestComboHandlerStreamClientErrorStopsFallback(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusBadRequest, Message: "invalid field"}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"must not run"}}
+	server := streamComboServer(t,
+		map[string]backend.BackendAPI{"first": first, "second": second},
+		map[string][]string{"demo": {"first/m", "second/m"}})
+
+	response, body := postStreamCombo(t, server.URL)
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(response.Header.Get("Content-Type"), "application/json") {
+		t.Fatalf("pre-commit client error status/content-type = %d/%q; body=%s", response.StatusCode, response.Header.Get("Content-Type"), body)
+	}
+	if strings.Contains(body, "must not run") || second.chatCalls != 0 {
+		t.Fatalf("fallback ran after a non-retryable client error: calls=%d body=%s", second.chatCalls, body)
+	}
+	if !strings.Contains(body, "invalid field") || strings.Contains(body, "data: ") {
+		t.Fatalf("pre-commit error was not a JSON response: %s", body)
+	}
+}
+
+func TestComboHandlerStreamLateFailureStopsWithoutFallback(t *testing.T) {
+	first := &comboHandlerBackend{
+		models:  []backend.Model{{ID: "m"}},
+		deltas:  []string{"partial answer"},
+		lateErr: &backend.HTTPError{Status: http.StatusServiceUnavailable, Message: "upstream died mid-stream"},
+	}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"provider B text"}}
+	server := streamComboServer(t,
+		map[string]backend.BackendAPI{"first": first, "second": second},
+		map[string][]string{"demo": {"first/m", "second/m"}})
+
+	_, body := postStreamCombo(t, server.URL)
+	out := parseStream(t, body)
+	if out.content != "partial answer" {
+		t.Fatalf("streamed content = %q, want exactly the committed output", out.content)
+	}
+	if strings.Contains(body, "provider B text") || second.chatCalls != 0 {
+		t.Fatalf("switched providers after output commitment: calls=%d body=%s", second.chatCalls, body)
+	}
+	if len(out.errors) != 1 || !strings.Contains(out.errors[0], "upstream died mid-stream") {
+		t.Fatalf("error events = %v, want one describing the late failure", out.errors)
+	}
+	if !out.terminat {
+		t.Fatalf("stream missing [DONE] after late failure; body=%s", body)
+	}
+}
+
+func TestComboHandlerStreamCancellationStopsUpstream(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	canceled := make(chan struct{})
+	// release is never closed: the only way out of Chat is context cancellation,
+	// which is exactly the behaviour under test.
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"never sent"}, started: started, release: release, canceled: canceled}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"unreachable"}}
+	server := streamComboServer(t,
+		map[string]backend.BackendAPI{"first": first, "second": second},
+		map[string][]string{"demo": {"first/m", "second/m"}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(streamComboBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		response, err := http.DefaultClient.Do(request)
+		if err == nil {
+			response.Body.Close()
+		}
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("provider never received the request")
+	}
+	cancel()
+
+	select {
+	case <-canceled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("provider did not observe context cancellation")
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("client did not return after cancellation")
+	}
+	if second.chatCalls != 0 {
+		t.Fatalf("cancelled request fell back to the next member: calls=%d", second.chatCalls)
+	}
+}
+
+// TestComboHandlerStreamPreCommitStatusReproduction documents the defect this
+// milestone repairs: the handler writes the 200 SSE header before the provider
+// is called, so a failure that happens strictly before any output cannot be
+// reported with the status the contract requires. It is opt-in because it is a
+// reproduction, not an accepted behaviour; it turns into a normal test once
+// pre-commit lazy commitment lands.
+func TestComboHandlerStreamPreCommitStatusReproduction(t *testing.T) {
+	if os.Getenv("SEAVXROUTER_STREAM_REPRO") == "" {
+		t.Skip("reproduction of eager stream commitment; set SEAVXROUTER_STREAM_REPRO=1 to run")
+	}
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantType   string
+		wantCode   string
+	}{
+		{"all quota exhausted", &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}, http.StatusTooManyRequests, "rate_limit_error", "combo_providers_exhausted"},
+		{"all context limited", &backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "maximum context length exceeded"}, http.StatusUnprocessableEntity, "invalid_request_error", "context_length_exceeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: tc.err}
+			second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: tc.err}
+			server := streamComboServer(t,
+				map[string]backend.BackendAPI{"first": first, "second": second},
+				map[string][]string{"demo": {"first/m", "second/m"}})
+
+			response, body := postStreamCombo(t, server.URL)
+			if response.StatusCode != tc.wantStatus {
+				t.Fatalf("HTTP status = %d, want %d before any output was committed; content-type=%s body=%s",
+					response.StatusCode, tc.wantStatus, response.Header.Get("Content-Type"), body)
+			}
+			if !strings.Contains(response.Header.Get("Content-Type"), "application/json") ||
+				!strings.Contains(body, `"`+tc.wantType+`"`) || !strings.Contains(body, `"`+tc.wantCode+`"`) {
+				t.Fatalf("error envelope = %s/%s", response.Header.Get("Content-Type"), body)
+			}
+		})
+	}
+}
+
+func TestComboStreamingFixtureSanity(t *testing.T) {
+	provider := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"sanity"}}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": provider}, map[string][]string{"demo": {"first/m"}})
+	response, body := postStreamCombo(t, server.URL)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", response.StatusCode, body)
+	}
+	if provider.chatCalls != 1 {
+		t.Fatalf("Chat calls = %d, want 1", provider.chatCalls)
+	}
+	if !strings.Contains(body, `"content":"sanity"`) || strings.Contains(body, "fixture: stream handlers") {
+		t.Fatalf("Chat callback output missing or Stream path used: %s", body)
+	}
+}
+
+func TestComboStreamingFallbackAfterAmbiguous422(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "This request is too large for the remaining trial balance or model context. Reduce the conversation context or upgrade your plan."}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"Provider B response"}}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	response, body := postStreamCombo(t, server.URL)
+	out := parseStream(t, body)
+	if response.StatusCode != http.StatusOK || !strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("status/content-type = %d/%q; body=%s", response.StatusCode, response.Header.Get("Content-Type"), body)
+	}
+	if out.content != "Provider B response" || len(out.errors) != 0 {
+		t.Fatalf("output/errors = %q/%v; body=%s", out.content, out.errors, body)
+	}
+	if first.chatCalls != 1 || second.chatCalls != 1 {
+		t.Fatalf("Chat attempts = %d/%d, want ordered 1/1", first.chatCalls, second.chatCalls)
+	}
+}
+
+func TestComboStreamingQuotaExhaustionBeforeCommitment(t *testing.T) {
+	quota := &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: quota}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: quota}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	response, body := postStreamCombo(t, server.URL)
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("HTTP status = %d, want 429 before stream commitment; content-type=%s sanitized-body=%s attempts=%d/%d", response.StatusCode, response.Header.Get("Content-Type"), body, first.chatCalls, second.chatCalls)
+	}
+	if !strings.Contains(response.Header.Get("Content-Type"), "application/json") || !strings.Contains(body, `"type":"rate_limit_error"`) || !strings.Contains(body, `"code":"combo_providers_exhausted"`) || strings.Contains(body, `"role":"assistant"`) || strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("unexpected response %s/%s attempts=%d/%d", response.Header.Get("Content-Type"), body, first.chatCalls, second.chatCalls)
+	}
+	if first.chatCalls != 1 || second.chatCalls != 1 {
+		t.Fatalf("Chat attempts = %d/%d, want 1/1", first.chatCalls, second.chatCalls)
+	}
+}
+
+func TestComboStreamingQuotaThenSuccess(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"quota fallback"}}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	response, body := postStreamCombo(t, server.URL)
+	if response.StatusCode != 200 || !strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") || !strings.Contains(body, `"content":"quota fallback"`) || strings.Contains(body, "quota exhausted") {
+		t.Fatalf("quota fallback = %d/%q/%s", response.StatusCode, response.Header.Get("Content-Type"), body)
+	}
+}
+
+func TestComboStreamingAllProvidersQuotaExhausted(t *testing.T) {
+	errQuota := &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: errQuota}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: errQuota}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	response, body := postStreamCombo(t, server.URL)
+	if response.StatusCode != 429 || !strings.Contains(body, `"type":"rate_limit_error"`) || !strings.Contains(body, `"code":"combo_providers_exhausted"`) || strings.Contains(body, "data: ") {
+		t.Fatalf("quota exhausted = %d/%s", response.StatusCode, body)
+	}
+}
+
+func TestComboStreamingMixedFailureSemantics(t *testing.T) {
+	cases := []struct {
+		name     string
+		failures map[string]error
+		orders   [][]string
+	}{
+		{"quota and ambiguous", map[string]error{"quota": &backend.HTTPError{Status: 402, Message: "quota exhausted"}, "ambiguous": &backend.HTTPError{Status: 422, Message: "trial balance or context"}}, [][]string{{"quota/m", "ambiguous/m"}, {"ambiguous/m", "quota/m"}}},
+		{"quota and outage", map[string]error{"quota": &backend.HTTPError{Status: 402, Message: "quota exhausted"}, "outage": &backend.HTTPError{Status: 503, Message: "temporary outage"}}, [][]string{{"quota/m", "outage/m"}, {"outage/m", "quota/m"}}},
+	}
+	for _, tc := range cases {
+		for i, order := range tc.orders {
+			t.Run(fmt.Sprintf("%s/order%d", tc.name, i+1), func(t *testing.T) {
+				members := map[string]backend.BackendAPI{}
+				for name, err := range tc.failures {
+					members[name] = &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: err}
+				}
+				server := streamComboServer(t, members, map[string][]string{"demo": order})
+				response, body := postStreamCombo(t, server.URL)
+				if response.StatusCode != http.StatusBadGateway || !strings.Contains(response.Header.Get("Content-Type"), "application/json") || !strings.Contains(body, `"code":"combo_provider_failures"`) || strings.Contains(body, "data: ") {
+					t.Fatalf("mixed response = %d/%q/%s", response.StatusCode, response.Header.Get("Content-Type"), body)
+				}
+			})
+		}
+	}
+}
+
+func TestComboStreamingTerminalInvalidRequest(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: 400, Message: "invalid field"}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	response, body := postStreamCombo(t, server.URL)
+	if response.StatusCode != 400 || !strings.Contains(body, `"code":"invalid_request"`) || strings.Contains(body, "data: ") || second.chatCalls != 0 {
+		t.Fatalf("terminal response = %d/%s calls=%d", response.StatusCode, body, second.chatCalls)
+	}
+}
+
+func TestComboStreamingResolutionFailures(t *testing.T) {
+	t.Run("resolution and quota", func(t *testing.T) {
+		quota := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: 402, Message: "quota exhausted"}}
+		server := streamComboServer(t, map[string]backend.BackendAPI{"first": quota}, map[string][]string{"demo": {"nvidia/m", "first/m"}})
+		response, body := postStreamCombo(t, server.URL)
+		if response.StatusCode != 502 || !strings.Contains(body, `"code":"combo_provider_failures"`) || strings.Contains(body, "data: ") || quota.chatCalls != 1 {
+			t.Fatalf("resolution+quota = %d/%s calls=%d", response.StatusCode, body, quota.chatCalls)
+		}
+	})
+	t.Run("all unresolved", func(t *testing.T) {
+		server := streamComboServer(t, map[string]backend.BackendAPI{}, map[string][]string{"demo": {"nvidia/m", "groq/m"}})
+		response, body := postStreamCombo(t, server.URL)
+		if response.StatusCode != 502 || !strings.Contains(body, `"code":"combo_providers_unavailable"`) || strings.Contains(body, "data: ") {
+			t.Fatalf("all unresolved = %d/%s", response.StatusCode, body)
+		}
+	})
+}
+
+func TestComboStreamingAllProvidersRateLimited(t *testing.T) {
+	rate := &backend.HTTPError{Status: http.StatusTooManyRequests, Message: "rate limit"}
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: rate}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: rate}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	response, body := postStreamCombo(t, server.URL)
+	if response.StatusCode != 429 || !strings.Contains(body, `"code":"combo_providers_exhausted"`) || strings.Contains(body, "data: ") || first.chatCalls != 1 || second.chatCalls != 1 {
+		t.Fatalf("rate exhaustion = %d/%s attempts=%d/%d", response.StatusCode, body, first.chatCalls, second.chatCalls)
+	}
+}
+
+func TestComboStreamingAllProvidersContextLimited(t *testing.T) {
+	ctxErr := &backend.HTTPError{Status: 422, Message: "maximum context length exceeded"}
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: ctxErr}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: ctxErr}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	response, body := postStreamCombo(t, server.URL)
+	if response.StatusCode != 422 || !strings.Contains(body, `"code":"context_length_exceeded"`) || strings.Contains(body, "data: ") {
+		t.Fatalf("context failure = %d/%s", response.StatusCode, body)
+	}
+}
+
+func TestComboStreamingMeaningfulDeltaBoundary(t *testing.T) {
+	cases := []struct {
+		name  string
+		delta backend.ChatDelta
+		want  string
+	}{
+		{"text", backend.ChatDelta{Content: "text"}, `"content":"text"`},
+		{"reasoning", backend.ChatDelta{Thinking: "thought"}, `"reasoning_content":"thought"`},
+		{"tool identifier", backend.ChatDelta{ToolCalls: []backend.ToolCall{{ID: "call-id"}}}, `"id":"call-id"`},
+		{"tool name", backend.ChatDelta{ToolCalls: []backend.ToolCall{{Name: "lookup"}}}, `"name":"lookup"`},
+		{"tool argument fragment", backend.ChatDelta{ToolCalls: []backend.ToolCall{{Arguments: `{"x":`}}}, `"arguments":"{\"x\":"`},
+		{"metadata-only", backend.ChatDelta{}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, callbackDeltas: []backend.ChatDelta{tc.delta}}
+			server := streamComboServer(t, map[string]backend.BackendAPI{"first": provider}, map[string][]string{"demo": {"first/m"}})
+			response, body := postStreamCombo(t, server.URL)
+			if response.StatusCode != http.StatusOK || strings.Count(body, `"role":"assistant"`) != 1 || !strings.Contains(body, "data: [DONE]") {
+				t.Fatalf("stream boundary = %d/%s", response.StatusCode, body)
+			}
+			if tc.want != "" && !strings.Contains(body, tc.want) {
+				t.Fatalf("missing callback delta %q: %s", tc.want, body)
+			}
+		})
+	}
+}
+
+func TestComboStreamingSuccessfulEmptyCompletion(t *testing.T) {
+	provider := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, result: &backend.ChatResult{FinishReason: "stop"}}
+	server := streamComboServer(t, map[string]backend.BackendAPI{"first": provider}, map[string][]string{"demo": {"first/m"}})
+	response, body := postStreamCombo(t, server.URL)
+	if response.StatusCode != http.StatusOK || !strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") || strings.Count(body, `"role":"assistant"`) != 1 || !strings.Contains(body, `"finish_reason":"stop"`) || !strings.Contains(body, "data: [DONE]") {
+		t.Fatalf("empty completion = %d/%q/%s", response.StatusCode, response.Header.Get("Content-Type"), body)
+	}
+}
+
 func TestStreamingHandlerWritesErrorEventAfterProviderFailure(t *testing.T) {
 	b := &comboHandlerBackend{
-		models: []backend.Model{{ID: "m"}},
-		err:    errors.New("stream connection reset"),
+		models:  []backend.Model{{ID: "m"}},
+		deltas:  []string{"started"},
+		lateErr: errors.New("stream connection reset"),
 	}
 	s := New(b)
 	body := `{"model":"m","stream":true,"messages":[{"role":"user","content":"hello"}]}`

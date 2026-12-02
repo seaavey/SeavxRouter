@@ -333,12 +333,20 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &apiError{http.StatusInternalServerError, "streaming unsupported", "server_error", "streaming_unsupported"})
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-
 	includeUsage := req.StreamOptions != nil && req.StreamOptions.IncludeUsage
-	chunk := func(delta map[string]any, finish any) {
+	committed := false
+	var chunk func(map[string]any, any)
+	commitStream := func() {
+		if committed {
+			return
+		}
+		committed = true
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		chunk(map[string]any{"role": "assistant"}, nil)
+	}
+	chunk = func(delta map[string]any, finish any) {
 		payload := map[string]any{
 			"id": id, "object": "chat.completion.chunk", "created": created, "model": model,
 			"choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finish}},
@@ -357,9 +365,12 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	chunk(map[string]any{"role": "assistant"}, nil)
 	toolIndex := 0
 	result, err := s.backend.Chat(r.Context(), cr, func(d backend.ChatDelta) {
+		if d.Content == "" && d.Thinking == "" && len(d.ToolCalls) == 0 {
+			return
+		}
+		commitStream()
 		if d.Thinking != "" {
 			chunk(map[string]any{"reasoning_content": d.Thinking}, nil)
 		}
@@ -383,19 +394,25 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Warn("chat stream failed", "err", err)
 		s.logFailure(r, failureStatus(err), err)
-		typ, code := "backend_error", "backend_error"
-		if backend.IsQuotaError(err) {
-			typ, code = "insufficient_quota", "insufficient_quota"
+		if !committed {
+			writeError(w, err)
+			return
 		}
-		data, _ := json.Marshal(map[string]any{
-			"error": map[string]any{"message": err.Error(), "type": typ, "code": code},
-		})
+		metadata := streamErrorMetadata(err)
+		errorBody := map[string]any{"message": err.Error(), "type": metadata.typ, "code": metadata.code}
+		if metadata.combo {
+			errorBody["combo_providers_exhausted"] = true
+		}
+		data, _ := json.Marshal(map[string]any{"error": errorBody})
 		fmt.Fprintf(w, "data: %s\n\n", data)
 		fmt.Fprint(w, "data: [DONE]\n\n")
 		flusher.Flush()
 		return
 	}
 	s.recordResult(r, "chat", model, result)
+	if !committed {
+		commitStream()
+	}
 	finish := result.FinishReason
 	if finish == "" {
 		finish = "stop"
