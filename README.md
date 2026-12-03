@@ -68,6 +68,20 @@ curl -fsSL https://raw.githubusercontent.com/seaavey/SeavxRouter/main/install.sh
   | sh -s -- --version v0.1.1 --dir "$HOME/bin"
 ```
 
+On Windows, the PowerShell installer verifies the release checksum and adds
+`%LOCALAPPDATA%\Programs\SeavxRouter` to your user PATH:
+
+```powershell
+irm https://raw.githubusercontent.com/seaavey/SeavxRouter/main/install.ps1 | iex
+```
+
+To pin a release or choose a directory, download the script and pass flags:
+
+```powershell
+irm https://raw.githubusercontent.com/seaavey/SeavxRouter/main/install.ps1 -OutFile install.ps1
+.\install.ps1 -Version v0.1.1 -Dir "$HOME\bin"
+```
+
 Prebuilt static binaries cover Linux/Termux, macOS, Windows, and FreeBSD; see
 [Releases](https://github.com/seaavey/SeavxRouter/releases/latest). Go 1.27 or
 newer is required to build from source:
