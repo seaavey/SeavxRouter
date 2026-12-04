@@ -664,11 +664,13 @@ func aggregateComboFailure(combo string, attempts []ComboAttempt) *ComboFailure 
 			continue
 		}
 		f.Cause = a.Err
+		var classifiedClass backend.ErrorClass
 		if strings.Contains(strings.ToLower(a.Err.Error()), "provider not configured") || strings.Contains(strings.ToLower(a.Err.Error()), "unknown provider") || strings.Contains(strings.ToLower(a.Err.Error()), "cannot resolve model") {
-			a.Class = backend.ErrorClassProviderAccess
+			classifiedClass = backend.ErrorClassProviderAccess
 		} else {
-			a.Class = backend.ClassifyError(a.Err)
+			classifiedClass = backend.ClassifyError(a.Err)
 		}
+		a.Class = classifiedClass
 		switch a.Class {
 		case backend.ErrorClassRateLimited, backend.ErrorClassCapacityExhausted:
 			quota = true

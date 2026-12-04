@@ -9,6 +9,13 @@ import (
 	"testing"
 )
 
+func TestUnrelated429DigitsDoNotClassifyAsRateLimit(t *testing.T) {
+	err := errors.New("upstream request id 4291 failed")
+	if got := ClassifyError(err); got == ErrorClassRateLimited || IsQuotaError(err) {
+		t.Fatalf("classification=%q quota=%v, want non-quota", got, IsQuotaError(err))
+	}
+}
+
 func TestAPIHTTPErrorKeepsStatus(t *testing.T) {
 	resp := &http.Response{
 		StatusCode: 492,
@@ -107,7 +114,7 @@ func TestClassifyQuotaAndTemporaryStatuses(t *testing.T) {
 	}{
 		{"429", &HTTPError{Status: 429, Message: "429 Too Many Requests"}, ErrorClassRateLimited},
 		{"503", &HTTPError{Status: 503, Message: "503 Service Unavailable"}, ErrorClassTemporary},
-		{"trial balance", &HTTPError{Status: 422, Message: "422 Unprocessable Entity: trial balance exhausted"}, ErrorClassAmbiguous},
+		{"trial balance", &HTTPError{Status: 422, Message: "422 Unprocessable Entity: trial balance or model context exhausted"}, ErrorClassAmbiguous},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

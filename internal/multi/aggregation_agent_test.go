@@ -35,7 +35,7 @@ func TestAggregateComboFailureKinds(t *testing.T) {
 	}{
 		{"quota", []ComboAttempt{{Model: "a", Err: errors.New("quota exhausted")}}, ComboFailureQuotaOnly, true},
 		{"context", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 422, Message: "maximum context length exceeded"}}}, ComboFailureContextOnly, false},
-		{"ambiguous", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 422, Message: "trial balance or context"}}}, ComboFailureMixed, false},
+		{"ambiguous", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 422, Message: "This request is too large for the remaining trial balance or model context"}}}, ComboFailureMixed, false},
 		{"quota plus upstream outage", []ComboAttempt{{Model: "a", Err: errors.New("quota exhausted")}, {Model: "b", Err: errors.New("unclassified provider failure")}}, ComboFailureMixed, false},
 		{"terminal", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 400, Message: "invalid field"}}}, ComboFailureTerminal, false},
 		{"unavailable", []ComboAttempt{{Model: "a", Err: errors.New("provider not configured")}}, ComboFailureUnavailable, false},

@@ -63,7 +63,7 @@ func ClassifyError(err error) ErrorClass {
 		case http.StatusPaymentRequired:
 			return ErrorClassCapacityExhausted
 		case http.StatusUnprocessableEntity:
-			if containsAny(msg, "trial balance") {
+			if isAmbiguousTrialBalance422(msg) {
 				return ErrorClassAmbiguous
 			}
 			if isContextLimitMessage(msg) {
@@ -98,7 +98,7 @@ func ClassifyError(err error) ErrorClass {
 	if containsAny(msg, "quota exhausted", "quota: 402", "quota exceeded", "insufficient balance", "billing daily count exceeded", "pricingurl", "usage_limit", "resource_exhausted") {
 		return ErrorClassCapacityExhausted
 	}
-	if containsAny(msg, "rate limit", "rate_limit", "too many requests", "429") {
+	if containsAny(msg, "rate limit", "rate_limit", "too many requests") || regexp.MustCompile(`(^|\D)429(\D|$)`).MatchString(msg) {
 		return ErrorClassRateLimited
 	}
 	if isContextLimitMessage(msg) {
@@ -111,6 +111,13 @@ func ClassifyError(err error) ErrorClass {
 		return ErrorClassTemporary
 	}
 	return ErrorClassUnknown
+}
+
+func isAmbiguousTrialBalance422(msg string) bool {
+	if !strings.Contains(msg, "trial balance") {
+		return false
+	}
+	return strings.Contains(msg, "or model context") || strings.Contains(msg, "remaining trial balance")
 }
 
 func isContextLimitMessage(msg string) bool {

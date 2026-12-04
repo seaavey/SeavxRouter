@@ -336,7 +336,8 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
+	stopRequestCancellation := context.AfterFunc(r.Context(), cancel)
+	defer func() { stopRequestCancellation(); cancel() }()
 	writer := &cancelOnWriteError{ResponseWriter: w, cancel: cancel}
 	w = writer
 	flusher = writer
@@ -411,7 +412,7 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		s.logFailure(r, status, err)
 		if !committed {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			if writer.Failed() || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return
 			}
 			writeError(w, err)

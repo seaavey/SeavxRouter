@@ -1222,6 +1222,75 @@ func TestComboStreamingMeaningfulDeltaBoundary(t *testing.T) {
 	}
 }
 
+func TestAnthropicWriterFailureCancelsUpstream(t *testing.T) {
+	base := httptest.NewRecorder()
+	writer := &failingResponseWriter{ResponseWriter: base}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stub := &preCommitWriteErrorBackend{started: make(chan struct{}, 1), cancelled: make(chan struct{}), failure: errors.New("downstream write failed")}
+	request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"first/m","stream":true,"max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`)).WithContext(ctx)
+	done := make(chan struct{})
+	server := New(stub)
+	go func() { defer close(done); server.HandleAnthropicMessages(writer, request) }()
+	select {
+	case <-stub.started:
+	case <-done:
+		t.Fatalf("handler ended before backend start: code=%d body=%q", base.Code, base.Body.String())
+	case <-time.After(time.Second):
+		t.Fatal("provider didn't start")
+	}
+	select {
+	case <-stub.cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("provider context not canceled")
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("handler didn't terminate")
+	}
+	if base.Code != http.StatusOK || base.Body.Len() != 0 {
+		t.Fatalf("committed response after failed first SSE frame: %d %q", base.Code, base.Body.String())
+	}
+}
+
+type failingResponseWriter struct{ http.ResponseWriter }
+
+func (w *failingResponseWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
+func (w *failingResponseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+func (w *failingResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+type preCommitWriteErrorBackend struct {
+	started   chan struct{}
+	cancelled chan struct{}
+	failure   error
+}
+
+func (b *preCommitWriteErrorBackend) Models(context.Context) ([]backend.Model, error) {
+	return []backend.Model{{ID: "m"}}, nil
+}
+func (b *preCommitWriteErrorBackend) HasModel(context.Context, string) bool { return true }
+func (b *preCommitWriteErrorBackend) Complete(context.Context, string, string) (*backend.Result, error) {
+	return nil, nil
+}
+func (b *preCommitWriteErrorBackend) Stream(context.Context, string, string, func(string)) (*backend.Result, error) {
+	return nil, nil
+}
+func (b *preCommitWriteErrorBackend) Default() string { return "m" }
+func (b *preCommitWriteErrorBackend) Chat(ctx context.Context, _ *backend.ChatRequest, delta func(backend.ChatDelta)) (*backend.ChatResult, error) {
+	b.started <- struct{}{}
+	if delta != nil {
+		delta(backend.ChatDelta{Content: "commits response"})
+	}
+	<-ctx.Done()
+	b.cancelled <- struct{}{}
+	return nil, b.failure
+}
+
 func TestComboStreamingSuccessfulEmptyCompletion(t *testing.T) {
 	provider := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, result: &backend.ChatResult{FinishReason: "stop"}}
 	server := streamComboServer(t, map[string]backend.BackendAPI{"first": provider}, map[string][]string{"demo": {"first/m"}})

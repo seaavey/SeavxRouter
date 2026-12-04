@@ -302,15 +302,16 @@ func streamErrorMetadata(err error) streamErrorInfo {
 		info.status = http.StatusUnprocessableEntity
 	}
 	if isCombo {
+		class = backend.ErrorClassUnknown
 		switch combo.Class {
 		case multi.ComboFailureQuotaOnly:
 			class = backend.ErrorClassCapacityExhausted
 		case multi.ComboFailureContextOnly:
 			class = backend.ErrorClassContextLimit
-		case multi.ComboFailureTerminal:
-			class = backend.ErrorClassClient
 		case multi.ComboFailureUnavailable:
 			class = backend.ErrorClassTemporary
+		case multi.ComboFailureTerminal:
+			class = backend.ClassifyError(combo.Cause)
 		case multi.ComboFailureMixed:
 			class = backend.ErrorClassAmbiguous
 		default:
