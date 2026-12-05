@@ -684,9 +684,12 @@ func aggregateComboFailure(combo string, attempts []ComboAttempt) *ComboFailure 
 		case backend.ErrorClassTemporary, backend.ErrorClassProviderAuth:
 			terminal = true
 			f.EligibleTried++
-			if backend.ClassifyError(a.Err) == backend.ErrorClassTemporary {
-				ambiguous = true
-			}
+			// Temporary and auth failures are upstream failures, not client
+			// errors: on their own they must aggregate as Mixed (→ 502),
+			// never as Terminal (→ 400 invalid_request). Before this,
+			// only Temporary set ambiguous, so an auth-only combo
+			// (e.g. two 401s) was misreported as a client error.
+			ambiguous = true
 		case backend.ErrorClassProviderAccess:
 			terminal = true
 		default:

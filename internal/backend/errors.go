@@ -114,10 +114,16 @@ func ClassifyError(err error) ErrorClass {
 }
 
 func isAmbiguousTrialBalance422(msg string) bool {
-	if !strings.Contains(msg, "trial balance") {
-		return false
-	}
-	return strings.Contains(msg, "or model context") || strings.Contains(msg, "remaining trial balance")
+	// Any 422 that mentions a trial balance is ambiguous by construction:
+	// the upstream message ("too large for the remaining trial balance or
+	// model context") cannot establish whether the request failed on
+	// balance/quota or on context length. Treating a shorter paraphrase
+	// such as "trial balance or context" as a plain client error would
+	// stop combo fallback at the first member and report a spurious 400
+	// instead of the mixed 502 the aggregate requires. A 422 that does
+	// not mention a trial balance at all is unaffected: it still falls
+	// through to the context-limit / client classification below.
+	return strings.Contains(msg, "trial balance") || strings.Contains(msg, "trial-balance")
 }
 
 func isContextLimitMessage(msg string) bool {

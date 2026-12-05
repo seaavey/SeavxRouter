@@ -115,6 +115,9 @@ func TestClassifyQuotaAndTemporaryStatuses(t *testing.T) {
 		{"429", &HTTPError{Status: 429, Message: "429 Too Many Requests"}, ErrorClassRateLimited},
 		{"503", &HTTPError{Status: 503, Message: "503 Service Unavailable"}, ErrorClassTemporary},
 		{"trial balance", &HTTPError{Status: 422, Message: "422 Unprocessable Entity: trial balance or model context exhausted"}, ErrorClassAmbiguous},
+		{"trial balance shorthand", &HTTPError{Status: 422, Message: "trial balance or context"}, ErrorClassAmbiguous},
+		{"trial balance hyphenated", &HTTPError{Status: 422, Message: "trial-balance or context"}, ErrorClassAmbiguous},
+		{"trial balance exhausted", &HTTPError{Status: 422, Message: "422 Unprocessable Entity: trial balance exhausted"}, ErrorClassAmbiguous},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

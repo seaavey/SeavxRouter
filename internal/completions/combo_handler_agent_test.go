@@ -200,6 +200,20 @@ func TestComboHandlerTemporaryFailuresOnlyAreGatewayError(t *testing.T) {
 	}
 }
 
+func TestComboHandlerAuthFailuresOnlyAreGatewayError(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusUnauthorized, Message: "unauthorized"}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusUnauthorized, Message: "invalid token"}}
+	comboFile := filepath.Join(t.TempDir(), "auth.jsonc")
+	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m","second/m"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	New(&multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": first, "second": second}, Combos: multi.NewCombos(comboFile)}).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "combo_provider_failures") || strings.Contains(response.Body.String(), "invalid_request") || first.chatCalls != 1 || second.chatCalls != 1 {
+		t.Fatalf("status/body/calls = %d/%s/%d/%d", response.Code, response.Body.String(), first.chatCalls, second.chatCalls)
+	}
+}
+
 func TestComboHandlerQuotaOutageThenSuccess(t *testing.T) {
 	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}}
 	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusServiceUnavailable, Message: "temporary outage"}}
@@ -1191,6 +1205,115 @@ func TestComboStreamingAllProvidersContextLimited(t *testing.T) {
 	response, body := postStreamCombo(t, server.URL)
 	if response.StatusCode != 422 || !strings.Contains(body, `"code":"context_length_exceeded"`) || strings.Contains(body, "data: ") {
 		t.Fatalf("context failure = %d/%s", response.StatusCode, body)
+	}
+}
+
+// responsesComboServer mounts HandleResponses on a real HTTP server, so
+// Responses streaming tests observe the status code the client actually
+// receives — a recorder cannot show whether 200 was committed before the
+// provider was called.
+func responsesComboServer(t *testing.T, members map[string]backend.BackendAPI, combo map[string][]string) *httptest.Server {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "responses-combo.jsonc")
+	encoded, err := json.Marshal(combo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		New(&multi.MultiBackend{Custom: members, Combos: multi.NewCombos(file)}).HandleResponses(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+const streamResponsesBody = `{"model":"combo/demo","stream":true,"input":"hi"}`
+
+func postStreamResponses(t *testing.T, serverURL string) (*http.Response, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/v1/responses", strings.NewReader(streamResponsesBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 12 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("responses stream request failed: %v", err)
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read responses stream body: %v", err)
+	}
+	return response, string(data)
+}
+
+func TestComboResponsesStreamQuotaExhaustionBeforeCommitment(t *testing.T) {
+	quota := &backend.HTTPError{Status: http.StatusPaymentRequired, Message: "quota exhausted"}
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: quota}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: quota}
+	server := responsesComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	response, body := postStreamResponses(t, server.URL)
+	if response.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("HTTP status = %d, want 429 before stream commitment; content-type=%s body=%s attempts=%d/%d", response.StatusCode, response.Header.Get("Content-Type"), body, first.chatCalls, second.chatCalls)
+	}
+	if !strings.Contains(response.Header.Get("Content-Type"), "application/json") || !strings.Contains(body, `"type":"rate_limit_error"`) || !strings.Contains(body, `"code":"combo_providers_exhausted"`) || strings.Contains(body, "response.created") || strings.Contains(body, "response.failed") {
+		t.Fatalf("unexpected response %s/%s attempts=%d/%d", response.Header.Get("Content-Type"), body, first.chatCalls, second.chatCalls)
+	}
+	if first.chatCalls != 1 || second.chatCalls != 1 {
+		t.Fatalf("Chat attempts = %d/%d, want 1/1", first.chatCalls, second.chatCalls)
+	}
+}
+
+func TestComboResponsesStreamContextLimitBeforeCommitment(t *testing.T) {
+	ctxErr := &backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "maximum context length exceeded"}
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: ctxErr}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: ctxErr}
+	server := responsesComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	response, body := postStreamResponses(t, server.URL)
+	if response.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(response.Header.Get("Content-Type"), "application/json") || !strings.Contains(body, `"code":"context_length_exceeded"`) || strings.Contains(body, "response.created") {
+		t.Fatalf("context failure = %d/%s/%s", response.StatusCode, response.Header.Get("Content-Type"), body)
+	}
+}
+
+func TestComboResponsesStreamFallbackAfterAmbiguous422(t *testing.T) {
+	first := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "This request is too large for the remaining trial balance or model context. Reduce the conversation context or upgrade your plan."}}
+	second := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, deltas: []string{"Provider B response"}}
+	server := responsesComboServer(t, map[string]backend.BackendAPI{"first": first, "second": second}, map[string][]string{"demo": {"first/m", "second/m"}})
+	response, body := postStreamResponses(t, server.URL)
+	if response.StatusCode != http.StatusOK || !strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("status/content-type = %d/%q; body=%s", response.StatusCode, response.Header.Get("Content-Type"), body)
+	}
+	events := []string{"response.created", "response.output_item.added", "response.content_part.added", "response.output_text.delta", "response.output_text.done", "response.completed"}
+	last := -1
+	for _, event := range events {
+		idx := strings.Index(body, "event: "+event)
+		if idx < 0 {
+			t.Fatalf("missing event %s in body=%s", event, body)
+		}
+		if idx < last {
+			t.Fatalf("event %s out of order in body=%s", event, body)
+		}
+		last = idx
+	}
+	if !strings.Contains(body, `"delta":"Provider B response"`) || strings.Contains(body, "response.failed") || strings.Contains(body, "trial balance") {
+		t.Fatalf("unexpected output: %s", body)
+	}
+	if first.chatCalls != 1 || second.chatCalls != 1 {
+		t.Fatalf("Chat attempts = %d/%d, want 1/1", first.chatCalls, second.chatCalls)
+	}
+}
+
+func TestComboResponsesStreamEmptyCompletionStillCompletes(t *testing.T) {
+	provider := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, result: &backend.ChatResult{Content: "", FinishReason: "stop"}}
+	server := responsesComboServer(t, map[string]backend.BackendAPI{"first": provider}, map[string][]string{"demo": {"first/m"}})
+	response, body := postStreamResponses(t, server.URL)
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "event: response.created") || !strings.Contains(body, "event: response.completed") || strings.Contains(body, "response.failed") {
+		t.Fatalf("empty completion = %d/%s", response.StatusCode, body)
 	}
 }
 

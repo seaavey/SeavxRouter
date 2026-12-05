@@ -38,6 +38,9 @@ func TestAggregateComboFailureKinds(t *testing.T) {
 		{"ambiguous", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 422, Message: "This request is too large for the remaining trial balance or model context"}}}, ComboFailureMixed, false},
 		{"quota plus upstream outage", []ComboAttempt{{Model: "a", Err: errors.New("quota exhausted")}, {Model: "b", Err: errors.New("unclassified provider failure")}}, ComboFailureMixed, false},
 		{"terminal", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 400, Message: "invalid field"}}}, ComboFailureTerminal, false},
+		{"auth only", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 401, Message: "unauthorized"}}, {Model: "b", Err: &backend.HTTPError{Status: 401, Message: "invalid token"}}}, ComboFailureMixed, false},
+		{"auth plus quota", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 401, Message: "unauthorized"}}, {Model: "b", Err: errors.New("quota exhausted")}}, ComboFailureMixed, false},
+		{"resolution plus auth", []ComboAttempt{{Model: "a", Err: errors.New("provider not configured")}, {Model: "b", Err: &backend.HTTPError{Status: 401, Message: "unauthorized"}}}, ComboFailureMixed, false},
 		{"unavailable", []ComboAttempt{{Model: "a", Err: errors.New("provider not configured")}}, ComboFailureUnavailable, false},
 	}
 	for _, tc := range cases {
