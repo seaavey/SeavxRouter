@@ -2,12 +2,63 @@ package completions
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"seavxrouter/internal/backend"
+	"seavxrouter/internal/multi"
 )
+
+func TestAnthropicStreamingDefersCommitmentOnPreOutputProviderError(t *testing.T) {
+	stub := &chatStub{err: &backend.HTTPError{Status: http.StatusTooManyRequests, Message: "rate limit"}}
+	comboFile := filepath.Join(t.TempDir(), "anthropic-combo.jsonc")
+	if err := os.WriteFile(comboFile, []byte(`{"demo":["first/m"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{backend: &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": stub}, Combos: multi.NewCombos(comboFile)}}
+	request := `{"model":"combo/demo","stream":true,"max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`
+	w := httptest.NewRecorder()
+	server.HandleAnthropicMessages(w, httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(request)))
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Header().Get("Content-Type"), "application/json") || strings.Contains(w.Body.String(), "event: message_start") {
+		t.Fatalf("precommit response=%d %q %s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
+}
+
+func TestAnthropicFlushFailureCancelsUpstream(t *testing.T) {
+	stub := &preCommitWriteErrorBackend{started: make(chan struct{}, 1), cancelled: make(chan struct{}), failure: errors.New("writer closed")}
+	base := httptest.NewRecorder()
+	writer := &failingFlushResponseWriter{ResponseWriter: base}
+	request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"m","stream":true,"max_tokens":30,"messages":[{"role":"user","content":"hi"}]}`))
+	done := make(chan struct{})
+	go func() { defer close(done); New(stub).HandleAnthropicMessages(writer, request) }()
+	select {
+	case <-stub.started:
+	case <-time.After(time.Second):
+		t.Fatal("provider didn't start")
+	}
+	select {
+	case <-stub.cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("flush error didn't cancel provider")
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("handler didn't finish")
+	}
+}
+
+type failingFlushResponseWriter struct{ http.ResponseWriter }
+
+func (w *failingFlushResponseWriter) Write(p []byte) (int, error) { return w.ResponseWriter.Write(p) }
+func (w *failingFlushResponseWriter) Flush()                      {}
+func (w *failingFlushResponseWriter) FlushError() error           { return errors.New("flush failed") }
 
 func TestAnthropicMessages(t *testing.T) {
 	t.Run("non-streaming tool_use", func(t *testing.T) {

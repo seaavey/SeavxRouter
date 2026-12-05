@@ -1,7 +1,9 @@
 package completions
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -333,12 +335,27 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &apiError{http.StatusInternalServerError, "streaming unsupported", "server_error", "streaming_unsupported"})
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
+	ctx, cancel := context.WithCancel(r.Context())
+	stopRequestCancellation := context.AfterFunc(r.Context(), cancel)
+	defer func() { stopRequestCancellation(); cancel() }()
+	writer := &cancelOnWriteError{ResponseWriter: w, cancel: cancel}
+	w = writer
+	flusher = writer
 
 	includeUsage := req.StreamOptions != nil && req.StreamOptions.IncludeUsage
-	chunk := func(delta map[string]any, finish any) {
+	committed := false
+	var chunk func(map[string]any, any)
+	commitStream := func() {
+		if committed {
+			return
+		}
+		committed = true
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		chunk(map[string]any{"role": "assistant"}, nil)
+	}
+	chunk = func(delta map[string]any, finish any) {
 		payload := map[string]any{
 			"id": id, "object": "chat.completion.chunk", "created": created, "model": model,
 			"choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finish}},
@@ -357,9 +374,16 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	chunk(map[string]any{"role": "assistant"}, nil)
 	toolIndex := 0
-	result, err := s.backend.Chat(r.Context(), cr, func(d backend.ChatDelta) {
+	result, err := s.backend.Chat(ctx, cr, func(d backend.ChatDelta) {
+		if writer.Failed() {
+			cancel()
+			return
+		}
+		if d.Content == "" && d.Thinking == "" && len(d.ToolCalls) == 0 {
+			return
+		}
+		commitStream()
 		if d.Thinking != "" {
 			chunk(map[string]any{"reasoning_content": d.Thinking}, nil)
 		}
@@ -382,20 +406,39 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		slog.Warn("chat stream failed", "err", err)
-		s.logFailure(r, failureStatus(err), err)
-		typ, code := "backend_error", "backend_error"
-		if backend.IsQuotaError(err) {
-			typ, code = "insufficient_quota", "insufficient_quota"
+		status := failureStatus(err)
+		if errors.Is(err, context.Canceled) && status == http.StatusBadGateway {
+			status = http.StatusRequestTimeout
 		}
-		data, _ := json.Marshal(map[string]any{
-			"error": map[string]any{"message": err.Error(), "type": typ, "code": code},
-		})
+		s.logFailure(r, status, err)
+		if !committed {
+			if writer.Failed() || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return
+			}
+			writeError(w, err)
+			return
+		}
+		metadata := streamErrorMetadata(err)
+		if status := backend.StatusCode(err); status > 0 {
+			metadata.status = status
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return
+		}
+		errorBody := map[string]any{"message": err.Error(), "type": metadata.typ, "code": metadata.code, "status": metadata.status}
+		if metadata.combo {
+			errorBody["combo_providers_exhausted"] = true
+		}
+		data, _ := json.Marshal(map[string]any{"error": errorBody})
 		fmt.Fprintf(w, "data: %s\n\n", data)
 		fmt.Fprint(w, "data: [DONE]\n\n")
 		flusher.Flush()
 		return
 	}
 	s.recordResult(r, "chat", model, result)
+	if !committed {
+		commitStream()
+	}
 	finish := result.FinishReason
 	if finish == "" {
 		finish = "stop"
@@ -574,24 +617,51 @@ func (s *Server) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &apiError{http.StatusInternalServerError, "streaming unsupported", "server_error", "streaming_unsupported"})
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
+	// Lazy commitment, mirroring HandleChat / HandleAnthropicMessages: the
+	// 200 + SSE preamble must not be sent before the backend is called, or
+	// a pre-output failure (all-quota combo, context limit, invalid
+	// request) could no longer be reported with its own JSON status.
+	// Previously this handler wrote the headers and the three preamble
+	// events up front, so every streaming Responses failure arrived as
+	// HTTP 200 + response.failed instead of 429/422/400/502.
+	ctx, cancel := context.WithCancel(r.Context())
+	stopRequestCancellation := context.AfterFunc(r.Context(), cancel)
+	defer func() { stopRequestCancellation(); cancel() }()
+	writer := &cancelOnWriteError{ResponseWriter: w, cancel: cancel}
+	w = writer
+	flusher = writer
 
-	send := func(event string, payload map[string]any) {
+	item := newResponsesOutput("", "in_progress")
+	committed := false
+	emit := func(event string, payload map[string]any) {
 		payload["type"] = event
 		data, _ := json.Marshal(payload)
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
 		flusher.Flush()
 	}
-
-	item := newResponsesOutput("", "in_progress")
-	send("response.created", map[string]any{"response": responseObject(id, model, "in_progress", []responsesOutput{}, nil)})
-	send("response.output_item.added", map[string]any{"output_index": 0, "item": item})
-	send("response.content_part.added", map[string]any{"item_id": item.ID, "output_index": 0, "content_index": 0, "part": item.Content[0]})
+	commit := func() {
+		if committed {
+			return
+		}
+		committed = true
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		emit("response.created", map[string]any{"response": responseObject(id, model, "in_progress", []responsesOutput{}, nil)})
+		emit("response.output_item.added", map[string]any{"output_index": 0, "item": item})
+		emit("response.content_part.added", map[string]any{"item_id": item.ID, "output_index": 0, "content_index": 0, "part": item.Content[0]})
+	}
+	send := func(event string, payload map[string]any) {
+		commit()
+		emit(event, payload)
+	}
 
 	var full strings.Builder
-	result, err := s.backend.Chat(r.Context(), cr, func(d backend.ChatDelta) {
+	result, err := s.backend.Chat(ctx, cr, func(d backend.ChatDelta) {
+		if writer.Failed() {
+			cancel()
+			return
+		}
 		if d.Content == "" {
 			return
 		}
@@ -600,7 +670,21 @@ func (s *Server) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		slog.Warn("responses stream failed", "err", err)
-		s.logFailure(r, failureStatus(err), err)
+		status := failureStatus(err)
+		if errors.Is(err, context.Canceled) && status == http.StatusBadGateway {
+			status = http.StatusRequestTimeout
+		}
+		s.logFailure(r, status, err)
+		if !committed {
+			if writer.Failed() || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return
+			}
+			writeError(w, err)
+			return
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return
+		}
 		send("response.failed", map[string]any{"response": responseObject(id, model, "failed", []responsesOutput{}, nil)})
 		return
 	}

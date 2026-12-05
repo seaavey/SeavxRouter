@@ -2,11 +2,19 @@ package backend
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 )
+
+func TestUnrelated429DigitsDoNotClassifyAsRateLimit(t *testing.T) {
+	err := errors.New("upstream request id 4291 failed")
+	if got := ClassifyError(err); got == ErrorClassRateLimited || IsQuotaError(err) {
+		t.Fatalf("classification=%q quota=%v, want non-quota", got, IsQuotaError(err))
+	}
+}
 
 func TestAPIHTTPErrorKeepsStatus(t *testing.T) {
 	resp := &http.Response{
@@ -24,11 +32,99 @@ func TestAPIHTTPErrorKeepsStatus(t *testing.T) {
 	if !IsQuotaError(err) {
 		t.Fatal("typed error must still match quota detection")
 	}
+	if got := ClassifyError(err); got != ErrorClassCapacityExhausted {
+		t.Fatalf("ClassifyError = %q, want %q", got, ErrorClassCapacityExhausted)
+	}
+	if got := ClassifyError(errors.New("429 quota exceeded")); got != ErrorClassCapacityExhausted {
+		t.Fatalf("plain quota classification = %q, want capacity exhausted", got)
+	}
+	if got := ClassifyError(errors.New("429 rate limit exceeded")); got != ErrorClassRateLimited {
+		t.Fatalf("plain rate classification = %q, want rate limited", got)
+	}
 	if got := StatusCode(errors.New("boom")); got != http.StatusBadGateway {
 		t.Fatalf("StatusCode(plain) = %d, want 502", got)
 	}
 	if got := StatusCode(nil); got != http.StatusBadGateway {
 		t.Fatalf("StatusCode(nil) = %d, want 502", got)
+	}
+}
+
+func Test422TrialBalanceIsAmbiguousFailover(t *testing.T) {
+	err := &HTTPError{Status: http.StatusUnprocessableEntity, Message: "422 Unprocessable Entity: This request is too large for the remaining trial balance or model context."}
+	if got := ClassifyError(err); got != ErrorClassAmbiguous {
+		t.Fatalf("ClassifyError = %q, want %q", got, ErrorClassAmbiguous)
+	}
+	if IsQuotaError(err) {
+		t.Fatal("ambiguous message must not imply quota exhaustion")
+	}
+	if !IsFailoverError(err) {
+		t.Fatal("ambiguous provider-specific 422 must allow combo fallback")
+	}
+}
+
+func TestWrapped422PreservesAmbiguityAndStatus(t *testing.T) {
+	err := fmt.Errorf("provider request failed: %w", &HTTPError{Status: http.StatusUnprocessableEntity, Message: "request rejected: trial balance or model context"})
+	if got := StatusCode(err); got != http.StatusUnprocessableEntity {
+		t.Fatalf("StatusCode = %d", got)
+	}
+	if got := ClassifyError(err); got != ErrorClassAmbiguous {
+		t.Fatalf("ClassifyError = %q, want %q", got, ErrorClassAmbiguous)
+	}
+	if IsQuotaError(err) || !IsFailoverError(err) {
+		t.Fatalf("quota=%v failover=%v", IsQuotaError(err), IsFailoverError(err))
+	}
+}
+
+func TestGenericQuotaWordDoesNotImplyCapacity(t *testing.T) {
+	for _, err := range []error{errors.New("quota configuration is unavailable"), &HTTPError{Status: http.StatusBadRequest, Message: "quota parameter is invalid"}} {
+		if got := ClassifyError(err); got == ErrorClassCapacityExhausted {
+			t.Errorf("ClassifyError(%q) = %q; generic quota mention is not exhaustion", err, got)
+		}
+		if IsQuotaError(err) {
+			t.Errorf("IsQuotaError(%q) = true", err)
+		}
+	}
+}
+
+func Test422ContextLimitIsNotQuotaButCanFallback(t *testing.T) {
+	err := &HTTPError{Status: http.StatusUnprocessableEntity, Message: "422 Unprocessable Entity: maximum context length exceeded"}
+	if got := ClassifyError(err); got != ErrorClassContextLimit {
+		t.Fatalf("ClassifyError = %q", got)
+	}
+	if IsQuotaError(err) || !IsFailoverError(err) {
+		t.Fatalf("context limit quota=%v failover=%v", IsQuotaError(err), IsFailoverError(err))
+	}
+}
+
+func TestUnknown422IsClientErrorAndNotFailover(t *testing.T) {
+	err := &HTTPError{Status: http.StatusUnprocessableEntity, Message: "422 Unprocessable Entity: invalid schema"}
+	if got := ClassifyError(err); got != ErrorClassClient {
+		t.Fatalf("ClassifyError = %q", got)
+	}
+	if IsFailoverError(err) || IsQuotaError(err) {
+		t.Fatal("unknown 422 must not trigger fallback or become quota")
+	}
+}
+
+func TestClassifyQuotaAndTemporaryStatuses(t *testing.T) {
+	cases := []struct {
+		name string
+		err  *HTTPError
+		want ErrorClass
+	}{
+		{"429", &HTTPError{Status: 429, Message: "429 Too Many Requests"}, ErrorClassRateLimited},
+		{"503", &HTTPError{Status: 503, Message: "503 Service Unavailable"}, ErrorClassTemporary},
+		{"trial balance", &HTTPError{Status: 422, Message: "422 Unprocessable Entity: trial balance or model context exhausted"}, ErrorClassAmbiguous},
+		{"trial balance shorthand", &HTTPError{Status: 422, Message: "trial balance or context"}, ErrorClassAmbiguous},
+		{"trial balance hyphenated", &HTTPError{Status: 422, Message: "trial-balance or context"}, ErrorClassAmbiguous},
+		{"trial balance exhausted", &HTTPError{Status: 422, Message: "422 Unprocessable Entity: trial balance exhausted"}, ErrorClassAmbiguous},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ClassifyError(tc.err); got != tc.want {
+				t.Fatalf("ClassifyError = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -42,7 +138,6 @@ func TestIsRetryableError(t *testing.T) {
 		"401 Unauthorized",
 		"unexpected EOF",
 		"read: connection reset by peer",
-		// Qoder plan caps surface as 403 with these bodies.
 		"qoder HTTP 403: Billing daily count exceeded",
 		`qoder HTTP 403: {"pricingUrl":"https://qoder.com/pricing?client=qoder"}`,
 	}
@@ -51,11 +146,7 @@ func TestIsRetryableError(t *testing.T) {
 			t.Errorf("IsRetryableError(%q) = false, want true", msg)
 		}
 	}
-	permanent := []string{
-		"400 Bad Request: invalid model",
-		"404 not found",
-		"403 Forbidden: permission denied",
-	}
+	permanent := []string{"400 Bad Request: invalid model", "404 not found", "403 Forbidden: permission denied"}
 	for _, msg := range permanent {
 		if IsRetryableError(errors.New(msg)) {
 			t.Errorf("IsRetryableError(%q) = true, want false", msg)
@@ -67,8 +158,6 @@ func TestIsRetryableError(t *testing.T) {
 }
 
 func TestAPIHTTPErrorSanitizesNVIDIABody(t *testing.T) {
-	// NVIDIA answers 404 with {"title","detail"} and leaks the upstream account
-	// ID plus the function UUID in the detail string.
 	resp := &http.Response{
 		Status:     "404 Not Found",
 		StatusCode: http.StatusNotFound,

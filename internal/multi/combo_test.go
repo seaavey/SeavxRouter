@@ -121,6 +121,37 @@ func TestComboFailsOverAcrossProviders(t *testing.T) {
 	}
 }
 
+func TestComboFailsOverOn422TrialBalanceAndKeepsContextAmbiguous(t *testing.T) {
+	first := &fakeBackend{
+		models: map[string]bool{"deepseek-4-1-flash": true},
+		errs:   []error{&backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "422 Unprocessable Entity: This request is too large for the remaining trial balance or model context."}},
+	}
+	second := &fakeBackend{models: map[string]bool{"deepseek-4-1-flash": true}}
+	m := &MultiBackend{
+		Custom: map[string]backend.BackendAPI{"custom": first, "backup": second},
+		Combos: &Combos{entries: map[string][]string{"deepseek-4-1-flash": {"custom/deepseek-4-1-flash", "backup/deepseek-4-1-flash"}}},
+	}
+	result, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/deepseek-4-1-flash"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.calls != 1 || second.calls != 1 || result.Provider != "backup" {
+		t.Fatalf("calls custom=%d backup=%d result=%+v", first.calls, second.calls, result)
+	}
+}
+
+func TestComboStopsOnUnknown422(t *testing.T) {
+	first := &fakeBackend{models: map[string]bool{"m": true}, errs: []error{&backend.HTTPError{Status: http.StatusUnprocessableEntity, Message: "422 invalid field"}}}
+	second := &fakeBackend{models: map[string]bool{"m": true}}
+	m := &MultiBackend{Custom: map[string]backend.BackendAPI{"a": first, "b": second}, Combos: &Combos{entries: map[string][]string{"x": {"a/m", "b/m"}}}}
+	if _, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/x"}, nil); err == nil {
+		t.Fatal("expected client error")
+	}
+	if first.calls != 1 || second.calls != 0 {
+		t.Fatalf("calls first=%d second=%d", first.calls, second.calls)
+	}
+}
+
 func TestComboFailsOverOnForbiddenError(t *testing.T) {
 	for _, operation := range []string{"chat", "complete", "stream"} {
 		t.Run(operation, func(t *testing.T) {
@@ -240,10 +271,7 @@ func TestComboStopsOnNonRetryableError(t *testing.T) {
 func TestChatDoesNotFallbackOnForbiddenError(t *testing.T) {
 	agy := &fakeBackend{
 		models: map[string]bool{"deepseek-4-1-flash": true},
-		errs: []error{&backend.HTTPError{
-			Status:  http.StatusForbidden,
-			Message: "403 Forbidden: account restricted",
-		}},
+		errs:   []error{errors.New("403 Forbidden: account restricted")},
 	}
 	codex := &fakeBackend{models: map[string]bool{"deepseek-4-1-flash": true}}
 	m := &MultiBackend{Antigravity: agy, Codex: codex}
@@ -255,7 +283,6 @@ func TestChatDoesNotFallbackOnForbiddenError(t *testing.T) {
 		t.Fatalf("standalone model switched providers: antigravity=%d codex=%d", agy.calls, codex.calls)
 	}
 }
-
 func TestComboExhaustedKeepsQuotaClassification(t *testing.T) {
 	agy := &fakeBackend{
 		models: map[string]bool{"gemini-3.8-flash-high": true},
