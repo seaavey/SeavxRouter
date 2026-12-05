@@ -68,6 +68,33 @@ func (m *MultiBackend) customNames() []string {
 	return names
 }
 
+// customServingModel finds the custom backend whose model catalog serves
+// the full model ID, in sorted provider-name order so the result is
+// deterministic. It probes the catalogs with Models instead of HasModel:
+// a backend that cannot confirm a model because its catalog cannot be read
+// must not be mistaken for one that does not serve it, so a read failure is
+// reported through catalogUnavailable and the caller fails closed.
+// A model served by several customs resolves to the alphabetically-first.
+func (m *MultiBackend) customServingModel(ctx context.Context, model string) (serving string, catalogUnavailable bool) {
+	for _, customName := range m.customNames() {
+		b, ok := m.custom(customName)
+		if !ok {
+			continue
+		}
+		models, err := b.Models(ctx)
+		if err != nil {
+			catalogUnavailable = true
+			continue
+		}
+		for _, mo := range models {
+			if mo.ID == model {
+				return customName, false
+			}
+		}
+	}
+	return "", catalogUnavailable
+}
+
 func (m *MultiBackend) Default() string {
 	if m.Antigravity != nil {
 		return m.Antigravity.Default()
@@ -232,8 +259,19 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 		if b, ok := m.custom(name); ok {
 			return b, id, name, nil
 		}
-		if len(m.Custom) > 0 {
-			return m.Custom[m.customNames()[0]], model, m.customNames()[0], nil
+		// Legacy slash-containing model IDs (e.g. "deepseek-ai/deepseek-v3")
+		// are bare model IDs served by a custom backend, not provider/model
+		// pairs. Fall back only to a custom backend that actually serves
+		// the full model ID; an unknown provider prefix must never be
+		// silently forwarded to an arbitrary custom backend. A catalog
+		// that cannot be read is not proof the model is unserved, so it
+		// fails closed with an explicit error instead of either routing
+		// blindly or reporting the provider unknown.
+		if serving, catalogUnavailable := m.customServingModel(ctx, model); serving != "" {
+			b, _ := m.custom(serving)
+			return b, model, serving, nil
+		} else if catalogUnavailable {
+			return nil, "", "", fmt.Errorf("custom provider model catalog unavailable; cannot resolve %q", model)
 		}
 		return nil, "", "", fmt.Errorf("unknown provider %q", name)
 	}
@@ -764,6 +802,15 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 		if _, ok := m.custom(name); ok {
 			return name
 		}
+		// An unknown slash prefix is not attributable to any provider:
+		// only a custom backend whose catalog serves the full model ID
+		// (a legacy slash-containing model) may claim it. Returning a
+		// builtin or the first custom here would misattribute usage and
+		// logs for a request resolveNamed() rejects.
+		if serving, _ := m.customServingModel(ctx, model); serving != "" {
+			return serving
+		}
+		return ""
 	}
 	model = normalizeModel(model)
 	if m.Codex != nil && model != "" && m.Codex.HasModel(ctx, model) {

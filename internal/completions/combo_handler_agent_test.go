@@ -28,6 +28,7 @@ import (
 // fields below.
 type comboHandlerBackend struct {
 	models       []backend.Model
+	modelsErr    error
 	err          error
 	result       *backend.ChatResult
 	chatCalls    int
@@ -60,6 +61,9 @@ type comboHandlerBackend struct {
 }
 
 func (b *comboHandlerBackend) Models(context.Context) ([]backend.Model, error) {
+	if b.modelsErr != nil {
+		return nil, b.modelsErr
+	}
 	return b.models, nil
 }
 
@@ -581,6 +585,58 @@ func TestComboHandlerResolutionAndOutageIsGatewayError(t *testing.T) {
 		New(combo).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
 		if response.Code != http.StatusBadGateway || strings.Contains(response.Body.String(), "combo_providers_exhausted") || !strings.Contains(response.Body.String(), "combo_provider_failures") {
 			t.Fatalf("members=%v status/body=%d/%s", members, response.Code, response.Body.String())
+		}
+		outage.chatCalls = 0
+	}
+}
+
+// Test D (PR #8 P2 review finding): an unknown provider prefix inside a
+// combo is a resolution failure, not a silent forward to the first custom
+// backend. Combined with an unavailable member it aggregates as mixed and
+// the handler returns 502 combo_provider_failures in both member orders,
+// without ever invoking a backend for the unknown member.
+func TestComboHandlerUnknownProviderInComboIsGatewayError(t *testing.T) {
+	outage := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, err: &backend.HTTPError{Status: http.StatusServiceUnavailable, Message: "temporary outage"}}
+	for _, members := range [][]string{{"custmo/model", "first/m"}, {"first/m", "custmo/model"}} {
+		comboFile := filepath.Join(t.TempDir(), "unknown-provider.jsonc")
+		encoded, _ := json.Marshal(map[string][]string{"demo": members})
+		if err := os.WriteFile(comboFile, encoded, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		combo := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": outage}, Combos: multi.NewCombos(comboFile)}
+		response := httptest.NewRecorder()
+		New(combo).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
+		if response.Code != http.StatusBadGateway || strings.Contains(response.Body.String(), "combo_providers_exhausted") || !strings.Contains(response.Body.String(), "combo_provider_failures") {
+			t.Fatalf("members=%v status/body=%d/%s", members, response.Code, response.Body.String())
+		}
+		if outage.chatCalls != 1 {
+			t.Fatalf("members=%v outage attempts = %d, want 1 (unknown member must not invoke a backend)", members, outage.chatCalls)
+		}
+		outage.chatCalls = 0
+	}
+}
+
+// Catalog-outage companion to TestComboHandlerUnknownProviderInComboIsGatewayError:
+// when the only custom backend's model catalog cannot be read, the unknown
+// member fails closed with a catalog-unavailable resolution error instead
+// of being silently forwarded. Combined with an unavailable member it still
+// aggregates as mixed and the handler returns 502 combo_provider_failures.
+func TestComboHandlerUnknownProviderCatalogOutageIsGatewayError(t *testing.T) {
+	outage := &comboHandlerBackend{models: []backend.Model{{ID: "m"}}, modelsErr: errors.New("catalog fetch failed"), err: &backend.HTTPError{Status: http.StatusServiceUnavailable, Message: "temporary outage"}}
+	for _, members := range [][]string{{"custmo/model", "first/m"}, {"first/m", "custmo/model"}} {
+		comboFile := filepath.Join(t.TempDir(), "unknown-provider-outage.jsonc")
+		encoded, _ := json.Marshal(map[string][]string{"demo": members})
+		if err := os.WriteFile(comboFile, encoded, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		combo := &multi.MultiBackend{Custom: map[string]backend.BackendAPI{"first": outage}, Combos: multi.NewCombos(comboFile)}
+		response := httptest.NewRecorder()
+		New(combo).HandleChat(response, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"combo/demo","messages":[{"role":"user","content":"hello"}]}`)))
+		if response.Code != http.StatusBadGateway || strings.Contains(response.Body.String(), "combo_providers_exhausted") || !strings.Contains(response.Body.String(), "combo_provider_failures") {
+			t.Fatalf("members=%v status/body=%d/%s", members, response.Code, response.Body.String())
+		}
+		if outage.chatCalls != 1 {
+			t.Fatalf("members=%v outage attempts = %d, want 1 (unknown member must not invoke a backend)", members, outage.chatCalls)
 		}
 		outage.chatCalls = 0
 	}
