@@ -226,26 +226,15 @@ func (s *Server) handleAdminCreateCombo(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Validation mirrors the `combo add` CLI (main.go runComboCmd).
-	name := strings.ToLower(strings.TrimSpace(req.Name))
-	if !comboNameRE.MatchString(name) {
-		writeError(w, &apiError{http.StatusBadRequest, "combo name must start with a letter and use only a-z, 0-9, _ or - (max 32 chars)", "invalid_request_error", "invalid_combo_name"})
+	name, apiErr := normalizeComboName(req.Name)
+	if apiErr != nil {
+		writeError(w, apiErr)
 		return
 	}
-	members := make([]string, 0, len(req.Models))
-	for _, m := range req.Models {
-		if m = strings.TrimSpace(m); m != "" {
-			members = append(members, m)
-		}
-	}
-	if len(members) == 0 {
-		writeError(w, &apiError{http.StatusBadRequest, "at least one model is required", "invalid_request_error", "invalid_combo_models"})
+	members, apiErr := comboMembers(req.Models)
+	if apiErr != nil {
+		writeError(w, apiErr)
 		return
-	}
-	for _, m := range members {
-		if strings.HasPrefix(m, multi.ComboPrefix) {
-			writeError(w, &apiError{http.StatusBadRequest, fmt.Sprintf("combo members must name real models, not other combos: %s", m), "invalid_request_error", "invalid_combo_models"})
-			return
-		}
 	}
 	entries, status, errMsg := s.loadCombos()
 	if status != 0 {
@@ -268,6 +257,108 @@ func (s *Server) handleAdminCreateCombo(w http.ResponseWriter, r *http.Request) 
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"object": "admin_combo",
+		"name":   name,
+		"id":     comboID(name),
+		"models": members,
+	})
+}
+
+// normalizeComboName lowercases and validates a combo name. The rule mirrors
+// main.go (normalizeComboName) and comboNameRE.
+func normalizeComboName(raw string) (string, *apiError) {
+	name := strings.ToLower(strings.TrimSpace(raw))
+	if !comboNameRE.MatchString(name) {
+		return "", &apiError{http.StatusBadRequest, "combo name must start with a letter and use only a-z, 0-9, _ or - (max 32 chars)", "invalid_request_error", "invalid_combo_name"}
+	}
+	return name, nil
+}
+
+// comboMembers trims and validates a combo member list (shared by create and
+// update).
+func comboMembers(models []string) ([]string, *apiError) {
+	members := make([]string, 0, len(models))
+	for _, m := range models {
+		if m = strings.TrimSpace(m); m != "" {
+			members = append(members, m)
+		}
+	}
+	if len(members) == 0 {
+		return nil, &apiError{http.StatusBadRequest, "at least one model is required", "invalid_request_error", "invalid_combo_models"}
+	}
+	for _, m := range members {
+		if strings.HasPrefix(m, multi.ComboPrefix) {
+			return nil, &apiError{http.StatusBadRequest, fmt.Sprintf("combo members must name real models, not other combos: %s", m), "invalid_request_error", "invalid_combo_models"}
+		}
+	}
+	return members, nil
+}
+
+// handleAdminUpdateCombo renames and/or replaces the member list of an existing
+// combo. It backs PATCH /v1/admin/combos/{name}; omitted fields are kept as-is.
+func (s *Server) handleAdminUpdateCombo(w http.ResponseWriter, r *http.Request) {
+	oldName, apiErr := normalizeComboName(r.PathValue("name"))
+	if apiErr != nil {
+		writeError(w, apiErr)
+		return
+	}
+	var req struct {
+		Name   *string   `json:"name"`
+		Models *[]string `json:"models"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_json"})
+		return
+	}
+	if req.Name == nil && req.Models == nil {
+		writeError(w, &apiError{http.StatusBadRequest, "nothing to update: provide name or models", "invalid_request_error", "invalid_request"})
+		return
+	}
+	name := oldName
+	if req.Name != nil {
+		if name, apiErr = normalizeComboName(*req.Name); apiErr != nil {
+			writeError(w, apiErr)
+			return
+		}
+	}
+	var members []string
+	if req.Models != nil {
+		if members, apiErr = comboMembers(*req.Models); apiErr != nil {
+			writeError(w, apiErr)
+			return
+		}
+	}
+	entries, status, errMsg := s.loadCombos()
+	if status != 0 {
+		writeError(w, &apiError{status, errMsg, "server_error", "combos_unavailable"})
+		return
+	}
+	current, ok := entries[oldName]
+	if !ok {
+		writeError(w, &apiError{http.StatusNotFound, fmt.Sprintf("no combo %q", oldName), "invalid_request_error", "combo_not_found"})
+		return
+	}
+	if name != oldName {
+		if _, exists := entries[name]; exists {
+			writeError(w, &apiError{http.StatusConflict, fmt.Sprintf("combo %q already exists", name), "invalid_request_error", "combo_exists"})
+			return
+		}
+	}
+	if members == nil {
+		members = current
+	}
+	delete(entries, oldName)
+	entries[name] = members
+	if err := multi.SaveCombosFile(s.combos.Path(), entries); err != nil {
+		writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save combos: %v", err), "server_error", "combos_save_failed"})
+		return
+	}
+	// Force the reload: the mtime check alone can miss a save that lands
+	// in the same mtime tick as the previous write.
+	s.combos.Reload()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"object": "admin_combo",
 		"name":   name,

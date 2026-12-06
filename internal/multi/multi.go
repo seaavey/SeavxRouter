@@ -35,6 +35,8 @@ type MultiBackend struct {
 	Custom map[string]backend.BackendAPI
 	// Combos holds named fallback lists requested as "combo/<name>".
 	Combos *Combos
+	// breaker skips combo members that recently failed with transient errors.
+	breaker comboBreaker
 }
 
 // comboMembers returns the ordered models of a combo/<name> ID.
@@ -527,7 +529,7 @@ func (m *MultiBackend) Complete(ctx context.Context, model, prompt string) (*bac
 		return b.Complete(ctx, id, prompt)
 	}
 	attempts := make([]ComboAttempt, 0, len(members))
-	for _, member := range members {
+	for _, member := range m.comboMembersToTry(model, members) {
 		b, id, _, err := m.resolveNamed(ctx, member)
 		if err != nil {
 			slog.Warn("combo member unavailable", "combo", model, "model", member, "err", err)
@@ -535,6 +537,7 @@ func (m *MultiBackend) Complete(ctx context.Context, model, prompt string) (*bac
 			continue
 		}
 		result, err := b.Complete(ctx, id, prompt)
+		m.noteComboResult(member, err)
 		if err == nil {
 			return result, nil
 		}
@@ -560,7 +563,7 @@ func (m *MultiBackend) Stream(ctx context.Context, model, prompt string, onDelta
 		return b.Stream(ctx, id, prompt, onDelta)
 	}
 	attempts := make([]ComboAttempt, 0, len(members))
-	for _, member := range members {
+	for _, member := range m.comboMembersToTry(model, members) {
 		b, id, _, err := m.resolveNamed(ctx, member)
 		if err != nil {
 			slog.Warn("combo member unavailable", "combo", model, "model", member, "err", err)
@@ -575,6 +578,7 @@ func (m *MultiBackend) Stream(ctx context.Context, model, prompt string, onDelta
 			}
 		}
 		result, err := b.Stream(ctx, id, prompt, tracked)
+		m.noteComboResult(member, err)
 		if err == nil {
 			return result, nil
 		}
@@ -647,7 +651,7 @@ func (m *MultiBackend) Chat(ctx context.Context, req *backend.ChatRequest, onDel
 // non-retryable failure would fail on every member, so both end the request.
 func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []string, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
 	attempts := make([]ComboAttempt, 0, len(members))
-	for _, member := range members {
+	for _, member := range m.comboMembersToTry(combo, members) {
 		if err := ctx.Err(); err != nil {
 			return nil, aggregateComboFailure(combo, append(attempts, ComboAttempt{Err: err}))
 		}
@@ -678,6 +682,7 @@ func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []st
 		r := *req
 		r.Model = id
 		result, err := b.Chat(ctx, &r, tracked)
+		m.noteComboResult(member, err)
 		if err == nil {
 			result.Model, result.Provider = id, provider
 			return result, nil
@@ -793,13 +798,6 @@ func aggregateComboFailure(combo string, attempts []ComboAttempt) *ComboFailure 
 		f.Class = ComboFailureTerminal
 	}
 	return f
-}
-
-func comboError(combo string, err error) error {
-	if err == nil {
-		return aggregateComboFailure(combo, nil)
-	}
-	return aggregateComboFailure(combo, []ComboAttempt{{Err: err}})
 }
 
 // retryBackoff is the pause before retrying a transient, non-quota failure on

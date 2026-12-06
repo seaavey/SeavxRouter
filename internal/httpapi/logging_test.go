@@ -392,6 +392,48 @@ func TestUsageStoreMigratesRequestLogAccount(t *testing.T) {
 	}
 }
 
+// TestUsageStoreMigratesRequestLogBodies guards that databases created before
+// request/response capture existed gain those columns instead of failing
+// inserts and /v1/logging queries.
+func TestUsageStoreMigratesRequestLogBodies(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE request_logs (
+		id TEXT PRIMARY KEY, ts TEXT NOT NULL, endpoint TEXT NOT NULL DEFAULT '',
+		provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+		account TEXT NOT NULL DEFAULT '', user TEXT NOT NULL DEFAULT '',
+		status INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+		stream INTEGER NOT NULL DEFAULT 0,
+		prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
+		thinking_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0,
+		total_tokens INTEGER NOT NULL DEFAULT 0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := OpenUsageStore(path)
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+	if err := store.RecordLog(RequestLog{ID: "x", Request: `{"a":1}`, Response: `{"b":2}`}); err != nil {
+		t.Fatalf("RecordLog: %v", err)
+	}
+	logs, err := store.QueryLogs(10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 1 || logs[0].Request != `{"a":1}` || logs[0].Response != `{"b":2}` {
+		t.Fatalf("logs = %+v", logs)
+	}
+}
+
 // TestOversizedRequestBodyReturns413 keeps the old middleware behavior: bodies
 // past the limit are rejected with body_too_large even though the handler now
 // owns the body read.

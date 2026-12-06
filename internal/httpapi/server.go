@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"seavxrouter/internal/auth"
 	"seavxrouter/internal/backend"
 	"seavxrouter/internal/completions"
 	"seavxrouter/internal/compress"
@@ -35,6 +36,11 @@ type Server struct {
 	listenAddr string
 	// combos backs the /v1/admin/combos endpoints; nil means unconfigured.
 	combos comboStore
+	// favicons resolves provider icons for the admin panel, cached per domain.
+	favicons *faviconProxy
+	// authStore backs POST /v1/admin/providers (add custom provider); nil
+	// means the endpoint answers 503.
+	authStore *auth.AuthStore
 }
 
 // ServerOption customizes a Server built by NewServer.
@@ -66,8 +72,14 @@ func WithKeys(ks *KeyStore) ServerOption {
 	return func(s *Server) { s.keys = ks }
 }
 
+// WithAuthStore enables adding custom providers via POST /v1/admin/providers.
+// Without it that endpoint answers 503.
+func WithAuthStore(store auth.AuthStore) ServerOption {
+	return func(s *Server) { s.authStore = &store }
+}
+
 func NewServer(b backend.BackendAPI, apiKey string, usage *UsageStore, opts ...ServerOption) *Server {
-	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault(), startedAt: time.Now()}
+	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault(), startedAt: time.Now(), favicons: newFaviconProxy()}
 	s.pricing.Store(DefaultPricing())
 	for _, opt := range opts {
 		opt(s)
@@ -159,8 +171,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/logging/{id}", s.auth(s.requireMaster(s.handleLog)))
 	mux.HandleFunc("GET /v1/admin/status", s.auth(s.requireMaster(s.handleAdminStatus)))
 	mux.HandleFunc("GET /v1/admin/providers", s.auth(s.requireMaster(s.handleAdminProviders)))
+	mux.HandleFunc("POST /v1/admin/providers", s.auth(s.requireMaster(s.handleAdminCreateProvider)))
+	mux.HandleFunc("GET /v1/admin/favicon", s.auth(s.requireMaster(s.handleAdminFavicon)))
 	mux.HandleFunc("GET /v1/admin/combos", s.auth(s.requireMaster(s.handleAdminCombos)))
 	mux.HandleFunc("POST /v1/admin/combos", s.auth(s.requireMaster(s.handleAdminCreateCombo)))
+	mux.HandleFunc("PATCH /v1/admin/combos/{name}", s.auth(s.requireMaster(s.handleAdminUpdateCombo)))
 	mux.HandleFunc("DELETE /v1/admin/combos/{name}", s.auth(s.requireMaster(s.handleAdminDeleteCombo)))
 	mux.HandleFunc("GET /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModels)))
 	mux.HandleFunc("POST /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModelAction)))

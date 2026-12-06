@@ -201,26 +201,6 @@ func logFromContext(ctx context.Context) *logEntry {
 	return entry
 }
 
-// logFailure records a backend failure on the in-flight request log. Streaming
-// handlers call it after the 200 header was already sent, so the log and the
-// live feed report the real upstream status instead of a fake success.
-func logFailure(r *http.Request, status int, err error) {
-	entry := logFromContext(r.Context())
-	if entry == nil {
-		return
-	}
-	entry.statusOverride = status
-	if entry.Response != "" {
-		return
-	}
-	data, mErr := json.Marshal(map[string]any{
-		"error": map[string]any{"message": err.Error(), "type": "backend_error"},
-	})
-	if mErr == nil {
-		entry.Response = string(data)
-	}
-}
-
 // SetRequestMeta records the model and streaming mode parsed by the handler.
 func (e *logEntry) SetRequestMeta(model string, stream bool) {
 	e.Model = model

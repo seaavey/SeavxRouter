@@ -27,19 +27,17 @@ import (
 // first delta, failure after output, cancellation) is expressed by the Chat
 // fields below.
 type comboHandlerBackend struct {
-	models       []backend.Model
-	modelsErr    error
-	err          error
-	result       *backend.ChatResult
-	chatCalls    int
-	callCount    *atomic.Int32
-	countMu      *sync.Mutex
-	lastRequest  *backend.ChatRequest
-	requestOrder []string
-	orderMu      *sync.Mutex
-	orderLog     *[]string
-	providerTag  string
-	chatCtx      context.Context
+	models      []backend.Model
+	modelsErr   error
+	err         error
+	result      *backend.ChatResult
+	chatCalls   int
+	callCount   *atomic.Int32
+	lastRequest *backend.ChatRequest
+	orderMu     *sync.Mutex
+	orderLog    *[]string
+	providerTag string
+	chatCtx     context.Context
 
 	// deltas are delivered through the Chat callback, in order.
 	deltas []string
@@ -56,8 +54,6 @@ type comboHandlerBackend struct {
 	release chan struct{}
 	// canceled is closed when Chat observes context cancellation.
 	canceled chan struct{}
-	// cancelAfterErr cancels at the failure boundary for deterministic selection tests.
-	cancelAfterErr context.CancelFunc
 }
 
 func (b *comboHandlerBackend) Models(context.Context) ([]backend.Model, error) {

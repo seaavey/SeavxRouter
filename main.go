@@ -467,6 +467,7 @@ func main() {
 		httpapi.WithCompression(compressor),
 		httpapi.WithListenAddr(*listen),
 		httpapi.WithCombos(multi.Combos),
+		httpapi.WithAuthStore(auth.AuthStore{Path: *authFile}),
 	}
 	if keyStore != nil {
 		serverOpts = append(serverOpts, httpapi.WithKeys(keyStore))

@@ -97,19 +97,6 @@ func (s AuthStore) Load() ([]*Auth, error) {
 	return auths, nil
 }
 
-// bearerOnlyProviders lists providers whose credential is an API key that is
-// presented as-is, with no refresh cycle.
-var bearerOnlyProviders = map[string]bool{
-	"codebuddy":  true,
-	"qoder":      true,
-	"verboo":     true,
-	"nvidia":     true,
-	"groq":       true,
-	"cloudflare": true,
-	"ccode":      true,
-	"opencode":   true,
-}
-
 // refreshTokenProviders lists built-in providers whose credentials must be
 // refreshable. Unknown provider entries are retained so an unsupported or
 // future provider cannot prevent the configured providers from starting.

@@ -142,6 +142,26 @@ func TestChatFoldsSSEStream(t *testing.T) {
 	}
 }
 
+func TestChatStreamErrorBeforeContentIsFailoverEligible(t *testing.T) {
+	e, _ := newTestEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"error\":{\"message\":\"The model provider returned an error during generation. Please retry.\"}}\n\n"))
+	})
+	_, err := e.Chat(context.Background(), &backend.ChatRequest{
+		Model:    "test-model",
+		Messages: []backend.ChatMessage{{Role: "user", Content: "hi"}},
+	}, nil)
+	if err == nil {
+		t.Fatal("expected the in-stream provider error to surface")
+	}
+	if !strings.Contains(err.Error(), "groq: The model provider returned an error during generation. Please retry.") {
+		t.Fatalf("error = %q", err)
+	}
+	if !backend.IsFailoverError(err) {
+		t.Fatalf("in-stream provider abort %q must allow combo fallback", err)
+	}
+}
+
 func TestChatAccumulatesToolCallDeltas(t *testing.T) {
 	e, _ := newTestEngine(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

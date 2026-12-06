@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -112,58 +111,6 @@ func New(b backend.BackendAPI, opts ...Option) *Server {
 		opt(s)
 	}
 	return s
-}
-
-// sseStream writes a Server-Sent Events completion stream whose HTTP
-// commitment is deferred until the first event. Sending 200 and the SSE
-// content type up front made a failure that produced no output impossible to
-// report with its own status: the client had already been told the request
-// succeeded, so a 429 or 422 could only arrive as an in-band error event.
-// Deferring WriteHeader keeps successful streams byte-identical (the protocol
-// preamble is written immediately before the first event) while letting a
-// pre-output failure surface as a normal JSON error envelope.
-type sseStream struct {
-	w       http.ResponseWriter
-	flusher http.Flusher
-	// begin is the protocol preamble for the endpoint (OpenAI role chunk,
-	// Anthropic message_start, Responses creation events). It is written once,
-	// right after the headers, so the frame order clients already see holds.
-	begin   string
-	started bool
-}
-
-func newSSEStream(w http.ResponseWriter, flusher http.Flusher, begin string) *sseStream {
-	return &sseStream{w: w, flusher: flusher, begin: begin}
-}
-
-// WriteEvent commits the response on first use and then writes one framed
-// event. After commitment the status line is immutable, which is why handlers
-// must check Committed before choosing between an event and an error envelope.
-func (s *sseStream) WriteEvent(event string) {
-	if !s.started {
-		s.started = true
-		h := s.w.Header()
-		h.Set("Content-Type", "text/event-stream")
-		h.Set("Cache-Control", "no-cache")
-		s.w.WriteHeader(http.StatusOK)
-		if s.begin != "" {
-			_, _ = io.WriteString(s.w, s.begin)
-		}
-	}
-	_, _ = io.WriteString(s.w, event)
-	s.flusher.Flush()
-}
-
-// Committed reports whether the status line is already on the wire.
-func (s *sseStream) Committed() bool { return s.started }
-
-// sseEventPayload renders one named SSE event as a frame. The event name is
-// also mirrored into the JSON body, which both the Anthropic and the Responses
-// streams require.
-func sseEventPayload(event string, payload map[string]any) string {
-	payload["type"] = event
-	data, _ := json.Marshal(payload)
-	return fmt.Sprintf("event: %s\ndata: %s\n\n", event, data)
 }
 
 type cancelOnWriteError struct {

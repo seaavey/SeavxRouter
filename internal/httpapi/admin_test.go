@@ -194,6 +194,67 @@ func TestAdminCombos(t *testing.T) {
 	}
 }
 
+func TestAdminUpdateCombo(t *testing.T) {
+	s, _, _, _, _ := newAdminServer(t)
+	h := s.Handler()
+
+	if rec := doRequest(h, "POST", "/v1/admin/combos", "admin", `{"name":"fast","models":["m","n"]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body %s", rec.Code, rec.Body.String())
+	}
+
+	// models-only: replaces the member list (order is priority).
+	rec := doRequest(h, "PATCH", "/v1/admin/combos/fast", "admin", `{"models":["n","m"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update models status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var updated struct {
+		Name   string   `json:"name"`
+		ID     string   `json:"id"`
+		Models []string `json:"models"`
+	}
+	decodeBody(t, rec, &updated)
+	if updated.Name != "fast" || updated.ID != "combo/fast" || len(updated.Models) != 2 || updated.Models[0] != "n" {
+		t.Fatalf("updated = %+v", updated)
+	}
+
+	// rename + models in one call; the old name disappears from the list.
+	rec = doRequest(h, "PATCH", "/v1/admin/combos/fast", "admin", `{"name":"Coding","models":["m"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rename status = %d body %s", rec.Code, rec.Body.String())
+	}
+	decodeBody(t, rec, &updated)
+	if updated.Name != "coding" || updated.ID != "combo/coding" || len(updated.Models) != 1 {
+		t.Fatalf("renamed = %+v", updated)
+	}
+	rec = doRequest(h, "GET", "/v1/admin/combos", "admin", "")
+	if body := rec.Body.String(); strings.Contains(body, `"fast"`) || !strings.Contains(body, `"coding"`) {
+		t.Fatalf("list after rename = %s", body)
+	}
+
+	if rec := doRequest(h, "POST", "/v1/admin/combos", "admin", `{"name":"other","models":["m"]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create other status = %d body %s", rec.Code, rec.Body.String())
+	}
+	for _, tc := range []struct {
+		path, body string
+		code       int
+	}{
+		{"/v1/admin/combos/coding", `{"name":"other"}`, http.StatusConflict},
+		{"/v1/admin/combos/nope", `{"models":["m"]}`, http.StatusNotFound},
+		{"/v1/admin/combos/coding", `{}`, http.StatusBadRequest},
+		{"/v1/admin/combos/coding", `{"name":"1bad"}`, http.StatusBadRequest},
+		{"/v1/admin/combos/coding", `{"models":[]}`, http.StatusBadRequest},
+		{"/v1/admin/combos/coding", `{"models":["combo/other"]}`, http.StatusBadRequest},
+		{"/v1/admin/combos/coding", `{"models":["m"]`, http.StatusBadRequest},
+	} {
+		if rec := doRequest(h, "PATCH", tc.path, "admin", tc.body); rec.Code != tc.code {
+			t.Fatalf("PATCH %s %s: status = %d body %s (want %d)", tc.path, tc.body, rec.Code, rec.Body.String(), tc.code)
+		}
+	}
+	if rec := doRequest(h, "PATCH", "/v1/admin/combos/coding", "", `{"models":["m"]}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no auth update = %d", rec.Code)
+	}
+}
+
 func TestAdminCombosUnavailable(t *testing.T) {
 	s := NewServer(&chatStub{result: &backend.ChatResult{Content: "ok"}},
 		"admin", newTestUsageStore(t),

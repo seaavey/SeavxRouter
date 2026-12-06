@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,8 +17,6 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
-
-	"seavxrouter/internal/backend"
 )
 
 // usageTimestampLayout is fixed-width UTC so TEXT comparison stays a valid
@@ -193,9 +190,17 @@ func OpenUsageStore(path string) (*UsageStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating request log table: %w", err)
 	}
-	if err := ensureColumn(db, "request_logs", "account", "ALTER TABLE request_logs ADD COLUMN account TEXT NOT NULL DEFAULT ''"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrating request log table: %w", err)
+	for _, mig := range []struct{ column, addSQL string }{
+		{"account", "ALTER TABLE request_logs ADD COLUMN account TEXT NOT NULL DEFAULT ''"},
+		// Databases created before request/response capture lack these columns;
+		// without them inserts and /v1/logging?include=all fail.
+		{"request", "ALTER TABLE request_logs ADD COLUMN request TEXT NOT NULL DEFAULT ''"},
+		{"response", "ALTER TABLE request_logs ADD COLUMN response TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := ensureColumn(db, "request_logs", mig.column, mig.addSQL); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("migrating request log table: %w", err)
+		}
 	}
 	if _, err := db.Exec(compressionSchema); err != nil {
 		db.Close()
@@ -495,8 +500,12 @@ func usageGroupExpr(groupBy string) (string, bool) {
 	return "", false
 }
 
+// Prompt tokens are derived from the recorded total so cached input is always
+// part of input: some upstreams report cache reads outside prompt_tokens, and
+// their total_tokens still includes them. This keeps input + output == total
+// for every provider and makes cached_tokens a subset of input.
 const usageSumColumns = `COUNT(*),
-	COALESCE(SUM(prompt_tokens), 0),
+	COALESCE(SUM(CASE WHEN total_tokens >= completion_tokens AND total_tokens > 0 THEN total_tokens - completion_tokens ELSE prompt_tokens END), 0),
 	COALESCE(SUM(completion_tokens), 0),
 	COALESCE(SUM(thinking_tokens), 0),
 	COALESCE(SUM(cached_tokens), 0),
@@ -635,47 +644,6 @@ func (s *UsageStore) QueryCompressionTotals(start *time.Time) (CompressionTotals
 		t.SavedPercent = float64(t.BytesSaved) * 100 / float64(t.BytesBefore)
 	}
 	return t, nil
-}
-
-// recordResult persists one successful request and completes the request log
-// entry attached by the logging middleware. No-op when tracking is disabled.
-func (s *Server) recordResult(r *http.Request, endpoint, model string, result *backend.ChatResult) {
-	u := result.Usage
-	if entry := logFromContext(r.Context()); entry != nil {
-		entry.Model = model
-		entry.Provider = s.ownerOf(r.Context(), model)
-		entry.Usage = u
-		resp := struct {
-			Content      string             `json:"content,omitempty"`
-			ToolCalls    []backend.ToolCall `json:"tool_calls,omitempty"`
-			FinishReason string             `json:"finish_reason,omitempty"`
-		}{Content: result.Content, ToolCalls: result.ToolCalls, FinishReason: result.FinishReason}
-		if b, err := json.Marshal(resp); err == nil {
-			entry.Response = string(b)
-		}
-	}
-	if s.usage == nil {
-		return
-	}
-	total := u.TotalTokens
-	if total == 0 {
-		total = u.InputTokens + u.OutputTokens
-	}
-	e := UsageEntry{
-		Provider:         s.ownerOf(r.Context(), model),
-		Model:            model,
-		Endpoint:         endpoint,
-		User:             usageUser(r),
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		ThinkingTokens:   u.ThinkingTokens,
-		CachedTokens:     u.CacheReadTokens,
-		TotalTokens:      total,
-		CostUSD:          s.pricing.Load().Cost(model, u),
-	}
-	if err := s.usage.Record(e); err != nil {
-		slog.Warn("usage record failed", "endpoint", endpoint, "model", model, "err", err)
-	}
 }
 
 func parseUsageTime(v string) (*time.Time, error) {
