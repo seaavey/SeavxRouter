@@ -68,6 +68,41 @@ func (m *MultiBackend) customNames() []string {
 	return names
 }
 
+// ProviderEntry describes one configured provider backend.
+type ProviderEntry struct {
+	Name   string
+	Custom bool
+	// Backend serves this provider's models.
+	Backend backend.BackendAPI
+}
+
+// Providers lists the configured providers in deterministic order: the
+// built-ins first, then custom providers sorted by name. It is the
+// enumeration behind GET /v1/admin/providers.
+func (m *MultiBackend) Providers() []ProviderEntry {
+	entries := make([]ProviderEntry, 0, 16)
+	add := func(name string, b backend.BackendAPI, custom bool) {
+		if b != nil {
+			entries = append(entries, ProviderEntry{Name: name, Custom: custom, Backend: b})
+		}
+	}
+	add("antigravity", m.Antigravity, false)
+	add("codex", m.Codex, false)
+	add("codebuddy", m.CodeBuddy, false)
+	add("qoder", m.Qoder, false)
+	add("kiro", m.Kiro, false)
+	add("verboo", m.Verboo, false)
+	add("nvidia", m.NVIDIA, false)
+	add("ccode", m.CCode, false)
+	add("groq", m.Groq, false)
+	add("cloudflare", m.Cloudflare, false)
+	add("opencode", m.OpenCode, false)
+	for _, name := range m.customNames() {
+		add(name, m.Custom[name], true)
+	}
+	return entries
+}
+
 // customServingModel finds the custom backend whose model catalog serves
 // the full model ID, in sorted provider-name order so the result is
 // deterministic. It probes the catalogs with Models instead of HasModel:

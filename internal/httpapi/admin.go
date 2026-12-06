@@ -1,0 +1,494 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"seavxrouter/internal/auth"
+	"seavxrouter/internal/backend"
+	"seavxrouter/internal/multi"
+	"seavxrouter/internal/providers/upstream"
+)
+
+// Version is the server version reported by GET /v1/admin/status. Release
+// builds override it with -ldflags "-X seavxrouter/internal/httpapi.Version=vX.Y.Z".
+var Version = "dev"
+
+// comboNameRE mirrors the combo-name rule in main.go (normalizeComboName):
+// lowercase, starts with a letter, a-z 0-9 _ - only, max 32 chars.
+var comboNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// comboStore is the subset of multi.Combos the admin handlers need.
+type comboStore interface {
+	Names() []string
+	Get(name string) ([]string, bool)
+	Path() string
+	// Reload forces a re-read after a save (see multi.Combos.Reload).
+	Reload()
+}
+
+// providerLister exposes the configured provider backends
+// (multi.MultiBackend.Providers).
+type providerLister interface {
+	Providers() []multi.ProviderEntry
+}
+
+// WithListenAddr records the listen address reported by GET /v1/admin/status.
+func WithListenAddr(addr string) ServerOption {
+	return func(s *Server) { s.listenAddr = addr }
+}
+
+// WithCombos installs the combo table backing the /v1/admin/combos endpoints.
+// Without it those endpoints answer 503.
+func WithCombos(c comboStore) ServerOption {
+	return func(s *Server) { s.combos = c }
+}
+
+func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
+	quota := []auth.ProviderQuota{}
+	if qr, ok := s.backend.(quotaReporter); ok {
+		quota = qr.Quota()
+	}
+	providers := len(quota)
+	if pl, ok := s.backend.(providerLister); ok {
+		providers = len(pl.Providers())
+	}
+	accounts := 0
+	for _, q := range quota {
+		accounts += len(q.Accounts)
+	}
+	models, modelsErr := s.adminModelCount(r.Context())
+	combos := 0
+	if s.combos != nil {
+		combos = len(s.combos.Names())
+	}
+	resp := map[string]any{
+		"object":         "admin_status",
+		"version":        Version,
+		"uptime_seconds": int64(time.Since(s.startedAt).Seconds()),
+		"listen_addr":    s.listenAddr,
+		"usage_db":       s.usage != nil,
+		"keys_db":        s.keys != nil,
+		"providers":      providers,
+		"accounts":       accounts,
+		"models":         models,
+		"combos":         combos,
+	}
+	if modelsErr != "" {
+		resp["models_error"] = modelsErr
+	}
+	writeJSON(w, resp)
+}
+
+// adminModelCount returns the visible model count (hidden models excluded by
+// the backend wrapper). A catalog failure reports 0 with the error.
+func (s *Server) adminModelCount(ctx context.Context) (int, string) {
+	models, err := s.backend.Models(ctx)
+	if err != nil {
+		return 0, err.Error()
+	}
+	return len(models), ""
+}
+
+type adminProvider struct {
+	Name         string              `json:"name"`
+	Type         string              `json:"type"`
+	Accounts     []auth.AccountQuota `json:"accounts"`
+	DefaultModel string              `json:"default_model,omitempty"`
+	Models       int                 `json:"models"`
+	ModelsError  string              `json:"models_error,omitempty"`
+	BaseURL      string              `json:"base_url,omitempty"`
+}
+
+func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
+	quota := []auth.ProviderQuota{}
+	if qr, ok := s.backend.(quotaReporter); ok {
+		quota = qr.Quota()
+	}
+	byQuota := make(map[string]auth.ProviderQuota, len(quota))
+	for _, q := range quota {
+		byQuota[q.Provider] = q
+	}
+
+	entries := []multi.ProviderEntry{}
+	if pl, ok := s.backend.(providerLister); ok {
+		entries = pl.Providers()
+	} else {
+		// Backends without provider enumeration still report what Quota()
+		// knows; model counts are unavailable for them.
+		for _, q := range quota {
+			entries = append(entries, multi.ProviderEntry{Name: q.Provider})
+		}
+	}
+
+	// Fetch each provider catalog in parallel, like MultiBackend does: one
+	// slow upstream must not serialize the whole response.
+	ctx, cancel := context.WithTimeout(r.Context(), backend.DefaultFetchTimeout)
+	defer cancel()
+	out := make([]adminProvider, len(entries))
+	var wg sync.WaitGroup
+	for i, e := range entries {
+		wg.Add(1)
+		go func(i int, e multi.ProviderEntry) {
+			defer wg.Done()
+			p := adminProvider{Name: e.Name, Accounts: []auth.AccountQuota{}}
+			if e.Custom {
+				p.Type = "custom"
+			} else {
+				p.Type = "builtin"
+			}
+			if q, ok := byQuota[e.Name]; ok {
+				p.Accounts = q.Accounts
+				p.DefaultModel = q.DefaultModel
+			}
+			if e.Backend != nil {
+				if p.DefaultModel == "" {
+					p.DefaultModel = e.Backend.Default()
+				}
+				if eng, ok := e.Backend.(*upstream.Engine); ok {
+					p.BaseURL = eng.BaseURL
+				}
+				models, err := e.Backend.Models(ctx)
+				if err != nil {
+					p.ModelsError = err.Error()
+				} else {
+					for _, m := range models {
+						if s.hidden == nil || !s.hidden.Hidden(m.ID) {
+							p.Models++
+						}
+					}
+				}
+			}
+			out[i] = p
+		}(i, e)
+	}
+	wg.Wait()
+
+	writeJSON(w, map[string]any{
+		"object": "admin_providers",
+		"data":   out,
+	})
+}
+
+type adminCombo struct {
+	Name   string   `json:"name"`
+	ID     string   `json:"id"`
+	Models []string `json:"models"`
+}
+
+func comboID(name string) string { return multi.ComboPrefix + name }
+
+func (s *Server) handleAdminCombos(w http.ResponseWriter, r *http.Request) {
+	entries, status, errMsg := s.loadCombos()
+	if status != 0 {
+		writeError(w, &apiError{status, errMsg, "server_error", "combos_unavailable"})
+		return
+	}
+	data := make([]adminCombo, 0, len(entries))
+	for _, name := range s.combos.Names() {
+		data = append(data, adminCombo{Name: name, ID: comboID(name), Models: entries[name]})
+	}
+	writeJSON(w, map[string]any{
+		"object": "admin_combos",
+		"data":   data,
+	})
+}
+
+// loadCombos reads the combo table from disk. It returns a non-zero status
+// when combos are not configured or the file cannot be read.
+func (s *Server) loadCombos() (map[string][]string, int, string) {
+	if s.combos == nil || s.combos.Path() == "" {
+		return nil, http.StatusServiceUnavailable, "combos are not configured on this server"
+	}
+	entries, err := multi.LoadCombosFile(s.combos.Path())
+	if err != nil {
+		return nil, http.StatusInternalServerError, fmt.Sprintf("cannot read combos: %v", err)
+	}
+	return entries, 0, ""
+}
+
+func (s *Server) handleAdminCreateCombo(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name   string   `json:"name"`
+		Models []string `json:"models"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_json"})
+		return
+	}
+	// Validation mirrors the `combo add` CLI (main.go runComboCmd).
+	name := strings.ToLower(strings.TrimSpace(req.Name))
+	if !comboNameRE.MatchString(name) {
+		writeError(w, &apiError{http.StatusBadRequest, "combo name must start with a letter and use only a-z, 0-9, _ or - (max 32 chars)", "invalid_request_error", "invalid_combo_name"})
+		return
+	}
+	members := make([]string, 0, len(req.Models))
+	for _, m := range req.Models {
+		if m = strings.TrimSpace(m); m != "" {
+			members = append(members, m)
+		}
+	}
+	if len(members) == 0 {
+		writeError(w, &apiError{http.StatusBadRequest, "at least one model is required", "invalid_request_error", "invalid_combo_models"})
+		return
+	}
+	for _, m := range members {
+		if strings.HasPrefix(m, multi.ComboPrefix) {
+			writeError(w, &apiError{http.StatusBadRequest, fmt.Sprintf("combo members must name real models, not other combos: %s", m), "invalid_request_error", "invalid_combo_models"})
+			return
+		}
+	}
+	entries, status, errMsg := s.loadCombos()
+	if status != 0 {
+		writeError(w, &apiError{status, errMsg, "server_error", "combos_unavailable"})
+		return
+	}
+	_, existed := entries[name]
+	entries[name] = members
+	if err := multi.SaveCombosFile(s.combos.Path(), entries); err != nil {
+		writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save combos: %v", err), "server_error", "combos_save_failed"})
+		return
+	}
+	// Force the reload: the mtime check alone can miss a save that lands
+	// in the same mtime tick as the previous write.
+	s.combos.Reload()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if existed {
+		w.WriteHeader(http.StatusOK)
+	} else {
+		w.WriteHeader(http.StatusCreated)
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"object": "admin_combo",
+		"name":   name,
+		"id":     comboID(name),
+		"models": members,
+	})
+}
+
+func (s *Server) handleAdminDeleteCombo(w http.ResponseWriter, r *http.Request) {
+	name := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
+	if !comboNameRE.MatchString(name) {
+		writeError(w, &apiError{http.StatusBadRequest, "combo name must start with a letter and use only a-z, 0-9, _ or - (max 32 chars)", "invalid_request_error", "invalid_combo_name"})
+		return
+	}
+	entries, status, errMsg := s.loadCombos()
+	if status != 0 {
+		writeError(w, &apiError{status, errMsg, "server_error", "combos_unavailable"})
+		return
+	}
+	if _, ok := entries[name]; !ok {
+		writeError(w, &apiError{http.StatusNotFound, fmt.Sprintf("no combo %q", name), "invalid_request_error", "combo_not_found"})
+		return
+	}
+	delete(entries, name)
+	if err := multi.SaveCombosFile(s.combos.Path(), entries); err != nil {
+		writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save combos: %v", err), "server_error", "combos_save_failed"})
+		return
+	}
+	// Force the reload: the mtime check alone can miss a save that lands
+	// in the same mtime tick as the previous write.
+	s.combos.Reload()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// adminModel is one catalog entry with its hidden status.
+type adminModel struct {
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+	Hidden bool   `json:"hidden"`
+}
+
+// handleAdminModels lists the model catalog with hidden status, plus the raw
+// blocklist entries (which may include "prefix/" wildcards that are not
+// models themselves).
+func (s *Server) handleAdminModels(w http.ResponseWriter, r *http.Request) {
+	if s.hidden == nil {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "hidden models are not configured on this server", "server_error", "hidden_models_unavailable"})
+		return
+	}
+	data, hidden, modelsErr := s.adminModelList(r.Context())
+	resp := map[string]any{
+		"object": "admin_models",
+		"data":   data,
+		"hidden": hidden,
+	}
+	if modelsErr != "" {
+		resp["models_error"] = modelsErr
+	}
+	writeJSON(w, resp)
+}
+
+// adminModelList returns the visible catalog (each entry flagged hidden,
+// which is always false there because the backend wrapper filters hidden
+// models) plus blocklist entries that are absent from the catalog, so a
+// hidden model stays visible to the operator with hidden=true. Prefix
+// entries ("nvidia/") are not models and appear only in the raw list.
+func (s *Server) adminModelList(ctx context.Context) ([]adminModel, []string, string) {
+	ids := s.hidden.IDs()
+	if ids == nil {
+		ids = []string{}
+	}
+	sort.Strings(ids)
+	data := []adminModel{}
+	seen := make(map[string]bool, len(ids))
+	models, err := s.backend.Models(ctx)
+	modelsErr := ""
+	if err != nil {
+		modelsErr = err.Error()
+	} else {
+		for _, m := range models {
+			seen[m.ID] = true
+			data = append(data, adminModel{ID: m.ID, Name: m.Name, Hidden: s.hidden.Hidden(m.ID)})
+		}
+	}
+	for _, id := range ids {
+		if strings.HasSuffix(id, "/") || seen[id] {
+			continue
+		}
+		data = append(data, adminModel{ID: id, Hidden: true})
+	}
+	sort.Slice(data, func(i, j int) bool { return data[i].ID < data[j].ID })
+	return data, ids, modelsErr
+}
+
+// handleAdminModelAction applies one model action: hide, unhide or list.
+// The action envelope leaves room for future actions without new routes.
+func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) {
+	if s.hidden == nil || s.hidden.Path() == "" {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "hidden models are not configured on this server", "server_error", "hidden_models_unavailable"})
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+		ID     string `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_json"})
+		return
+	}
+	switch action := strings.ToLower(strings.TrimSpace(req.Action)); action {
+	case "list":
+		data, hidden, modelsErr := s.adminModelList(r.Context())
+		resp := map[string]any{
+			"object": "admin_models",
+			"data":   data,
+			"hidden": hidden,
+		}
+		if modelsErr != "" {
+			resp["models_error"] = modelsErr
+		}
+		writeJSON(w, resp)
+	case "hide", "unhide":
+		id := strings.TrimSpace(req.ID)
+		if id == "" {
+			writeError(w, &apiError{http.StatusBadRequest, "model id is required", "invalid_request_error", "invalid_model_id"})
+			return
+		}
+		ids := s.hidden.IDs()
+		if ids == nil {
+			ids = []string{}
+		}
+		present := false
+		for _, entry := range ids {
+			if entry == id {
+				present = true
+				break
+			}
+		}
+		switch action {
+		case "hide":
+			if s.hidden.Hidden(id) {
+				// Already hidden, directly or via a "prefix/" entry:
+				// idempotent, no file write.
+				s.writeAdminModel(w, id)
+				return
+			}
+			ids = append(ids, id)
+		case "unhide":
+			if !present && !s.hidden.Hidden(id) {
+				writeError(w, &apiError{http.StatusNotFound, fmt.Sprintf("model %q is not hidden", id), "invalid_request_error", "hidden_model_not_found"})
+				return
+			}
+			kept := ids[:0]
+			for _, entry := range ids {
+				if entry != id {
+					kept = append(kept, entry)
+				}
+			}
+			ids = kept
+		}
+		if err := s.saveHiddenModels(ids); err != nil {
+			writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save hidden models: %v", err), "server_error", "hidden_models_save_failed"})
+			return
+		}
+		s.writeAdminModel(w, id)
+	default:
+		writeError(w, &apiError{http.StatusBadRequest, "unknown action (want hide, unhide or list)", "invalid_request_error", "invalid_action"})
+		return
+	}
+}
+
+// writeAdminModel reports one model's hidden status after a hide/unhide.
+func (s *Server) writeAdminModel(w http.ResponseWriter, id string) {
+	writeJSON(w, map[string]any{
+		"object": "admin_model",
+		"id":     id,
+		"hidden": s.hidden.Hidden(id),
+	})
+}
+
+// saveHiddenModels replaces the blocklist file with ids (sorted, one per
+// line) and reloads it so the change applies immediately.
+func (s *Server) saveHiddenModels(ids []string) error {
+	sort.Strings(ids)
+	var b strings.Builder
+	for _, id := range ids {
+		b.WriteString(id)
+		b.WriteByte('\n')
+	}
+	if err := writeFileAtomic(s.hidden.Path(), []byte(b.String()), 0o600); err != nil {
+		return err
+	}
+	// Force the reload: the mtime check alone can miss a save that lands
+	// in the same mtime tick as the previous write.
+	s.hidden.reload()
+	return nil
+}
+
+// writeFileAtomic replaces path with data via a temp file in the same
+// directory, so a concurrent reader never sees a half-written file.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".hidden-models-*.txt")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}

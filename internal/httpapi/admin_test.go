@@ -1,0 +1,373 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"seavxrouter/internal/backend"
+	"seavxrouter/internal/multi"
+)
+
+func newAdminServer(t *testing.T) (*Server, *KeyStore, *UsageStore, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	hiddenPath := filepath.Join(dir, "hidden-models.txt")
+	combosPath := filepath.Join(dir, "combos.jsonc")
+	keys := newTestKeyStore(t)
+	usage := newTestUsageStore(t)
+	provider := &listedDefaultBackend{
+		chatStub: chatStub{result: &backend.ChatResult{Content: "ok", FinishReason: "stop"}},
+		models:   []backend.Model{{ID: "m", Name: "m"}, {ID: "n", Name: "n"}},
+		def:      "m",
+	}
+	router := &multi.MultiBackend{
+		Custom: map[string]backend.BackendAPI{"runcrate": provider},
+		Combos: multi.NewCombos(combosPath),
+	}
+	s := NewServer(router, "admin", usage,
+		WithKeys(keys),
+		WithCombos(router.Combos),
+		WithHiddenModelsFile(hiddenPath),
+		WithListenAddr("127.0.0.1:20128"),
+	)
+	return s, keys, usage, hiddenPath, combosPath
+}
+
+func decodeBody(t *testing.T, rec *httptest.ResponseRecorder, v any) {
+	t.Helper()
+	if err := json.Unmarshal(rec.Body.Bytes(), v); err != nil {
+		t.Fatalf("decode %s: %v", rec.Body.String(), err)
+	}
+}
+
+func TestAdminStatus(t *testing.T) {
+	s, keys, _, _, _ := newAdminServer(t)
+	h := s.Handler()
+	_, tenantKey, err := keys.Create("acme", 0, 0)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	rec := doRequest(h, "GET", "/v1/admin/status", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("master status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var status struct {
+		Object     string `json:"object"`
+		Version    string `json:"version"`
+		Uptime     int64  `json:"uptime_seconds"`
+		ListenAddr string `json:"listen_addr"`
+		UsageDB    bool   `json:"usage_db"`
+		KeysDB     bool   `json:"keys_db"`
+		Providers  int    `json:"providers"`
+		Accounts   int    `json:"accounts"`
+		Models     int    `json:"models"`
+		Combos     int    `json:"combos"`
+	}
+	decodeBody(t, rec, &status)
+	if status.Object != "admin_status" || status.Version == "" || status.ListenAddr != "127.0.0.1:20128" {
+		t.Fatalf("status = %+v", status)
+	}
+	if !status.UsageDB || !status.KeysDB {
+		t.Fatalf("status dbs usage=%v keys=%v", status.UsageDB, status.KeysDB)
+	}
+	if status.Providers != 1 || status.Models != 2 || status.Combos != 0 {
+		t.Fatalf("status providers=%d models=%d combos=%d", status.Providers, status.Models, status.Combos)
+	}
+	if status.Uptime < 0 {
+		t.Fatalf("uptime = %d", status.Uptime)
+	}
+
+	if rec := doRequest(h, "GET", "/v1/admin/status", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no auth status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "GET", "/v1/admin/status", tenantKey, ""); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "admin_key_required") {
+		t.Fatalf("tenant status = %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminProviders(t *testing.T) {
+	s, _, _, _, _ := newAdminServer(t)
+	h := s.Handler()
+
+	rec := doRequest(h, "GET", "/v1/admin/providers", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("providers status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Object string `json:"object"`
+		Data   []struct {
+			Name         string `json:"name"`
+			Type         string `json:"type"`
+			Accounts     []any  `json:"accounts"`
+			DefaultModel string `json:"default_model"`
+			Models       int    `json:"models"`
+		} `json:"data"`
+	}
+	decodeBody(t, rec, &resp)
+	if resp.Object != "admin_providers" || len(resp.Data) != 1 {
+		t.Fatalf("providers = %+v", resp)
+	}
+	p := resp.Data[0]
+	if p.Name != "runcrate" || p.Type != "custom" || p.Models != 2 || p.DefaultModel != "m" {
+		t.Fatalf("provider = %+v", p)
+	}
+	if p.Accounts == nil {
+		t.Fatalf("accounts must be an empty array, not null")
+	}
+	if rec := doRequest(h, "GET", "/v1/admin/providers", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no auth providers = %d", rec.Code)
+	}
+}
+
+func TestAdminCombos(t *testing.T) {
+	s, _, _, _, combosPath := newAdminServer(t)
+	h := s.Handler()
+
+	rec := doRequest(h, "POST", "/v1/admin/combos", "admin", `{"name":"Fast","models":["m","n"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Name   string   `json:"name"`
+		ID     string   `json:"id"`
+		Models []string `json:"models"`
+	}
+	decodeBody(t, rec, &created)
+	if created.Name != "fast" || created.ID != "combo/fast" || len(created.Models) != 2 {
+		t.Fatalf("created = %+v", created)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("create Cache-Control = %q", got)
+	}
+
+	// Overwrite returns 200; bad names, empty models and combo members 400.
+	if rec := doRequest(h, "POST", "/v1/admin/combos", "admin", `{"name":"fast","models":["n"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("overwrite status = %d body %s", rec.Code, rec.Body.String())
+	}
+	for _, body := range []string{
+		`{"name":"1bad","models":["m"]}`,
+		`{"name":"ok","models":[]}`,
+		`{"name":"ok","models":["combo/fast"]}`,
+		`{"name":"ok","models":["m"]`, // bad JSON
+	} {
+		if rec := doRequest(h, "POST", "/v1/admin/combos", "admin", body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s: status = %d body %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec = doRequest(h, "GET", "/v1/admin/combos", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Data []struct {
+			Name   string   `json:"name"`
+			Models []string `json:"models"`
+		} `json:"data"`
+	}
+	decodeBody(t, rec, &list)
+	if len(list.Data) != 1 || list.Data[0].Name != "fast" || len(list.Data[0].Models) != 1 {
+		t.Fatalf("list = %+v", list)
+	}
+	data, err := os.ReadFile(combosPath)
+	if err != nil || !strings.Contains(string(data), `"fast"`) {
+		t.Fatalf("combos file = %q, %v", data, err)
+	}
+
+	if rec := doRequest(h, "DELETE", "/v1/admin/combos/nope", "admin", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing delete status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "DELETE", "/v1/admin/combos/fast", "admin", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "GET", "/v1/admin/combos", "admin", ""); !strings.Contains(rec.Body.String(), `"data":[]`) {
+		t.Fatalf("list after delete = %s", rec.Body.String())
+	}
+	if rec := doRequest(h, "GET", "/v1/admin/combos", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no auth combos = %d", rec.Code)
+	}
+}
+
+func TestAdminCombosUnavailable(t *testing.T) {
+	s := NewServer(&chatStub{result: &backend.ChatResult{Content: "ok"}},
+		"admin", newTestUsageStore(t),
+		WithHiddenModelsFile(filepath.Join(t.TempDir(), "hidden-models.txt")),
+	)
+	h := s.Handler()
+	if rec := doRequest(h, "GET", "/v1/admin/combos", "admin", ""); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("combos without store status = %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminModels(t *testing.T) {
+	s, _, _, hiddenPath, _ := newAdminServer(t)
+	h := s.Handler()
+
+	rec := doRequest(h, "GET", "/v1/admin/models", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("models status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Object string `json:"object"`
+		Data   []struct {
+			ID     string `json:"id"`
+			Hidden bool   `json:"hidden"`
+		} `json:"data"`
+		Hidden []string `json:"hidden"`
+	}
+	decodeBody(t, rec, &list)
+	if list.Object != "admin_models" || len(list.Data) != 2 || len(list.Hidden) != 0 {
+		t.Fatalf("list = %+v", list)
+	}
+	for _, m := range list.Data {
+		if m.Hidden {
+			t.Fatalf("model %q must start visible", m.ID)
+		}
+	}
+
+	// Hide one model (catalog IDs carry the provider prefix): it disappears
+	// from /v1/models and shows hidden=true.
+	rec = doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"hide","id":"runcrate/m"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hide status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var acted struct {
+		Object string `json:"object"`
+		ID     string `json:"id"`
+		Hidden bool   `json:"hidden"`
+	}
+	decodeBody(t, rec, &acted)
+	if acted.Object != "admin_model" || acted.ID != "runcrate/m" || !acted.Hidden {
+		t.Fatalf("hide = %+v", acted)
+	}
+	if rec := doRequest(h, "GET", "/v1/models", "admin", ""); strings.Contains(rec.Body.String(), `"id":"runcrate/m"`) {
+		t.Fatalf("hidden model still listed: %s", rec.Body.String())
+	}
+	data, err := os.ReadFile(hiddenPath)
+	if err != nil || strings.TrimSpace(string(data)) != "runcrate/m" {
+		t.Fatalf("hidden file = %q, %v", data, err)
+	}
+
+	// Hide is idempotent; list action mirrors GET; unknown action 400.
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"hide","id":"runcrate/m"}`); rec.Code != http.StatusOK {
+		t.Fatalf("re-hide status = %d body %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"list"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list action status = %d body %s", rec.Code, rec.Body.String())
+	}
+	decodeBody(t, rec, &list)
+	if len(list.Data) != 2 || len(list.Hidden) != 1 || list.Hidden[0] != "runcrate/m" {
+		t.Fatalf("list action = %+v", list)
+	}
+	for _, m := range list.Data {
+		if m.ID == "runcrate/m" && !m.Hidden {
+			t.Fatalf("model runcrate/m must be hidden in list")
+		}
+	}
+	for _, body := range []string{
+		`{"action":"explode","id":"runcrate/m"}`,
+		`{"action":"hide"}`,
+		`{"action":"hide","id":"runcrate/m"`,
+	} {
+		if rec := doRequest(h, "POST", "/v1/admin/models", "admin", body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s: status = %d body %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Unhide restores the model; unhiding a visible model is 404.
+	rec = doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"unhide","id":"runcrate/m"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unhide status = %d body %s", rec.Code, rec.Body.String())
+	}
+	decodeBody(t, rec, &acted)
+	if acted.Hidden {
+		t.Fatalf("unhide = %+v", acted)
+	}
+	if rec := doRequest(h, "GET", "/v1/models", "admin", ""); !strings.Contains(rec.Body.String(), `"id":"runcrate/m"`) {
+		t.Fatalf("unhidden model missing: %s", rec.Body.String())
+	}
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"unhide","id":"runcrate/m"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("re-unhide status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "GET", "/v1/admin/models", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no auth models = %d", rec.Code)
+	}
+}
+
+func TestAdminModelsPrefix(t *testing.T) {
+	s, _, _, hiddenPath, _ := newAdminServer(t)
+	h := s.Handler()
+
+	// A "prefix/" entry hides every model under it without adding an exact
+	// entry per model; unhide of a covered model leaves it hidden.
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"hide","id":"nvidia/"}`); rec.Code != http.StatusOK {
+		t.Fatalf("hide prefix status = %d body %s", rec.Code, rec.Body.String())
+	}
+	rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"hide","id":"nvidia/x"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hide covered status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var acted struct {
+		Hidden bool `json:"hidden"`
+	}
+	decodeBody(t, rec, &acted)
+	if !acted.Hidden {
+		t.Fatalf("covered model must report hidden")
+	}
+	data, err := os.ReadFile(hiddenPath)
+	if err != nil || strings.Contains(string(data), "nvidia/x") {
+		t.Fatalf("covered model must not add an exact entry: %q, %v", data, err)
+	}
+	rec = doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"unhide","id":"nvidia/x"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unhide covered status = %d body %s", rec.Code, rec.Body.String())
+	}
+	decodeBody(t, rec, &acted)
+	if !acted.Hidden {
+		t.Fatalf("covered model must stay hidden until the prefix is removed")
+	}
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"unhide","id":"nvidia/"}`); rec.Code != http.StatusOK {
+		t.Fatalf("unhide prefix status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "GET", "/v1/admin/models", "admin", ""); !strings.Contains(rec.Body.String(), `"hidden":[]`) {
+		t.Fatalf("hidden list after prefix removal = %s", rec.Body.String())
+	}
+}
+
+func TestWebUI(t *testing.T) {
+	s, _, _, _, _ := newAdminServer(t)
+	h := s.Handler()
+
+	for _, path := range []string{"/", "/admin/", "/admin/dashboard"} {
+		rec := doRequest(h, "GET", path, "", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d body %s", path, rec.Code, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Fatalf("GET %s Content-Type = %q", path, ct)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("GET %s Cache-Control = %q", path, cc)
+		}
+		if !strings.Contains(rec.Body.String(), "SeavxRouter — Admin") || !strings.Contains(rec.Body.String(), `id="root"`) {
+			t.Fatalf("GET %s body missing admin SPA markers: %s", path, rec.Body.String())
+		}
+	}
+	if rec := doRequest(h, "GET", "/admin", "", ""); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/admin/" {
+		t.Fatalf("GET /admin status = %d location = %q", rec.Code, rec.Header().Get("Location"))
+	}
+	// Existing routes keep working next to the SPA.
+	if rec := doRequest(h, "GET", "/v1/models", "admin", ""); rec.Code != http.StatusOK {
+		t.Fatalf("models status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "GET", "/healthz", "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("healthz status = %d", rec.Code)
+	}
+}

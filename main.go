@@ -463,7 +463,11 @@ func main() {
 
 	compressor := compress.New(compress.Options{Enabled: compressionEnabled(*compressFlag), MinBytes: *compressMinBytes})
 	slog.Info("compression", "enabled", compressor.Enabled(), "min_bytes", *compressMinBytes)
-	serverOpts := []httpapi.ServerOption{httpapi.WithCompression(compressor)}
+	serverOpts := []httpapi.ServerOption{
+		httpapi.WithCompression(compressor),
+		httpapi.WithListenAddr(*listen),
+		httpapi.WithCombos(multi.Combos),
+	}
 	if keyStore != nil {
 		serverOpts = append(serverOpts, httpapi.WithKeys(keyStore))
 	}

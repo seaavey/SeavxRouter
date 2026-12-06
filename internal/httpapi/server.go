@@ -13,6 +13,7 @@ import (
 	"seavxrouter/internal/backend"
 	"seavxrouter/internal/completions"
 	"seavxrouter/internal/compress"
+	"seavxrouter/internal/webui"
 )
 
 // Server exposes OpenAI-, Anthropic- and Responses-compatible HTTP endpoints
@@ -28,6 +29,12 @@ type Server struct {
 	pricing    atomic.Pointer[Pricing]
 	wire       *completions.Server
 	hidden     *HiddenModels
+	// startedAt is when the server was built, for uptime in /v1/admin/status.
+	startedAt time.Time
+	// listenAddr is the -listen value, reported by /v1/admin/status.
+	listenAddr string
+	// combos backs the /v1/admin/combos endpoints; nil means unconfigured.
+	combos comboStore
 }
 
 // ServerOption customizes a Server built by NewServer.
@@ -60,7 +67,7 @@ func WithKeys(ks *KeyStore) ServerOption {
 }
 
 func NewServer(b backend.BackendAPI, apiKey string, usage *UsageStore, opts ...ServerOption) *Server {
-	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault()}
+	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault(), startedAt: time.Now()}
 	s.pricing.Store(DefaultPricing())
 	for _, opt := range opts {
 		opt(s)
@@ -150,6 +157,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/logging", s.auth(s.requireMaster(s.handleLogging)))
 	mux.HandleFunc("GET /v1/logging/stream", s.auth(s.requireMaster(s.handleLogStream)))
 	mux.HandleFunc("GET /v1/logging/{id}", s.auth(s.requireMaster(s.handleLog)))
+	mux.HandleFunc("GET /v1/admin/status", s.auth(s.requireMaster(s.handleAdminStatus)))
+	mux.HandleFunc("GET /v1/admin/providers", s.auth(s.requireMaster(s.handleAdminProviders)))
+	mux.HandleFunc("GET /v1/admin/combos", s.auth(s.requireMaster(s.handleAdminCombos)))
+	mux.HandleFunc("POST /v1/admin/combos", s.auth(s.requireMaster(s.handleAdminCreateCombo)))
+	mux.HandleFunc("DELETE /v1/admin/combos/{name}", s.auth(s.requireMaster(s.handleAdminDeleteCombo)))
+	mux.HandleFunc("GET /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModels)))
+	mux.HandleFunc("POST /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModelAction)))
+	// The admin SPA lives at / (landing) and under /admin/ so it never
+	// collides with /v1/*. It is served without auth, like /healthz; the
+	// API calls the panel makes still require the master key.
+	mux.Handle("GET /{$}", webui.Handler())
+	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/", http.StatusFound)
+	})
+	mux.Handle("GET /admin/", webui.Handler())
 	mux.HandleFunc("POST /v1/chat/completions", s.auth(s.limits(s.logged("chat", s.wire.HandleChat))))
 	mux.HandleFunc("POST /v1/messages", s.auth(s.limits(s.logged("messages", s.wire.HandleAnthropicMessages))))
 	mux.HandleFunc("POST /v1/responses", s.auth(s.limits(s.logged("responses", s.wire.HandleResponses))))

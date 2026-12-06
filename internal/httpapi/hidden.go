@@ -13,6 +13,7 @@ import (
 	"seavxrouter/internal/auth"
 	"seavxrouter/internal/backend"
 	"seavxrouter/internal/completions"
+	"seavxrouter/internal/multi"
 )
 
 // hiddenModelsFile returns the path of the hidden-model list, next to the
@@ -247,4 +248,14 @@ func (h *hiddenBackend) Quota() []auth.ProviderQuota {
 		return qr.Quota()
 	}
 	return []auth.ProviderQuota{}
+}
+
+// Providers preserves provider enumeration: Providers() is not part of
+// backend.BackendAPI, so embedding alone would hide it from
+// /v1/admin/providers.
+func (h *hiddenBackend) Providers() []multi.ProviderEntry {
+	if pl, ok := h.BackendAPI.(providerLister); ok {
+		return pl.Providers()
+	}
+	return nil
 }
