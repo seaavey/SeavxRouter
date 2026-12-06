@@ -46,8 +46,13 @@ func ProbeKey(ctx context.Context, name, baseURL, key, probeModel string) (model
 		if chatErr == nil {
 			return ids, "", nil
 		}
-		if backend.IsQuotaError(chatErr) {
+		if backend.ClassifyError(chatErr) == backend.ErrorClassCapacityExhausted || backend.ClassifyError(chatErr) == backend.ErrorClassRateLimited {
 			return ids, fmt.Sprintf("key accepted, but %s currently reports no allowance: %v", name, chatErr), nil
+		}
+
+		if backend.ClassifyError(chatErr) == backend.ErrorClassClient && strings.Contains(strings.ToLower(chatErr.Error()), "model is not part of the free tier") {
+			lastErr = chatErr
+			continue
 		}
 		if backend.IsAuthError(chatErr) {
 			return nil, "", fmt.Errorf("API key rejected: %w", chatErr)

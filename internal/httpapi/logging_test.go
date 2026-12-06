@@ -245,8 +245,8 @@ func TestRequestLoggingCapturesErrors(t *testing.T) {
 	}
 }
 
-// TestStreamFailureLogsUpstreamStatus guards that a stream that died after the
-// 200 header was sent still logs the real upstream status, not a fake success.
+// TestStreamFailureLogsUpstreamStatus guards that a pre-commit stream failure
+// returns the provider status as a normal JSON response and logs that status.
 func TestStreamFailureLogsUpstreamStatus(t *testing.T) {
 	stub := &chatStub{err: &backend.HTTPError{Status: 492, Message: "492 status code 492: upstream exploded"}}
 	s, path := newLoggingServer(t, stub)
@@ -255,11 +255,11 @@ func TestStreamFailureLogsUpstreamStatus(t *testing.T) {
 	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true}`
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(body)))
-	if w.Code != 200 {
+	if w.Code != 502 {
 		t.Fatalf("stream code %d", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), "backend_error") {
-		t.Fatalf("stream body missing error: %s", w.Body.String())
+	if !strings.Contains(w.Header().Get("Content-Type"), "application/json") || !strings.Contains(w.Body.String(), "backend_error") {
+		t.Fatalf("pre-commit failure response = %d/%q/%s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
 	}
 
 	logs, err := s.usage.QueryLogs(10, 0)
@@ -274,8 +274,8 @@ func TestStreamFailureLogsUpstreamStatus(t *testing.T) {
 	}
 }
 
-// TestStreamQuotaFailureLogs429 guards that quota exhaustion surfaces as 429
-// even though the stream had already sent its 200 headers.
+// TestStreamQuotaFailureLogs429 guards that pre-commit quota exhaustion is
+// returned as a JSON 429 while retaining the upstream quota detail in logs.
 func TestStreamQuotaFailureLogs429(t *testing.T) {
 	stub := &chatStub{err: &backend.HTTPError{Status: 492, Message: "492 status code 492: quota exceeded"}}
 	s, path := newLoggingServer(t, stub)
@@ -284,11 +284,11 @@ func TestStreamQuotaFailureLogs429(t *testing.T) {
 	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true}`
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(body)))
-	if w.Code != 200 {
+	if w.Code != 429 {
 		t.Fatalf("stream code %d", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), "insufficient_quota") {
-		t.Fatalf("stream body missing quota error: %s", w.Body.String())
+	if !strings.Contains(w.Header().Get("Content-Type"), "application/json") || !strings.Contains(w.Body.String(), "insufficient_quota") {
+		t.Fatalf("pre-commit quota response = %d/%q/%s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
 	}
 
 	logs, err := s.usage.QueryLogs(10, 0)

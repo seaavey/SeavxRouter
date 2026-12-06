@@ -1,7 +1,9 @@
 package completions
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -294,22 +296,34 @@ func (s *Server) HandleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 		writeError(w, &apiError{http.StatusInternalServerError, "streaming unsupported", "server_error", "streaming_unsupported"})
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-
+	originalWriter := w
+	ctx, cancel := context.WithCancel(r.Context())
+	stopRequestCancellation := context.AfterFunc(r.Context(), cancel)
+	defer func() { stopRequestCancellation(); cancel() }()
+	writer := &cancelOnWriteError{ResponseWriter: w, cancel: cancel}
+	w = writer
+	flusher = writer
+	committed := false
+	commit := func() {
+		if committed {
+			return
+		}
+		originalWriter.Header().Set("Content-Type", "text/event-stream")
+		originalWriter.Header().Set("Cache-Control", "no-cache")
+		writer.ResponseWriter.WriteHeader(http.StatusOK)
+		committed = true
+		payload := map[string]any{"message": map[string]any{"id": id, "type": "message", "role": "assistant", "model": model, "content": []any{}, "stop_reason": nil, "stop_sequence": nil, "usage": map[string]any{"input_tokens": 0, "output_tokens": 0}}}
+		raw, _ := json.Marshal(map[string]any{"type": "message_start", "message": payload["message"]})
+		fmt.Fprintf(w, "event: message_start\ndata: %s\n\n", raw)
+		flusher.Flush()
+	}
 	send := func(event string, payload map[string]any) {
+		commit()
 		payload["type"] = event
 		data, _ := json.Marshal(payload)
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
 		flusher.Flush()
 	}
-
-	send("message_start", map[string]any{"message": map[string]any{
-		"id": id, "type": "message", "role": "assistant", "model": model,
-		"content": []any{}, "stop_reason": nil, "stop_sequence": nil,
-		"usage": map[string]any{"input_tokens": 0, "output_tokens": 0},
-	}})
 
 	blockIdx := 0
 	textOpen := false
@@ -321,7 +335,14 @@ func (s *Server) HandleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	result, err := s.backend.Chat(r.Context(), cr, func(d backend.ChatDelta) {
+	result, err := s.backend.Chat(ctx, cr, func(d backend.ChatDelta) {
+		if writer.Failed() {
+			cancel()
+			return
+		}
+		if d.Content == "" && len(d.ToolCalls) == 0 {
+			return
+		}
 		if d.Content != "" {
 			if !textOpen {
 				send("content_block_start", map[string]any{"index": blockIdx, "content_block": map[string]any{"type": "text", "text": ""}})
@@ -341,15 +362,31 @@ func (s *Server) HandleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 	})
 	if err != nil {
 		slog.Warn("anthropic stream failed", "err", err)
-		s.logFailure(r, failureStatus(err), err)
-		errType := "backend_error"
-		if backend.IsQuotaError(err) {
-			errType = "rate_limit_error"
+		status := failureStatus(err)
+		if errors.Is(err, context.Canceled) && status == http.StatusBadGateway {
+			status = http.StatusRequestTimeout
 		}
-		send("error", map[string]any{"error": map[string]any{"type": errType, "message": err.Error()}})
+		s.logFailure(r, status, err)
+		if !committed {
+			if writer.Failed() || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return
+			}
+			writeError(w, err)
+			return
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return
+		}
+		metadata := streamErrorMetadata(err)
+		errorBody := map[string]any{"type": metadata.anthropicType, "message": err.Error(), "status": metadata.status}
+		if metadata.combo {
+			errorBody["combo_providers_exhausted"] = true
+		}
+		send("error", map[string]any{"error": errorBody})
 		return
 	}
 	s.recordResult(r, "messages", model, result)
+	commit()
 
 	closeText()
 	if blockIdx == 0 {
