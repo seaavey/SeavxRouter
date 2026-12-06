@@ -345,7 +345,12 @@ func TestWebUI(t *testing.T) {
 	s, _, _, _, _ := newAdminServer(t)
 	h := s.Handler()
 
-	for _, path := range []string{"/", "/admin/", "/admin/dashboard"} {
+	// The bare root redirects to the canonical /admin/ mount (the SPA
+	// router uses basepath /admin); the panel itself is served there.
+	if rec := doRequest(h, "GET", "/", "", ""); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/admin/" {
+		t.Fatalf("GET / status = %d location = %q", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, path := range []string{"/admin/", "/admin/dashboard"} {
 		rec := doRequest(h, "GET", path, "", "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s status = %d body %s", path, rec.Code, rec.Body.String())

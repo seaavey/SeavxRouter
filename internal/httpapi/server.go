@@ -164,10 +164,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/admin/combos/{name}", s.auth(s.requireMaster(s.handleAdminDeleteCombo)))
 	mux.HandleFunc("GET /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModels)))
 	mux.HandleFunc("POST /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModelAction)))
-	// The admin SPA lives at / (landing) and under /admin/ so it never
-	// collides with /v1/*. It is served without auth, like /healthz; the
-	// API calls the panel makes still require the master key.
-	mux.Handle("GET /{$}", webui.Handler())
+	// The admin SPA lives only under /admin/ (its router uses basepath
+	// /admin). The bare root redirects there so the panel has one
+	// canonical URL; the API calls the panel makes still require the
+	// master key. The SPA itself is served without auth, like /healthz.
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/", http.StatusFound)
+	})
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/", http.StatusFound)
 	})

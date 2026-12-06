@@ -16,11 +16,11 @@ import (
 //go:embed web/dist
 var dist embed.FS
 
-// Handler serves the admin panel. GET / and GET /admin/ return index.html;
-// any other /admin/* path that is not a built asset falls back to index.html
-// so client-side routing works. index.html is always served with
-// Cache-Control: no-store so a new deploy is picked up immediately; built
-// assets may be cached for an hour.
+// Handler serves the admin panel under /admin/. GET /admin/ returns
+// index.html; any other /admin/* path that is not a built asset falls back
+// to index.html so client-side routing works. index.html is always served
+// with Cache-Control: no-store so a new deploy is picked up immediately;
+// built assets may be cached for an hour.
 func Handler() http.Handler {
 	sub, err := fs.Sub(dist, "web/dist")
 	if err != nil {

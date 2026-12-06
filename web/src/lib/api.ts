@@ -262,6 +262,12 @@ export interface AdminModel {
   owned_by?: string
   [k: string]: unknown
 }
+export interface AdminCombo {
+  name: string
+  id: string
+  models: string[]
+  [k: string]: unknown
+}
 export type Combos = Record<string, string[]>
 
 export interface TenantKey {
@@ -304,7 +310,7 @@ export const api = {
   adminStatus: () => apiFetch<AdminStatus>('/v1/admin/status'),
   adminProviders: () =>
     apiFetch<{ data: AdminProvider[] } | AdminProvider[]>('/v1/admin/providers'),
-  adminCombos: () => apiFetch<Combos | { data: Combos }>('/v1/admin/combos'),
+  adminCombos: () => apiFetch<{ data: AdminCombo[] } | AdminCombo[]>('/v1/admin/combos'),
   createCombo: (name: string, models: string[]) =>
     apiFetch<unknown>('/v1/admin/combos', {
       method: 'POST',
@@ -332,7 +338,22 @@ export const api = {
 export function normalizeList<T>(res: { data: T[] } | T[]): T[] {
   return Array.isArray(res) ? res : res.data ?? []
 }
-export function normalizeCombos(res: Combos | { data: Combos }): Combos {
-  if (res && typeof res === 'object' && 'data' in res) return (res as { data: Combos }).data ?? {}
-  return res as Combos
+// Bentuk asli API: { data: [{ name, id, models }] } — data adalah ARRAY,
+// bukan map. normalizeCombos mengubahnya ke map { nama: models[] } yang
+// dipakai halaman Settings. Bentuk map lama tetap diterima supaya tidak
+// pecah bila server lain mengembalikannya.
+export function normalizeCombos(
+  res: Combos | AdminCombo[] | { data: Combos | AdminCombo[] },
+): Combos {
+  const data = res && typeof res === 'object' && 'data' in res ? res.data : res
+  if (Array.isArray(data)) {
+    const out: Combos = {}
+    for (const raw of data as unknown[]) {
+      const c = raw as Partial<AdminCombo> | null | undefined
+      if (c && typeof c.name === 'string' && Array.isArray(c.models)) out[c.name] = c.models
+    }
+    return out
+  }
+  if (data && typeof data === 'object') return data as Combos
+  return {}
 }

@@ -12,6 +12,9 @@ describe('router (smoke)', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
+    // Router memakai basepath /admin (panel disajikan di /admin/), jadi
+    // histori test harus mulai dari sana — di '/' router tidak cocok.
+    window.history.pushState({}, '', '/admin/')
     await router.load()
     render(
       <QueryClientProvider client={queryClient}>

@@ -100,6 +100,10 @@ export const routeTree = rootRoute.addChildren([
 
 export const router = createRouter({
   routeTree,
+  // Panel disajikan di /admin/ (lihat internal/webui + server.go), jadi
+  // semua rute hidup di bawah basepath itu. Tanpa basepath, pemuatan
+  // langsung /admin/* jatuh ke NotFound karena pathname tidak cocok '/'.
+  basepath: '/admin',
   defaultNotFoundComponent: NotFound,
 })
 
