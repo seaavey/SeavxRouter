@@ -13,3 +13,7 @@ tmp/
 
 # Local agent config
 .qoder/
+
+# Frontend deps (web/ build output under internal/webui IS committed, it is embedded)
+web/node_modules/
+web/tsconfig.tsbuildinfo

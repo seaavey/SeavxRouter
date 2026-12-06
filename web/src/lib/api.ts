@@ -1,0 +1,338 @@
+// API client SeavxRouter — semua request relatif (same-origin).
+// Dev: Vite mem-proxy /v1 -> 127.0.0.1:20128. Produksi: SPA di-embed di
+// binary yang sama, jadi /v1 tetap satu origin dan tidak butuh CORS.
+import { useCallback, useSyncExternalStore } from 'react'
+import { versionedGet, versionedSet } from './storage'
+
+// Kunci master disimpan berversi (seavx-master-key:v1) dan selalu lewat
+// try/catch — lihat lib/storage.ts. Kunci lama tanpa versi dimigrasi
+// satu kali saat pertama dibaca.
+const KEY_STORAGE = 'seavx-master-key'
+
+export class ApiError extends Error {
+  status: number
+  code?: string
+  constructor(status: number, message: string, code?: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+type KeyListener = () => void
+const keyListeners = new Set<KeyListener>()
+function emitKeyChange() {
+  keyListeners.forEach((l) => l())
+}
+
+export function getApiKey(): string | null {
+  return versionedGet(KEY_STORAGE)
+}
+export function setApiKey(key: string | null) {
+  versionedSet(KEY_STORAGE, key ? key : null)
+  emitKeyChange()
+}
+export function useApiKey(): [string | null, (k: string | null) => void] {
+  const key = useSyncExternalStore(
+    (cb) => {
+      keyListeners.add(cb)
+      return () => keyListeners.delete(cb)
+    },
+    () => getApiKey(),
+  )
+  return [key, useCallback((k: string | null) => setApiKey(k), [])]
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const key = getApiKey()
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (init.headers) {
+    for (const [k, v] of new Headers(init.headers).entries()) headers[k] = v
+  }
+  if (key) headers['Authorization'] = `Bearer ${key}`
+  let res: Response
+  try {
+    res = await fetch(path, { ...init, headers })
+  } catch {
+    throw new ApiError(0, 'Tidak dapat terhubung ke server (127.0.0.1:20128). Pastikan seavxrouter berjalan.')
+  }
+  const text = await res.text()
+  let data: unknown = null
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = text
+    }
+  }
+  if (!res.ok) {
+    const err = (data ?? {}) as { error?: { message?: string; code?: string }; message?: string }
+    const message =
+      err.error?.message ?? err.message ?? `Permintaan gagal (HTTP ${res.status})`
+    throw new ApiError(res.status, message, err.error?.code)
+  }
+  return data as T
+}
+
+/** SSE via fetch (bukan EventSource) agar header Authorization bisa dikirim. */
+export async function streamSSE(
+  path: string,
+  onEvent: (event: string, data: string) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const key = getApiKey()
+  const headers: Record<string, string> = { Accept: 'text/event-stream' }
+  if (key) headers['Authorization'] = `Bearer ${key}`
+  const res = await fetch(path, { headers, signal })
+  if (!res.ok || !res.body) {
+    throw new ApiError(res.status, `Stream gagal (HTTP ${res.status})`)
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  let event = 'message'
+  const flush = (chunk: string) => {
+    buf += chunk
+    let idx: number
+    while ((idx = buf.indexOf('\n\n')) >= 0) {
+      const raw = buf.slice(0, idx)
+      buf = buf.slice(idx + 2)
+      let data = ''
+      event = 'message'
+      for (const line of raw.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim()
+        else if (line.startsWith('data:')) data += line.slice(5).trim()
+        // ': keepalive' diabaikan
+      }
+      if (data) onEvent(event, data)
+    }
+  }
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    flush(decoder.decode(value, { stream: true }))
+  }
+  flush(decoder.decode())
+}
+
+// ---------------------------------------------------------------------------
+// Tipe respons backend (dipetakan dari internal/httpapi + internal/auth)
+// ---------------------------------------------------------------------------
+
+export interface ModelItem {
+  id: string
+  object: string
+  created: number
+  owned_by: string
+}
+export interface ModelsResponse {
+  object: string
+  data: ModelItem[]
+}
+
+export interface QuotaWindow {
+  group?: string
+  name?: string
+  window_minutes?: number
+  used_percent?: number
+  remaining_percent?: number
+  resets_at?: string
+}
+export interface AccountQuota {
+  provider: string
+  email?: string
+  account_id?: string
+  project_id?: string
+  tier?: string
+  access_token_expires_at?: string
+  status: 'ready' | 'limited' | string
+  limited_since?: string
+  windows?: QuotaWindow[]
+}
+export interface ProviderQuota {
+  provider: string
+  default_model?: string
+  accounts: AccountQuota[]
+}
+export interface QuotaResponse {
+  object: string
+  generated_at: string
+  data: ProviderQuota[]
+}
+
+export interface UsageTotals {
+  requests: number
+  prompt_tokens: number
+  completion_tokens: number
+  thinking_tokens: number
+  cached_tokens: number
+  total_tokens: number
+  cost_usd: number
+}
+export interface UsageGroup extends UsageTotals {
+  key: string
+}
+export interface UsageResponse {
+  object: string
+  generated_at: string
+  totals: UsageTotals
+  data: UsageGroup[]
+}
+
+export interface CompressionResponse {
+  object: string
+  enabled: boolean
+  requests: number
+  tool_results: number
+  compressed: number
+  bytes_before: number
+  bytes_after: number
+  bytes_saved: number
+  saved_percent: number
+  estimated_tokens_saved: number
+  min_bytes: number
+  min_savings: number
+}
+
+export interface LogUsage {
+  prompt_tokens: number
+  completion_tokens: number
+  thinking_tokens: number
+  cached_tokens: number
+  total_tokens: number
+}
+export interface LogEntry {
+  id: string
+  timestamp: string
+  endpoint: string
+  provider: string
+  model: string
+  account: string
+  user: string
+  status: number
+  duration_ms: number
+  stream: boolean
+  usage: LogUsage
+  request?: unknown
+  response?: unknown
+  request_bytes?: number
+  response_bytes?: number
+}
+export interface LogsResponse {
+  object: string
+  data: LogEntry[]
+  total?: number
+}
+
+// --- Endpoint admin BARU (kontrak dengan backend-engineer) -----------------
+export interface AdminStatus {
+  version?: string
+  uptime?: string
+  uptime_seconds?: number
+  listen?: string
+  listen_addr?: string
+  usage_db?: boolean
+  keys_db?: boolean
+  providers?: number
+  accounts?: number
+  models?: number
+  combos?: number
+  [k: string]: unknown
+}
+export interface AdminProviderAccount {
+  email?: string
+  account_id?: string
+  status?: string
+  [k: string]: unknown
+}
+export interface AdminProvider {
+  name: string
+  type?: string
+  kind?: string
+  accounts?: AdminProviderAccount[]
+  model_count?: number
+  models?: number
+  base_url?: string
+  default_model?: string
+  [k: string]: unknown
+}
+export interface AdminModel {
+  id: string
+  hidden?: boolean
+  owned_by?: string
+  [k: string]: unknown
+}
+export type Combos = Record<string, string[]>
+
+export interface TenantKey {
+  id: number
+  name: string
+  prefix: string
+  created_at: string
+  revoked_at?: string | null
+  budget_usd: number
+  limit_token: number
+}
+export interface CreatedTenantKey extends TenantKey {
+  key: string
+}
+
+// ---------------------------------------------------------------------------
+// Pemanggilan endpoint
+// ---------------------------------------------------------------------------
+
+export const api = {
+  health: () => apiFetch<{ status: string }>('/healthz'),
+  models: () => apiFetch<ModelsResponse>('/v1/models'),
+  model: (id: string) => apiFetch<ModelItem>(`/v1/models/${encodeURIComponent(id)}`),
+  quota: () => apiFetch<QuotaResponse>('/v1/quota'),
+  usage: (params: Record<string, string> = {}) => {
+    const q = new URLSearchParams(params).toString()
+    return apiFetch<UsageResponse>(`/v1/usage${q ? `?${q}` : ''}`)
+  },
+  compression: () => apiFetch<CompressionResponse>('/v1/compression'),
+  logs: (limit = 100, offset = 0, includeAll = true) =>
+    apiFetch<LogsResponse>(
+      `/v1/logging?limit=${limit}&offset=${offset}${includeAll ? '&include=all' : ''}`,
+    ),
+  log: (id: string) => apiFetch<LogEntry>(`/v1/logging/${encodeURIComponent(id)}`),
+  chat: (body: Record<string, unknown>) =>
+    apiFetch<Record<string, unknown>>('/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  adminStatus: () => apiFetch<AdminStatus>('/v1/admin/status'),
+  adminProviders: () =>
+    apiFetch<{ data: AdminProvider[] } | AdminProvider[]>('/v1/admin/providers'),
+  adminCombos: () => apiFetch<Combos | { data: Combos }>('/v1/admin/combos'),
+  createCombo: (name: string, models: string[]) =>
+    apiFetch<unknown>('/v1/admin/combos', {
+      method: 'POST',
+      body: JSON.stringify({ name, models }),
+    }),
+  deleteCombo: (name: string) =>
+    apiFetch<unknown>(`/v1/admin/combos/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  adminModels: () => apiFetch<{ data: AdminModel[] } | AdminModel[]>('/v1/admin/models'),
+  setModelVisibility: (id: string, hidden: boolean) =>
+    apiFetch<unknown>('/v1/admin/models', {
+      method: 'POST',
+      body: JSON.stringify({ action: hidden ? 'hide' : 'unhide', id }),
+    }),
+  keys: () => apiFetch<{ data: TenantKey[] } | TenantKey[]>('/v1/keys'),
+  createKey: (name: string, budget_usd = 0, limit_token = 0) =>
+    apiFetch<CreatedTenantKey>('/v1/keys', {
+      method: 'POST',
+      body: JSON.stringify({ name, budget_usd, limit_token }),
+    }),
+  patchKey: (id: number, body: Record<string, unknown>) =>
+    apiFetch<TenantKey>(`/v1/keys/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteKey: (id: number) => apiFetch<unknown>(`/v1/keys/${id}`, { method: 'DELETE' }),
+}
+
+export function normalizeList<T>(res: { data: T[] } | T[]): T[] {
+  return Array.isArray(res) ? res : res.data ?? []
+}
+export function normalizeCombos(res: Combos | { data: Combos }): Combos {
+  if (res && typeof res === 'object' && 'data' in res) return (res as { data: Combos }).data ?? {}
+  return res as Combos
+}

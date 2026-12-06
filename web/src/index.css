@@ -1,0 +1,74 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Astryx Design System — netral hangat */
+  --color-bg: #ffffff;
+  --color-surface: #f7f6f3;
+  --color-surface-2: #efede8;
+  --color-border: #e4e2dc;
+  --color-ink: #1c1b19;
+  --color-muted: #575551;
+  --color-faint: #8a8781;
+  --color-accent: #0061f6;
+  --color-accent-hover: #0050db;
+  --color-accent-soft: #f1f7ff;
+  --color-success: #157f3d;
+  --color-success-soft: #e9f7ee;
+  --color-warning: #9a6700;
+  --color-warning-soft: #fdf3e0;
+  --color-danger: #c22e2e;
+  --color-danger-soft: #fdecec;
+}
+
+@theme inline {
+  --color-bg-dark: #171715;
+}
+
+.dark {
+  --color-bg: #171715;
+  --color-surface: #1f1f1d;
+  --color-surface-2: #2a2a27;
+  --color-border: #333330;
+  --color-ink: #f2f1ee;
+  --color-muted: #a8a5a0;
+  --color-faint: #6f6d68;
+  --color-accent: #5f99fb;
+  --color-accent-hover: #7dabfc;
+  --color-accent-soft: #1d2c49;
+  --color-success: #4cc38a;
+  --color-success-soft: #173526;
+  --color-warning: #e5b95f;
+  --color-warning-soft: #3a2f14;
+  --color-danger: #f26d6d;
+  --color-danger-soft: #3d1f1f;
+}
+
+html {
+  font-size: 15px;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--color-accent-soft);
+}
+
+/* Scrollbar tipis, netral */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 8px;
+}

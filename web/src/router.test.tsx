@@ -1,0 +1,30 @@
+// Smoke test rute: app dirender dengan router asli; tanpa server, probe
+// /v1/quota gagal jaringan (status 0) sehingga Layout + Dashboard tetap
+// tampil dengan banner koneksi, bukan LockScreen.
+import { describe, expect, it } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { RouterProvider } from '@tanstack/react-router'
+import { router } from './router'
+
+describe('router (smoke)', () => {
+  it('menampilkan navigasi 6 halaman dan judul Dashboard', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    await router.load()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+
+    for (const label of ['Dashboard', 'Providers', 'Models', 'Playground', 'Logs', 'Settings']) {
+      expect(screen.getByRole('link', { name: label })).toBeTruthy()
+    }
+    expect(
+      (await screen.findByRole('heading', { name: 'Dashboard' })).textContent,
+    ).toBe('Dashboard')
+    queryClient.clear()
+  }, 30_000)
+})
