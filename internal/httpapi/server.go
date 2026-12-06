@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -41,6 +42,10 @@ type Server struct {
 	// authStore backs POST /v1/admin/providers (add custom provider); nil
 	// means the endpoint answers 503.
 	authStore *auth.AuthStore
+	// adminMu serializes the admin write paths (combo create/delete and
+	// model hide/unhide), which each do a file read-modify-write. Without
+	// it, concurrent writes can silently lose each other's update.
+	adminMu sync.Mutex
 }
 
 // ServerOption customizes a Server built by NewServer.

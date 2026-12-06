@@ -353,8 +353,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ name, budget_usd, limit_token }),
     }),
-  patchKey: (id: number, body: Record<string, unknown>) =>
-    apiFetch<TenantKey>(`/v1/keys/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteKey: (id: number) => apiFetch<unknown>(`/v1/keys/${id}`, { method: 'DELETE' }),
 }
 

@@ -2,11 +2,13 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"seavxrouter/internal/backend"
@@ -263,6 +265,149 @@ func TestAdminCombosUnavailable(t *testing.T) {
 	h := s.Handler()
 	if rec := doRequest(h, "GET", "/v1/admin/combos", "admin", ""); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("combos without store status = %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminCombosConcurrentWrites(t *testing.T) {
+	s, _, _, _, combosPath := newAdminServer(t)
+	h := s.Handler()
+
+	// N parallel creates with distinct names must all survive: without
+	// serialization each handler reads the same file content and the last
+	// save wins, silently dropping the others.
+	const n = 16
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			body := fmt.Sprintf(`{"name":"c%02d","models":["m"]}`, i)
+			if rec := doRequest(h, "POST", "/v1/admin/combos", "admin", body); rec.Code != http.StatusCreated {
+				errs[i] = fmt.Errorf("create c%02d status = %d body %s", i, rec.Code, rec.Body.String())
+			}
+		}(i)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := comboNames(t, h); len(got) != n {
+		t.Fatalf("after %d parallel creates, combos = %v", n, got)
+	}
+
+	// A parallel create/delete mix must not lose updates either: create 8
+	// new combos while deleting 8 of the ones just made. The final table
+	// must be exactly the 8 new combos plus the 8 untouched ones.
+	errs = make([]error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				body := fmt.Sprintf(`{"name":"d%02d","models":["n"]}`, i)
+				if rec := doRequest(h, "POST", "/v1/admin/combos", "admin", body); rec.Code != http.StatusCreated {
+					errs[i] = fmt.Errorf("create d%02d status = %d body %s", i, rec.Code, rec.Body.String())
+				}
+			} else {
+				if rec := doRequest(h, "DELETE", fmt.Sprintf("/v1/admin/combos/c%02d", i-1), "admin", ""); rec.Code != http.StatusNoContent {
+					errs[i] = fmt.Errorf("delete c%02d status = %d body %s", i-1, rec.Code, rec.Body.String())
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]bool{}
+	for i := 0; i < n; i++ {
+		if i%2 == 0 {
+			want[fmt.Sprintf("d%02d", i)] = true
+		} else {
+			want[fmt.Sprintf("c%02d", i)] = true
+		}
+	}
+	if got := comboNames(t, h); !equalNames(got, want) {
+		t.Fatalf("after create/delete mix, combos = %v, want %v", got, want)
+	}
+	data, err := os.ReadFile(combosPath)
+	if err != nil {
+		t.Fatalf("read combos file: %v", err)
+	}
+	for name := range want {
+		if !strings.Contains(string(data), `"`+name+`"`) {
+			t.Fatalf("combos file missing %q: %s", name, data)
+		}
+	}
+}
+
+// comboNames lists combo names via GET /v1/admin/combos.
+func comboNames(t *testing.T, h http.Handler) []string {
+	t.Helper()
+	rec := doRequest(h, "GET", "/v1/admin/combos", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Data []struct {
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	decodeBody(t, rec, &list)
+	names := make([]string, 0, len(list.Data))
+	for _, c := range list.Data {
+		names = append(names, c.Name)
+	}
+	return names
+}
+
+func equalNames(got []string, want map[string]bool) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for _, name := range got {
+		if !want[name] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestAdminModelsConcurrentWrites(t *testing.T) {
+	s, _, _, hiddenPath, _ := newAdminServer(t)
+	h := s.Handler()
+
+	// Parallel hides of distinct models must all land in the blocklist:
+	// without serialization each handler reads the same list and the last
+	// save wins, dropping the other's entry.
+	var wg sync.WaitGroup
+	for _, id := range []string{"runcrate/m", "runcrate/n"} {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			body := fmt.Sprintf(`{"action":"hide","id":%q}`, id)
+			if rec := doRequest(h, "POST", "/v1/admin/models", "admin", body); rec.Code != http.StatusOK {
+				t.Errorf("hide %s status = %d body %s", id, rec.Code, rec.Body.String())
+			}
+		}(id)
+	}
+	wg.Wait()
+	data, err := os.ReadFile(hiddenPath)
+	if err != nil {
+		t.Fatalf("read hidden file: %v", err)
+	}
+	for _, id := range []string{"runcrate/m", "runcrate/n"} {
+		if !strings.Contains(string(data), id) {
+			t.Fatalf("hidden file missing %q: %q", id, data)
+		}
+	}
+	if rec := doRequest(h, "GET", "/v1/admin/models", "admin", ""); !strings.Contains(rec.Body.String(), `"hidden":["runcrate/m","runcrate/n"]`) {
+		t.Fatalf("hidden list = %s", rec.Body.String())
 	}
 }
 

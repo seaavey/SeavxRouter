@@ -73,13 +73,10 @@ export function SettingsPage() {
     },
     onError: (e) => setKeyMsg(`Gagal membuat key: ${(e as Error).message}`),
   })
+  // DELETE /v1/keys/{id} revokes the key: the row stays listed with a
+  // revoked badge, so the single removal action is labeled Revoke.
   const deleteKey = useMutation({
     mutationFn: (id: number) => api.deleteKey(id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['keys'] }),
-    onError: (e) => setKeyMsg(`Gagal menghapus key: ${(e as Error).message}`),
-  })
-  const revokeKey = useMutation({
-    mutationFn: (id: number) => api.patchKey(id, { revoked: true }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['keys'] }),
     onError: (e) => setKeyMsg(`Gagal me-revoke key: ${(e as Error).message}`),
   })
@@ -214,17 +211,12 @@ export function SettingsPage() {
                       </p>
                     </div>
                     <div className="flex gap-2">
-                      {!k.revoked_at && (
-                        <button onClick={() => revokeKey.mutate(k.id)} disabled={revokeKey.isPending} className={btnGhost}>
-                          Revoke
-                        </button>
-                      )}
                       <button
                         onClick={() => setPendingDelete({ id: k.id, name: k.name })}
                         disabled={deleteKey.isPending}
                         className={btnDanger}
                       >
-                        Hapus
+                        Revoke
                       </button>
                     </div>
                   </li>
@@ -264,8 +256,9 @@ export function SettingsPage() {
 
       <ConfirmDialog
         open={pendingDelete !== null}
-        title={`Hapus key "${pendingDelete?.name ?? ''}"?`}
+        title={`Revoke key "${pendingDelete?.name ?? ''}"?`}
         description="Key tenant akan langsung tidak bisa dipakai. Tindakan ini tidak bisa dibatalkan."
+        confirmLabel="Revoke"
         busy={deleteKey.isPending}
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {

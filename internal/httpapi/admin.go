@@ -236,6 +236,11 @@ func (s *Server) handleAdminCreateCombo(w http.ResponseWriter, r *http.Request) 
 		writeError(w, apiErr)
 		return
 	}
+	// Serialize the whole load-modify-save-reload cycle: two concurrent
+	// creates would otherwise both read the same file content and the
+	// second save would silently drop the first combo.
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
 	entries, status, errMsg := s.loadCombos()
 	if status != 0 {
 		writeError(w, &apiError{status, errMsg, "server_error", "combos_unavailable"})
@@ -373,6 +378,10 @@ func (s *Server) handleAdminDeleteCombo(w http.ResponseWriter, r *http.Request) 
 		writeError(w, &apiError{http.StatusBadRequest, "combo name must start with a letter and use only a-z, 0-9, _ or - (max 32 chars)", "invalid_request_error", "invalid_combo_name"})
 		return
 	}
+	// See handleAdminCreateCombo: the load-modify-save-reload cycle must
+	// be serialized, or a delete racing a create can lose the create.
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
 	entries, status, errMsg := s.loadCombos()
 	if status != 0 {
 		writeError(w, &apiError{status, errMsg, "server_error", "combos_unavailable"})
@@ -481,6 +490,11 @@ func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) 
 		}
 		writeJSON(w, resp)
 	case "hide", "unhide":
+		// Serialize the read-modify-write of the blocklist file, as with
+		// combos above: concurrent hide/unhide calls could otherwise
+		// overwrite each other's entries.
+		s.adminMu.Lock()
+		defer s.adminMu.Unlock()
 		id := strings.TrimSpace(req.ID)
 		if id == "" {
 			writeError(w, &apiError{http.StatusBadRequest, "model id is required", "invalid_request_error", "invalid_model_id"})
