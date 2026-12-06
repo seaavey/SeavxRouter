@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, Outlet } from '@tanstack/react-router'
+import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import {
-  Boxes,
-  FlaskConical,
+  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -21,28 +20,22 @@ import {
 import { setApiKey, useApiKey } from '../lib/api'
 import { versionedGet, versionedSet } from '../lib/storage'
 
-// Navigasi dikelompokkan menurut pekerjaan, bukan satu daftar datar:
-// ringkasan, kelola konfigurasi, pakai API, dan sistem.
+// Navigasi dikelompokkan menurut pekerjaan, sesuai alur operasional:
+// ringkasan -> kelola konfigurasi -> observasi -> sistem.
 const NAV_GROUPS: {
   label: string
   items: { to: string; label: string; icon: LucideIcon }[]
 }[] = [
-  { label: 'Ringkasan', items: [{ to: '/', label: 'Dashboard', icon: LayoutDashboard }] },
+  { label: 'Overview', items: [{ to: '/', label: 'Dashboard', icon: LayoutDashboard }] },
   {
-    label: 'Kelola',
+    label: 'Management',
     items: [
       { to: '/providers', label: 'Providers', icon: Server },
-      { to: '/models', label: 'Models', icon: Boxes },
+      { to: '/combo', label: 'Combo', icon: Layers },
     ],
   },
-  {
-    label: 'Pakai',
-    items: [
-      { to: '/playground', label: 'Playground', icon: FlaskConical },
-      { to: '/logs', label: 'Logs', icon: ScrollText },
-    ],
-  },
-  { label: 'Sistem', items: [{ to: '/settings', label: 'Settings', icon: Settings }] },
+  { label: 'Observability', items: [{ to: '/logs', label: 'Logs', icon: ScrollText }] },
+  { label: 'System', items: [{ to: '/settings', label: 'Settings', icon: Settings }] },
 ]
 
 const THEME_STORAGE = 'seavx-theme'
@@ -60,16 +53,25 @@ export function useDarkMode(): [boolean, () => void] {
   return [dark, toggle]
 }
 
+const PAGE_TITLES: { path: string; title: string }[] = [
+  { path: '/providers', title: 'Providers' },
+  { path: '/combo', title: 'Combo' },
+  { path: '/logs', title: 'Logs' },
+  { path: '/settings', title: 'Settings' },
+]
+
 export function Layout({ connectionError }: { connectionError: boolean }) {
   const [dark, toggleDark] = useDarkMode()
   const [key] = useApiKey()
   const qc = useQueryClient()
-  // Sidebar desktop bisa dilipat (tombol ber-aria-expanded); di layar kecil
-  // navigasi yang sama tampil sebagai sheet dengan trigger, Escape, dan
-  // fokus kembali ke trigger.
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [mobileNav, setMobileNav] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement | null>(null)
+
+  const pageTitle =
+    PAGE_TITLES.find((p) => pathname === p.path || pathname.startsWith(`${p.path}/`))?.title ??
+    'Dashboard'
 
   const lock = () => {
     setApiKey(null)
@@ -91,29 +93,31 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
   }, [mobileNav])
 
   const nav = (
-    <nav aria-label="Navigasi utama" className="flex flex-col gap-4 p-3">
+    <nav aria-label="Navigasi utama" className="flex flex-col gap-4 px-2 py-3">
       {NAV_GROUPS.map((group) => (
         <div key={group.label}>
-          <p className="px-3 pb-1 text-xs text-faint">{group.label}</p>
-          <ul className="flex flex-col gap-1">
+          <p className="px-2 pb-1 text-[11px] font-medium text-faint">{group.label}</p>
+          <ul className="flex flex-col gap-0.5">
             {group.items.map((item) => (
               <li key={item.to}>
                 <Link
                   to={item.to}
                   preload="intent"
-                  activeOptions={{ exact: item.to === '/' }}
+                  // Search param (mis. ?range=24h) tidak boleh membuat link
+                  // dianggap tidak aktif; sub-route detail tetap aktif.
+                  activeOptions={{ exact: item.to === '/', includeSearch: false }}
                   activeProps={{
                     className:
-                      'flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold bg-accent-soft text-accent focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none',
+                      'flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] font-medium bg-surface-2 text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none',
                   }}
                   inactiveProps={{
                     className:
-                      'flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-surface hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none',
+                      'flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] font-medium text-muted hover:bg-surface-2/70 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none',
                   }}
                   onClick={() => setMobileNav(false)}
-                  className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] font-medium focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                 >
-                  <item.icon size={16} aria-hidden="true" className="shrink-0" />
+                  <item.icon size={15} aria-hidden="true" className="shrink-0 opacity-80" />
                   <span>{item.label}</span>
                 </Link>
               </li>
@@ -124,37 +128,53 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
     </nav>
   )
 
+  const sidebarFooter = (
+    <div className="space-y-1.5 border-t border-border px-3 py-3 text-[11px] text-faint">
+      <p className="flex items-center gap-1.5">
+        <span
+          aria-hidden="true"
+          className={`h-1.5 w-1.5 rounded-full ${connectionError ? 'bg-danger' : 'bg-success'}`}
+        />
+        {connectionError ? 'Server tidak terjangkau' : 'Terhubung ke server'}
+      </p>
+      <p>
+        API <span className="font-mono text-muted">/v1</span> ·{' '}
+        {key ? 'master key aktif' : 'tanpa key'}
+      </p>
+    </div>
+  )
+
   return (
     <div className="min-h-screen bg-bg text-ink lg:flex">
-      {/* Sidebar desktop — bisa dilipat lewat tombol di topbar. */}
-      {sidebarOpen && (
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-surface lg:flex">
-          <div className="flex items-center gap-2.5 border-b border-border px-5 py-4">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-              <Route size={18} aria-hidden="true" />
+      <aside
+        aria-hidden={!sidebarOpen}
+        inert={!sidebarOpen}
+        className={`hidden shrink-0 self-start overflow-hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:transition-[width] lg:duration-300 lg:ease-out motion-reduce:transition-none ${
+          sidebarOpen ? 'w-60 border-r border-border' : 'w-0'
+        }`}
+      >
+        {/* Lebar isi tetap supaya tidak ter-reflow selama animasi lebar. */}
+        <div className="flex h-full w-60 shrink-0 flex-col">
+          <div className="flex h-14 items-center gap-2.5 border-b border-border px-4">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ink text-bg">
+              <Route size={15} aria-hidden="true" />
             </span>
-            <span>
-              <p className="text-base font-semibold tracking-tight">SeavxRouter</p>
-              <p className="text-xs text-muted">Admin Panel</p>
+            <span className="min-w-0">
+              <p className="truncate text-[13px] font-semibold tracking-tight">SeavxRouter</p>
+              <p className="text-[11px] text-faint">Admin panel</p>
             </span>
           </div>
-          <div className="flex-1">{nav}</div>
-          <div className="border-t border-border p-4 text-xs text-faint">
-            <p>
-              API: <span className="font-mono">/v1</span> (same-origin)
-            </p>
-            <p className="mt-1">Kunci: {key ? 'tersimpan' : 'tidak dipakai'}</p>
-          </div>
-        </aside>
-      )}
+          <div className="min-h-0 flex-1 overflow-y-auto">{nav}</div>
+          {sidebarFooter}
+        </div>
+      </aside>
 
-      <div className="min-w-0 flex-1">
-        {/* Topbar */}
+      <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-10 border-b border-border bg-bg">
-          <div className="flex items-center gap-3 px-4 py-3 sm:px-6">
+          <div className="flex h-14 items-center gap-2 px-4 sm:px-6">
             <button
               ref={menuButtonRef}
-              className="flex items-center rounded-lg border border-border px-2.5 py-2 text-sm focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none lg:hidden"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-ink hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none lg:hidden"
               onClick={() => setMobileNav((v) => !v)}
               aria-expanded={mobileNav}
               aria-controls="mobile-nav"
@@ -163,7 +183,7 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
               <Menu size={16} aria-hidden="true" />
             </button>
             <button
-              className="hidden items-center rounded-lg border border-border px-2.5 py-2 text-sm focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none lg:flex"
+              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none lg:flex"
               onClick={() => setSidebarOpen((v) => !v)}
               aria-expanded={sidebarOpen}
               aria-label={sidebarOpen ? 'Sembunyikan navigasi' : 'Tampilkan navigasi'}
@@ -175,60 +195,44 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
                 <PanelLeftOpen size={16} aria-hidden="true" />
               )}
             </button>
-            {!sidebarOpen && (
-              <p className="hidden text-base font-semibold lg:block">SeavxRouter</p>
-            )}
-            <p className="text-base font-semibold lg:hidden">SeavxRouter</p>
-            <div className="ml-auto flex items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
-                  connectionError
-                    ? 'bg-danger-soft text-danger'
-                    : 'bg-success-soft text-success'
-                }`}
-                title={
-                  connectionError
-                    ? 'Server tidak dapat dijangkau'
-                    : 'Terhubung ke server'
-                }
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${connectionError ? 'bg-danger' : 'bg-success'}`}
-                />
-                {connectionError ? 'Server tidak terjangkau' : 'Terhubung'}
-              </span>
+            <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
+              <span className="hidden text-faint lg:inline">SeavxRouter</span>
+              <span className="hidden text-faint lg:inline">/</span>
+              <span className="truncate font-medium text-ink">{pageTitle}</span>
+            </div>
+            <div className="ml-auto flex items-center gap-1.5">
               <button
                 onClick={toggleDark}
-                className="flex items-center rounded-xl border border-border px-2.5 py-1.5 text-sm focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                 title={dark ? 'Mode terang' : 'Mode gelap'}
                 aria-label={dark ? 'Mode terang' : 'Mode gelap'}
               >
                 {dark ? (
-                  <Sun size={16} aria-hidden="true" />
+                  <Sun size={15} aria-hidden="true" />
                 ) : (
-                  <Moon size={16} aria-hidden="true" />
+                  <Moon size={15} aria-hidden="true" />
                 )}
               </button>
               {key && (
                 <button
                   onClick={lock}
-                  className="flex items-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-sm focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                  className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                 >
-                  <LogOut size={15} aria-hidden="true" />
+                  <LogOut size={14} aria-hidden="true" />
                   Keluar
                 </button>
               )}
             </div>
           </div>
           {connectionError && (
-            <div className="border-t border-danger/30 bg-danger-soft px-4 py-2 text-sm text-danger sm:px-6">
+            <div className="border-t border-danger/25 bg-danger-soft px-4 py-1.5 text-[12px] text-danger sm:px-6">
               Tidak dapat terhubung ke server — pastikan seavxrouter berjalan di
               127.0.0.1:20128. Data di bawah mungkin kosong atau kedaluwarsa.
             </div>
           )}
         </header>
 
-        <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
           <Outlet />
         </main>
       </div>
@@ -248,24 +252,25 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
           />
           <div
             id="mobile-nav"
-            className="absolute inset-y-0 left-0 w-72 overflow-y-auto bg-surface shadow-lg"
+            className="absolute inset-y-0 left-0 flex w-72 flex-col bg-bg shadow-xl"
           >
-            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+            <div className="flex h-14 items-center justify-between border-b border-border px-4">
               <span className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-                  <Route size={18} aria-hidden="true" />
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ink text-bg">
+                  <Route size={15} aria-hidden="true" />
                 </span>
-                <p className="text-base font-semibold tracking-tight">SeavxRouter</p>
+                <p className="text-[13px] font-semibold tracking-tight">SeavxRouter</p>
               </span>
               <button
                 onClick={closeMobileNav}
-                className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-sm focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                aria-label="Tutup navigasi"
               >
                 <X size={15} aria-hidden="true" />
-                Tutup
               </button>
             </div>
-            {nav}
+            <div className="flex-1 overflow-y-auto">{nav}</div>
+            {sidebarFooter}
           </div>
         </div>
       )}
@@ -289,21 +294,24 @@ export function LockScreen({ error, onUnlock }: { error?: string; onUnlock: () =
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-surface px-4">
+    <div className="flex min-h-screen items-center justify-center bg-bg px-4">
       <form
         onSubmit={submit}
-        className="w-full max-w-sm rounded-2xl border border-border bg-bg p-6"
+        className="w-full max-w-sm rounded-xl border border-border bg-surface p-6"
       >
-        <h1 className="text-lg font-semibold">SeavxRouter Admin</h1>
-        <p className="mt-1 text-sm text-muted">
+        <div className="mb-5 flex h-8 w-8 items-center justify-center rounded-md bg-ink text-bg">
+          <Route size={16} aria-hidden="true" />
+        </div>
+        <h1 className="text-[15px] font-semibold">SeavxRouter Admin</h1>
+        <p className="mt-1 text-[13px] text-muted">
           Server meminta master API key. Masukkan kunci untuk melanjutkan.
         </p>
         {error && (
-          <p className="mt-3 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger">
+          <p className="mt-3 rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">
             {error}
           </p>
         )}
-        <label className="mt-4 block text-sm font-medium">
+        <label className="mt-4 block text-[13px] font-medium">
           Master API key
           <input
             type="password"
@@ -311,17 +319,17 @@ export function LockScreen({ error, onUnlock }: { error?: string; onUnlock: () =
             onChange={(e) => setValue(e.target.value)}
             placeholder="sk-…"
             autoComplete="off"
-            className="mt-1 w-full rounded-xl border border-border bg-bg px-3 py-2 font-mono text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent-soft"
+            className="mt-1 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-[13px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/15"
           />
         </label>
         <button
           type="submit"
           disabled={busy || !value.trim()}
-          className="mt-4 w-full rounded-xl bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+          className="mt-4 w-full rounded-lg bg-accent px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         >
           {busy ? 'Memeriksa…' : 'Masuk'}
         </button>
-        <p className="mt-3 text-xs text-faint">
+        <p className="mt-3 text-[11.5px] text-faint">
           Kunci hanya disimpan di localStorage browser ini dan dikirim sebagai
           header <span className="font-mono">Authorization: Bearer</span> ke server
           yang sama.

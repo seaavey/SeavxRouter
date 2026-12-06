@@ -7,8 +7,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Layout, LockScreen } from './components/Layout'
 import { DashboardPage } from './pages/Dashboard'
 import { ProvidersPage } from './pages/Providers'
-import { ModelsPage } from './pages/Models'
-import { PlaygroundPage } from './pages/Playground'
+import { ProviderDetailPage } from './pages/ProviderDetail'
+import { ComboPage } from './pages/Combo'
 import { LogsPage } from './pages/Logs'
 import { SettingsPage } from './pages/Settings'
 import { probeQueryOptions, type UsageRange } from './lib/queries'
@@ -68,19 +68,26 @@ export const providersRoute = createRoute({
   path: '/providers',
   component: ProvidersPage,
 })
-export const modelsRoute = createRoute({
+export const providerDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: '/models',
-  component: ModelsPage,
+  path: '/providers/$name',
+  component: ProviderDetailPage,
 })
-export const playgroundRoute = createRoute({
+export const comboRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: '/playground',
-  component: PlaygroundPage,
+  path: '/combo',
+  component: ComboPage,
 })
 export const logsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/logs',
+  component: LogsPage,
+})
+// Detail satu log bisa dibuka lewat URL (/admin/logs/<id>) supaya link dari
+// dashboard/notifikasi bisa membuka modal detail langsung.
+export const logDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/logs/$id',
   component: LogsPage,
 })
 export const settingsRoute = createRoute({
@@ -92,9 +99,10 @@ export const settingsRoute = createRoute({
 export const routeTree = rootRoute.addChildren([
   indexRoute,
   providersRoute,
-  modelsRoute,
-  playgroundRoute,
+  providerDetailRoute,
+  comboRoute,
   logsRoute,
+  logDetailRoute,
   settingsRoute,
 ])
 

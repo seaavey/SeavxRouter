@@ -74,16 +74,26 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return data as T
 }
 
+/** Opsi request untuk `streamSSE`: method, body (sudah string), header tambahan. */
+export interface SSERequestInit {
+  method?: 'GET' | 'POST'
+  body?: string
+  headers?: Record<string, string>
+}
+
 /** SSE via fetch (bukan EventSource) agar header Authorization bisa dikirim. */
 export async function streamSSE(
   path: string,
   onEvent: (event: string, data: string) => void,
   signal: AbortSignal,
+  init: SSERequestInit = {},
 ): Promise<void> {
   const key = getApiKey()
   const headers: Record<string, string> = { Accept: 'text/event-stream' }
+  if (init.body !== undefined) headers['Content-Type'] = 'application/json'
+  if (init.headers) Object.assign(headers, init.headers)
   if (key) headers['Authorization'] = `Bearer ${key}`
-  const res = await fetch(path, { headers, signal })
+  const res = await fetch(path, { method: init.method ?? 'GET', headers, body: init.body, signal })
   if (!res.ok || !res.body) {
     throw new ApiError(res.status, `Stream gagal (HTTP ${res.status})`)
   }
@@ -242,13 +252,21 @@ export interface AdminStatus {
 export interface AdminProviderAccount {
   email?: string
   account_id?: string
+  project_id?: string
+  tier?: string
+  access_token_expires_at?: string
   status?: string
+  limited_since?: string
+  /** /v1/admin/providers membawa window kuota yang sama dengan /v1/quota. */
+  windows?: QuotaWindow[]
   [k: string]: unknown
 }
 export interface AdminProvider {
   name: string
   type?: string
   kind?: string
+  /** "oauth" untuk login akun, "api_key" untuk bearer key + base URL. */
+  auth_type?: string
   accounts?: AdminProviderAccount[]
   model_count?: number
   models?: number
@@ -316,6 +334,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ name, models }),
     }),
+  updateCombo: (name: string, patch: { name?: string; models?: string[] }) =>
+    apiFetch<AdminCombo>(`/v1/admin/combos/${encodeURIComponent(name)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
   deleteCombo: (name: string) =>
     apiFetch<unknown>(`/v1/admin/combos/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   adminModels: () => apiFetch<{ data: AdminModel[] } | AdminModel[]>('/v1/admin/models'),
@@ -340,7 +363,7 @@ export function normalizeList<T>(res: { data: T[] } | T[]): T[] {
 }
 // Bentuk asli API: { data: [{ name, id, models }] } — data adalah ARRAY,
 // bukan map. normalizeCombos mengubahnya ke map { nama: models[] } yang
-// dipakai halaman Settings. Bentuk map lama tetap diterima supaya tidak
+// dipakai halaman Combo. Bentuk map lama tetap diterima supaya tidak
 // pecah bila server lain mengembalikannya.
 export function normalizeCombos(
   res: Combos | AdminCombo[] | { data: Combos | AdminCombo[] },

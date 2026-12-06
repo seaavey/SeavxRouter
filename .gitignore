@@ -1,6 +1,7 @@
 # Credentials — never commit
 .seavx/
 tmp/
+.playwright-cli
 
 # Build artifacts
 /seavxrouter

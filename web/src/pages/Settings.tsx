@@ -1,13 +1,27 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, normalizeCombos, normalizeList, type ApiError } from '../lib/api'
+import { api, normalizeList, type ApiError } from '../lib/api'
 import {
-  adminCombosQueryOptions,
   adminModelsQueryOptions,
   adminStatusQueryOptions,
   keysQueryOptions,
 } from '../lib/queries'
-import { Badge, Card, EmptyState, ErrorBox, Spinner, btnDanger, btnGhost, btnPrimary, fmtTime, inputCls } from '../components/ui'
+import {
+  Badge,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBox,
+  KeyValueSkeleton,
+  ListSkeleton,
+  PageHeader,
+  Skeleton,
+  btnDanger,
+  btnGhost,
+  btnPrimary,
+  fmtTime,
+  inputCls,
+} from '../components/ui'
 
 function is404(e: unknown): boolean {
   return (e as ApiError)?.status === 404
@@ -21,36 +35,11 @@ export function SettingsPage() {
   const qc = useQueryClient()
 
   const statusQ = useQuery(adminStatusQueryOptions())
-  const combosQ = useQuery(adminCombosQueryOptions())
   const modelsQ = useQuery(adminModelsQueryOptions())
   const keysQ = useQuery(keysQueryOptions())
 
-  const combos = normalizeCombos(combosQ.data ?? {})
   const adminModels = modelsQ.data ? normalizeList(modelsQ.data) : []
   const keys = keysQ.data ? normalizeList(keysQ.data) : []
-
-  // --- Combo form ---
-  const [comboName, setComboName] = useState('')
-  const [comboModels, setComboModels] = useState('')
-  const [comboMsg, setComboMsg] = useState<string | null>(null)
-  const createCombo = useMutation({
-    mutationFn: () => api.createCombo(comboName.trim(), comboModels.split('\n').map((s) => s.trim()).filter(Boolean)),
-    onSuccess: () => {
-      setComboMsg(`Combo "${comboName.trim()}" disimpan.`)
-      setComboName('')
-      setComboModels('')
-      void qc.invalidateQueries({ queryKey: ['admin-combos'] })
-    },
-    onError: (e) => setComboMsg(`Gagal menyimpan combo: ${(e as Error).message}`),
-  })
-  const deleteCombo = useMutation({
-    mutationFn: (name: string) => api.deleteCombo(name),
-    onSuccess: (_d, name) => {
-      setComboMsg(`Combo "${name}" dihapus.`)
-      void qc.invalidateQueries({ queryKey: ['admin-combos'] })
-    },
-    onError: (e) => setComboMsg(`Gagal menghapus combo: ${(e as Error).message}`),
-  })
 
   // --- Manajemen model (hide/unhide via /v1/admin/models) ---
   const [modelSearch, setModelSearch] = useState('')
@@ -71,6 +60,8 @@ export function SettingsPage() {
   const [keyBudget, setKeyBudget] = useState('')
   const [newKeyPlain, setNewKeyPlain] = useState<string | null>(null)
   const [keyMsg, setKeyMsg] = useState<string | null>(null)
+  // Dialog konfirmasi untuk aksi destruktif (bukan window.confirm).
+  const [pendingDelete, setPendingDelete] = useState<{ id: number; name: string } | null>(null)
   const createKey = useMutation({
     mutationFn: () => api.createKey(keyName.trim(), Number(keyBudget) || 0, 0),
     onSuccess: (d) => {
@@ -99,27 +90,27 @@ export function SettingsPage() {
     : []
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-muted">Status server, combo model, hidden model, dan API key tenant.</p>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        title="Settings"
+        description="Status server, visibilitas model, dan API key tenant."
+      />
 
       {/* Status server */}
-      <Card title="Status server" subtitle="Dari GET /v1/admin/status">
+      <Card title="Status server">
         {statusQ.isPending ? (
-          <Spinner />
+          <KeyValueSkeleton rows={6} cols={3} />
         ) : statusQ.isError ? (
           is404(statusQ.error) ? (
             <p className="text-sm text-muted">
-              Endpoint <span className="font-mono">GET /v1/admin/status</span> belum tersedia di
-              server ini (HTTP 404). Bagian ini akan aktif setelah backend menyediakan endpoint admin.
+              Status server belum bisa dimuat dari server ini (HTTP 404). Bagian ini
+              akan aktif setelah backend mendukungnya.
             </p>
           ) : (
             <ErrorBox error={statusQ.error} onRetry={() => statusQ.refetch()} />
           )
         ) : statusEntries.length === 0 ? (
-          <EmptyState title="Status kosong" hint="Server mengembalikan status kosong. Refresh halaman ini, atau periksa endpoint /v1/admin/status di server." />
+          <EmptyState title="Status kosong" hint="Server mengembalikan status kosong. Coba refresh halaman ini." />
         ) : (
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
             {statusEntries.map(([k, v]) => (
@@ -134,73 +125,17 @@ export function SettingsPage() {
         )}
       </Card>
 
-      {/* Combos */}
-      <Card title="Combo model" subtitle="Map nama combo ke daftar model (GET/POST/DELETE /v1/admin/combos)">
-        {combosQ.isPending ? (
-          <Spinner />
-        ) : combosQ.isError ? (
-          is404(combosQ.error) ? (
-            <p className="text-sm text-muted">
-              Endpoint <span className="font-mono">/v1/admin/combos</span> belum tersedia di server ini (HTTP 404).
-            </p>
-          ) : (
-            <ErrorBox error={combosQ.error} onRetry={() => combosQ.refetch()} />
-          )
-        ) : Object.keys(combos).length === 0 ? (
-          <EmptyState title="Belum ada combo" hint="Buat combo pertama di bawah." />
-        ) : (
-          <ul className="space-y-2">
-            {Object.entries(combos).map(([name, models]) => (
-              <li key={name} className="flex flex-wrap items-start justify-between gap-2 rounded-xl bg-surface px-3 py-2.5">
-                <div>
-                  <p className="font-mono text-sm font-medium">{name}</p>
-                  <p className="mt-0.5 font-mono text-xs text-muted break-all">{models.join(', ')}</p>
-                </div>
-                <button
-                  onClick={() => {
-                    if (window.confirm(`Hapus combo "${name}"?`)) deleteCombo.mutate(name)
-                  }}
-                  disabled={deleteCombo.isPending}
-                  className={btnDanger}
-                >
-                  Hapus
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <form
-          className="mt-4 space-y-3 border-t border-border pt-4"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (comboName.trim() && comboModels.trim()) createCombo.mutate()
-          }}
-        >
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm font-medium">
-              Nama combo
-              <input value={comboName} onChange={(e) => setComboName(e.target.value)} placeholder="mis. coding" className={`${inputCls} mt-1 font-mono`} />
-            </label>
-            <label className="block text-sm font-medium">
-              Model (satu per baris)
-              <textarea value={comboModels} onChange={(e) => setComboModels(e.target.value)} rows={3} placeholder="Satu model per baris, format provider/model" className={`${inputCls} mt-1 resize-y font-mono`} />
-            </label>
-          </div>
-          <button type="submit" disabled={createCombo.isPending || !comboName.trim() || !comboModels.trim()} className={btnPrimary}>
-            {createCombo.isPending ? 'Menyimpan…' : 'Simpan combo'}
-          </button>
-          {comboMsg && <p className="text-sm text-muted">{comboMsg}</p>}
-        </form>
-      </Card>
-
       {/* Manajemen model (hide/unhide) */}
-      <Card title="Manajemen model" subtitle="Sembunyikan / tampilkan model dari /v1/models (GET + POST /v1/admin/models, action hide/unhide)">
+      <Card title="Manajemen model" subtitle="Sembunyikan atau tampilkan model di katalog">
         {modelsQ.isPending ? (
-          <Spinner />
+          <div className="space-y-3">
+            <Skeleton className="h-9 max-w-xs" />
+            <ListSkeleton rows={5} />
+          </div>
         ) : modelsQ.isError ? (
           is404(modelsQ.error) ? (
             <p className="text-sm text-muted">
-              Endpoint <span className="font-mono">/v1/admin/models</span> belum tersedia di server ini (HTTP 404).
+              Manajemen model belum bisa dimuat dari server ini (HTTP 404).
             </p>
           ) : (
             <ErrorBox error={modelsQ.error} onRetry={() => modelsQ.refetch()} />
@@ -219,10 +154,10 @@ export function SettingsPage() {
               {adminModels
                 .filter((m) => m.id.toLowerCase().includes(modelSearch.toLowerCase()))
                 .map((m) => (
-                  <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2.5">
+                  <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg px-3 py-2.5">
                     <div className="min-w-0">
-                      <p className="font-mono text-sm break-all">{m.id}</p>
-                      <p className="mt-0.5 text-xs text-muted">
+                      <p className="font-mono text-[12.5px] break-all">{m.id}</p>
+                      <p className="mt-0.5 text-[11.5px] text-muted">
                         {m.hidden ? (
                           <Badge tone="warning">tersembunyi</Badge>
                         ) : (
@@ -250,9 +185,9 @@ export function SettingsPage() {
       </Card>
 
       {/* Tenant keys */}
-      <Card title="API key tenant" subtitle="Manajemen /v1/keys — hanya bila keys-db aktif di server">
+      <Card title="API key tenant" subtitle="Hanya aktif bila keys-db dinyalakan di server">
         {keysQ.isPending ? (
-          <Spinner />
+          <ListSkeleton rows={3} />
         ) : keysQ.isError ? (
           isDisabled(keysQ.error) ? (
             <p className="text-sm text-muted">
@@ -269,12 +204,12 @@ export function SettingsPage() {
             ) : (
               <ul className="space-y-2">
                 {keys.map((k) => (
-                  <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2.5">
-                    <div className="text-sm">
+                  <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg px-3 py-2.5">
+                    <div className="text-[13px]">
                       <span className="font-medium">{k.name}</span>{' '}
-                      <span className="font-mono text-xs text-muted">{k.prefix}…</span>{' '}
+                      <span className="font-mono text-[11.5px] text-muted">{k.prefix}…</span>{' '}
                       {k.revoked_at ? <Badge tone="warning">revoked</Badge> : <Badge tone="success">aktif</Badge>}
-                      <p className="mt-0.5 text-xs text-muted">
+                      <p className="mt-0.5 text-[11.5px] text-muted">
                         Dibuat {fmtTime(k.created_at)}, budget ${k.budget_usd}, limit {k.limit_token || '—'} token
                       </p>
                     </div>
@@ -285,9 +220,7 @@ export function SettingsPage() {
                         </button>
                       )}
                       <button
-                        onClick={() => {
-                          if (window.confirm(`Hapus key "${k.name}"?`)) deleteKey.mutate(k.id)
-                        }}
+                        onClick={() => setPendingDelete({ id: k.id, name: k.name })}
                         disabled={deleteKey.isPending}
                         className={btnDanger}
                       >
@@ -328,6 +261,18 @@ export function SettingsPage() {
           </>
         )}
       </Card>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={`Hapus key "${pendingDelete?.name ?? ''}"?`}
+        description="Key tenant akan langsung tidak bisa dipakai. Tindakan ini tidak bisa dibatalkan."
+        busy={deleteKey.isPending}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete) deleteKey.mutate(pendingDelete.id)
+          setPendingDelete(null)
+        }}
+      />
     </div>
   )
 }

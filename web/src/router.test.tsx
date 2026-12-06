@@ -14,7 +14,8 @@ describe('router (smoke)', () => {
     })
     // Router memakai basepath /admin (panel disajikan di /admin/), jadi
     // histori test harus mulai dari sana — di '/' router tidak cocok.
-    window.history.pushState({}, '', '/admin/')
+    // Search param di URL tidak boleh mematikan status aktif Dashboard.
+    window.history.pushState({}, '', '/admin/?range=24h')
     await router.load()
     render(
       <QueryClientProvider client={queryClient}>
@@ -22,9 +23,12 @@ describe('router (smoke)', () => {
       </QueryClientProvider>,
     )
 
-    for (const label of ['Dashboard', 'Providers', 'Models', 'Playground', 'Logs', 'Settings']) {
+    for (const label of ['Dashboard', 'Providers', 'Combo', 'Logs', 'Settings']) {
       expect(screen.getByRole('link', { name: label })).toBeTruthy()
     }
+    expect(
+      screen.getByRole('link', { name: 'Dashboard' }).getAttribute('data-status'),
+    ).toBe('active')
     expect(
       (await screen.findByRole('heading', { name: 'Dashboard' })).textContent,
     ).toBe('Dashboard')

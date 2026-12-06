@@ -2,16 +2,34 @@
 // kebenaran untuk query key, queryFn, staleTime, dan gcTime — halaman
 // memakai opsi yang sama, jadi cache ['models'] dipakai bersama
 // Dashboard/Models/Playground/Logs tanpa duplikasi definisi.
-import { queryOptions } from '@tanstack/react-query'
+import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { api } from './api'
 
 export type UsageRange = '24h' | '7d' | '30d'
 
-export function usageRangeStart(range: UsageRange): string {
+/**
+ * Awal rentang sebagai ISO. Rentang 'all' sengaja mengembalikan string kosong
+ * (tanpa batas awal) — dipakai halaman detail provider untuk menjawab
+ * "kapan provider ini terakhir dipakai" tanpa terpotong 30 hari.
+ */
+export function usageRangeStart(range: UsageRange | 'all'): string {
+  if (range === 'all') return ''
   const d = new Date()
   d.setDate(d.getDate() - (range === '24h' ? 1 : range === '7d' ? 7 : 30))
   return d.toISOString()
 }
+
+/**
+ * Pemakaian satu provider tanpa batas waktu: totals (untuk tahu pemakaian
+ * terakhir) dan satu baris per hari (untuk grafik "Semua").
+ */
+export const usageAllTimeQueryOptions = (provider: string) =>
+  queryOptions({
+    queryKey: ['usage-all-time', provider],
+    queryFn: () => api.usage({ group_by: 'day', provider }),
+    staleTime: 5 * 60_000,
+    enabled: provider !== '',
+  })
 
 export const probeQueryOptions = () =>
   queryOptions({
@@ -43,14 +61,41 @@ export const usageQueryOptions = (range: UsageRange) =>
   queryOptions({
     queryKey: ['usage', range],
     queryFn: () => api.usage({ start: usageRangeStart(range) }),
+    // Ganti rentang tidak boleh mengosongkan layar: tampilkan data rentang
+    // sebelumnya sampai data baru tiba (tanpa skeleton berkedip).
+    placeholderData: keepPreviousData,
     staleTime: 60_000,
   })
 
-export const usageByProviderQueryOptions = (range: UsageRange) =>
+export const usageByProviderQueryOptions = (range: UsageRange | 'all') =>
   queryOptions({
     queryKey: ['usage-by-provider', range],
     queryFn: () => api.usage({ start: usageRangeStart(range), group_by: 'provider' }),
+    placeholderData: keepPreviousData,
     staleTime: 60_000,
+  })
+
+export const usageByModelQueryOptions = (range: UsageRange) =>
+  queryOptions({
+    queryKey: ['usage-by-model', range],
+    queryFn: () => api.usage({ start: usageRangeStart(range), group_by: 'model' }),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+  })
+
+/**
+ * Pemakaian per hari untuk satu provider: /v1/usage?group_by=day&provider=...
+ * Satu baris per hari ("YYYY-MM-DD"), urut dari backend. Halaman detail
+ * provider memakai ini untuk grafik request/token yang mengikuti rentang.
+ */
+export const usageDailyQueryOptions = (provider: string, range: UsageRange | 'all') =>
+  queryOptions({
+    queryKey: ['usage-daily', provider, range],
+    queryFn: () =>
+      api.usage({ start: usageRangeStart(range), group_by: 'day', provider }),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    enabled: provider !== '',
   })
 
 export const compressionQueryOptions = () =>
