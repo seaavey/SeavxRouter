@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -349,6 +350,34 @@ func TestAdminCombosConcurrentWrites(t *testing.T) {
 			t.Fatalf("combos file missing %q: %s", name, data)
 		}
 	}
+
+	// Parallel PATCH updates of distinct combos must all land: without
+	// serialization each handler reads the same file content and the last
+	// save wins, dropping the others' member lists.
+	names := comboNames(t, h)
+	errs = make([]error, len(names))
+	for i, name := range names {
+		wg.Add(1)
+		go func(i int, name string) {
+			defer wg.Done()
+			body := fmt.Sprintf(`{"models":["p%02d"]}`, i)
+			if rec := doRequest(h, "PATCH", "/v1/admin/combos/"+name, "admin", body); rec.Code != http.StatusOK {
+				errs[i] = fmt.Errorf("patch %s status = %d body %s", name, rec.Code, rec.Body.String())
+			}
+		}(i, name)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	gotModels := comboModels(t, h)
+	for i, name := range names {
+		if want := []string{fmt.Sprintf("p%02d", i)}; !slices.Equal(gotModels[name], want) {
+			t.Fatalf("after parallel PATCH, combo %q models = %v, want %v", name, gotModels[name], want)
+		}
+	}
 }
 
 // comboNames lists combo names via GET /v1/admin/combos.
@@ -369,6 +398,27 @@ func comboNames(t *testing.T, h http.Handler) []string {
 		names = append(names, c.Name)
 	}
 	return names
+}
+
+// comboModels lists combo member lists via GET /v1/admin/combos.
+func comboModels(t *testing.T, h http.Handler) map[string][]string {
+	t.Helper()
+	rec := doRequest(h, "GET", "/v1/admin/combos", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Data []struct {
+			Name   string   `json:"name"`
+			Models []string `json:"models"`
+		} `json:"data"`
+	}
+	decodeBody(t, rec, &list)
+	out := make(map[string][]string, len(list.Data))
+	for _, c := range list.Data {
+		out[c.Name] = c.Models
+	}
+	return out
 }
 
 func equalNames(got []string, want map[string]bool) bool {

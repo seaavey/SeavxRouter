@@ -395,6 +395,11 @@ func (s *Server) handleAdminUpdateCombo(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	// See handleAdminCreateCombo: the load-modify-save-reload cycle must
+	// be serialized, or two concurrent updates can both read the same file
+	// content and the second save silently drops the first.
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
 	entries, status, errMsg := s.loadCombos()
 	if status != 0 {
 		writeError(w, &apiError{status, errMsg, "server_error", "combos_unavailable"})
