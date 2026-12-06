@@ -79,8 +79,9 @@ tests in `internal/completions` and `internal/providers`).
    `README.md`.
 5. Add tests with a mock upstream covering catalog fetch, chat, streaming, and
    usage reporting.
-6. Confirm the credential type in `internal/auth/bearerOnlyProviders` if the
-   credential never refreshes.
+6. Confirm the credential type: add refreshable providers to
+   `refreshTokenProviders` in `internal/auth/auth.go`; bearer-only API keys
+   need no entry.
 
 ## Commit messages
 
