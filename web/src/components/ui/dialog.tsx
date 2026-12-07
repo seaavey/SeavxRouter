@@ -19,6 +19,11 @@ type DialogSize = keyof typeof MAX_W;
 const DRAG_CLOSE_THRESHOLD = 96;
 const LG_QUERY = "(min-width: 1024px)";
 
+// Stack of currently open dialogs, in mount order. When dialogs nest (for
+// example a catalog dialog over the combo dialog), only the topmost one
+// reacts to Escape/Tab; the dialog below stays inert until the top closes.
+const dialogStack: object[] = [];
+
 interface ResponsiveDialogProps {
   open: boolean;
   /** Text title; ignored when `labelledBy` is set. */
@@ -69,6 +74,16 @@ export default function ResponsiveDialog({
   // The latest offset lives in the ref so endDrag never reads stale state.
   const onPointerDown = useCallback((e: PointerEvent<HTMLDivElement>) => {
     if (window.matchMedia(LG_QUERY).matches) return;
+    // Interactive elements inside the header (the close button) must keep
+    // their click: capturing the pointer here would retarget the tap to
+    // this wrapper and the button would never fire on touch devices.
+    if (
+      (e.target as HTMLElement).closest(
+        'button, a[href], input, select, textarea, [role="button"]',
+      )
+    ) {
+      return;
+    }
     const scroller = (e.target as HTMLElement).closest<HTMLElement>("[data-dialog-scroll]");
     if (scroller && scroller.scrollTop > 0) return;
     dragRef.current = { startY: e.clientY, dy: 0 };
@@ -93,6 +108,8 @@ export default function ResponsiveDialog({
   // Scroll lock, initial focus, Escape/Tab handling while open.
   useEffect(() => {
     if (!open) return;
+    const token: object = {};
+    dialogStack.push(token);
     const panel = panelRef.current;
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const { overflow, paddingRight } = document.body.style;
@@ -105,6 +122,7 @@ export default function ResponsiveDialog({
       panel)?.focus();
 
     const onKey = (e: KeyboardEvent) => {
+      if (dialogStack[dialogStack.length - 1] !== token) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         onCloseRef.current();
@@ -131,6 +149,8 @@ export default function ResponsiveDialog({
     };
     document.addEventListener("keydown", onKey);
     return () => {
+      const stackIndex = dialogStack.indexOf(token);
+      if (stackIndex >= 0) dialogStack.splice(stackIndex, 1);
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
       document.body.style.paddingRight = paddingRight;

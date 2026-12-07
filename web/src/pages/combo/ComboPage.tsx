@@ -4,12 +4,12 @@ import { Plus } from "lucide-react";
 import { api, normalizeCombos, type ApiError } from "@/lib/api";
 import moveMember from "@/lib/combos";
 import { adminCombosQueryOptions, modelsQueryOptions } from "@/lib/queries";
+import useSonner from "@/hooks/useSonner";
 import {
   Button,
   Card,
   EmptyState,
   ErrorBox,
-  PageHeader,
   ResponsiveDialog,
   SearchInput,
 } from "@/components/ui";
@@ -18,12 +18,14 @@ import { ComboDialog } from "@/components/dialogs";
 import ComboRow from "./ComboRow";
 
 /**
- * Manajemen combo model: daftar combo beserta anggotanya, urutan anggota
- * sebagai prioritas fallback (ditahan lokal sampai "Simpan urutan"), serta
- * buat/edit/hapus.
+ * Combo management: a collapsed, scan-friendly list. Each combo expands
+ * inline to reorder its members (that order is the fallback priority);
+ * reordering edits a local draft until "Simpan urutan" sends the whole
+ * member list at once. Create/edit/delete go through ComboDialog.
  */
 export default function ComboPage() {
   const qc = useQueryClient();
+  const { toast } = useSonner();
   const combosQ = useQuery(adminCombosQueryOptions());
   const modelsQ = useQuery(modelsQueryOptions());
 
@@ -48,14 +50,41 @@ export default function ComboPage() {
     );
   }, [names, combos, search]);
 
-  // Urutan lokal per combo: panah naik/turun mengisi draft, tombol Simpan
-  // mengirim seluruh daftar anggota sekaligus (urutan = prioritas fallback).
+  // All combos start collapsed. Typing a search expands the combos whose
+  // members match, so it is visible why they are in the results; clearing
+  // the search collapses everything back to the default.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const handleSearchChange = (value: string) => {
+    setSearch(value);
+    const q = value.trim().toLowerCase();
+    setExpanded(
+      q
+        ? new Set(
+            names.filter((name) =>
+              (combos[name] ?? []).some((m) => m.toLowerCase().includes(q)),
+            ),
+          )
+        : new Set(),
+    );
+  };
+  const toggleExpanded = (name: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) {
+        next.delete(name);
+      } else {
+        next.add(name);
+      }
+      return next;
+    });
+
+  // Local draft order per combo: arrows/drag fill the draft, and Save
+  // sends the whole member list at once (order = fallback priority).
   const [drafts, setDrafts] = useState<Record<string, string[]>>({});
   const [dialog, setDialog] = useState<
     { mode: "create" } | { mode: "edit"; name: string } | null
   >(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
 
   const clearDraft = (name: string) =>
     setDrafts((d) => {
@@ -69,23 +98,31 @@ export default function ComboPage() {
     mutationFn: (v: { name: string; models: string[] }) =>
       api.updateCombo(v.name, { models: v.models }),
     onSuccess: (_d, v) => {
-      // Draft sengaja tidak langsung dihapus: list menunggu data baru dari
-      // server, jadi urutan yang baru disimpan tetap tampil sampai refetch
-      // selesai (dirty hilang sendiri saat draft === data server).
+      // Keep the draft until the refetch lands: the list keeps showing
+      // the just-saved order, and the dirty flag clears on its own once
+      // the draft matches the fresh server data.
       void qc.invalidateQueries({ queryKey: ["admin-combos"] });
-      setMsg(`Urutan prioritas "${v.name}" disimpan.`);
+      toast.success(`Urutan prioritas "${v.name}" disimpan.`);
     },
-    onError: (e) => setMsg(`Gagal menyimpan urutan: ${(e as Error).message}`),
+    onError: (e) =>
+      toast.error(`Gagal menyimpan urutan: ${(e as Error).message}`),
   });
 
   const removeCombo = useMutation({
     mutationFn: (name: string) => api.deleteCombo(name),
     onSuccess: (_d, name) => {
       clearDraft(name);
+      setExpanded((prev) => {
+        if (!prev.has(name)) return prev;
+        const next = new Set(prev);
+        next.delete(name);
+        return next;
+      });
       void qc.invalidateQueries({ queryKey: ["admin-combos"] });
-      setMsg(`Combo "${name}" dihapus.`);
+      toast.success(`Combo "${name}" dihapus.`);
     },
-    onError: (e) => setMsg(`Gagal menghapus combo: ${(e as Error).message}`),
+    onError: (e) =>
+      toast.error(`Gagal menghapus combo: ${(e as Error).message}`),
   });
 
   const move = (name: string, index: number, delta: -1 | 1) => {
@@ -96,43 +133,44 @@ export default function ComboPage() {
     });
   };
 
+  const reorder = (name: string, nextOrder: string[]) => {
+    setDrafts((d) => {
+      const current = d[name] ?? combos[name] ?? [];
+      const unchanged =
+        nextOrder.length === current.length &&
+        nextOrder.every((m, i) => m === current[i]);
+      return unchanged ? d : { ...d, [name]: nextOrder };
+    });
+  };
+
   const combosUnavailable =
     combosQ.isError && [404, 503].includes((combosQ.error as ApiError)?.status ?? 0);
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Combo"
-        description="Gabungkan beberapa model ke satu nama; urutan anggota menentukan prioritas fallback."
-        actions={
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="text-[17px] font-semibold tracking-tight text-ink">
+          Combo
+        </h1>
+        <span className="text-[12px] text-faint tabular-nums">
+          {names.length} combo
+        </span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <SearchInput
+            value={search}
+            onChange={handleSearchChange}
+            placeholder="Cari combo atau model…"
+            ariaLabel="Cari combo"
+            className="w-56 max-w-full"
+          />
           <Button onClick={() => setDialog({ mode: "create" })}>
             <Plus size={14} aria-hidden="true" />
             Buat combo
           </Button>
-        }
-      />
-
-      {msg && (
-        <p className="rounded-lg border border-border bg-surface px-3 py-2 text-[12.5px] text-muted">
-          {msg}
-        </p>
-      )}
-
-      <Card
-        title="Daftar combo"
-        subtitle={`${names.length} combo terdaftar`}
-        bodyClassName="!px-0 !py-0"
-      >
-        <div className="border-b border-border px-4 py-2.5">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="Cari combo atau model…"
-            ariaLabel="Cari combo"
-            className="max-w-sm"
-          />
         </div>
+      </div>
 
+      <Card bodyClassName="!px-0 !py-0">
         {combosQ.isPending ? (
           <div className="px-4 py-3">
             <ListSkeleton rows={4} />
@@ -176,11 +214,13 @@ export default function ComboPage() {
                 <ComboRow
                   key={name}
                   name={name}
-                  memberCount={serverModels.length}
                   order={order}
                   dirty={dirty}
                   saving={savingThis}
+                  expanded={expanded.has(name)}
+                  onToggle={() => toggleExpanded(name)}
                   onMove={(i, delta) => move(name, i, delta)}
+                  onReorder={(nextOrder) => reorder(name, nextOrder)}
                   onSave={() => saveOrder.mutate({ name, models: order })}
                   onDiscard={() => clearDraft(name)}
                   onEdit={() => setDialog({ mode: "edit", name })}
@@ -205,7 +245,7 @@ export default function ComboPage() {
           onSaved={(message, oldName) => {
             if (oldName) clearDraft(oldName);
             void qc.invalidateQueries({ queryKey: ["admin-combos"] });
-            setMsg(message);
+            toast.success(message);
           }}
         />
       )}

@@ -1,108 +1,206 @@
-import { ArrowDown, ArrowUp, Pencil, RotateCcw, Trash2 } from "lucide-react";
-import { Badge, Button } from "@/components/ui";
+import { useId, useMemo } from "react";
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { ChevronRight, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import cn from "@/lib/cn";
+import { Button } from "@/components/ui";
+import SortableMemberRow from "./SortableMemberRow";
+
+// Member models may repeat, so the sortable id embeds the position to
+// stay unique within one combo.
+function memberId(index: number, model: string): string {
+  return `${index}:${model}`;
+}
 
 /**
- * Satu baris daftar combo: identitas, tombol edit/hapus, daftar anggota
- * (urutan = prioritas fallback), dan aksi simpan/batal saat urutan diubah.
+ * One combo in the list. Collapsed by default: a single scan-friendly
+ * row with a short member preview. Expanded, it shows the member order
+ * (fallback priority) which can be reordered by dragging the grip
+ * handle; changes stay a local draft until explicitly saved.
  */
 export default function ComboRow({
   name,
-  memberCount,
   order,
   dirty,
   saving,
+  expanded,
+  onToggle,
   onMove,
+  onReorder,
   onSave,
   onDiscard,
   onEdit,
   onDelete,
 }: {
   name: string;
-  /** Jumlah anggota versi server (untuk badge; draft bisa berbeda urutan). */
-  memberCount: number;
   order: string[];
   dirty: boolean;
   saving: boolean;
+  expanded: boolean;
+  onToggle: () => void;
   onMove: (index: number, delta: -1 | 1) => void;
+  onReorder: (nextOrder: string[]) => void;
   onSave: () => void;
   onDiscard: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const contextId = useId().replace(/:/g, "");
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
+  const sortableIds = useMemo(
+    () => order.map((model, index) => memberId(index, model)),
+    [order],
+  );
+
+  const previewExtra = order.length - 2;
+  const preview =
+    order.length === 0
+      ? "belum ada model"
+      : [
+          order.slice(0, 2).join(" → "),
+          ...(previewExtra > 0 ? [`+${previewExtra} lagi`] : []),
+        ].join(" · ");
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id || saving) return;
+    const oldIndex = sortableIds.indexOf(String(active.id));
+    const newIndex = sortableIds.indexOf(String(over.id));
+    if (oldIndex < 0 || newIndex < 0) return;
+    onReorder(arrayMove(order, oldIndex, newIndex));
+  };
+
   return (
-    <li className="px-4 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="font-mono text-[13px] font-medium text-ink">{name}</p>
-            <Badge>{memberCount} model</Badge>
-            {dirty && <Badge tone="warning">urutan belum disimpan</Badge>}
-          </div>
-          <p className="text-[11px] text-faint">combo/{name}</p>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <Button variant="ghost" onClick={onEdit}>
-            <Pencil size={12} aria-hidden="true" />
-            Edit
+    <li className="px-4 py-2.5">
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          aria-label={`${expanded ? "Tutup" : "Buka"} combo ${name}`}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+        >
+          <ChevronRight
+            size={14}
+            aria-hidden="true"
+            className={cn(
+              "shrink-0 text-faint transition-transform motion-reduce:transition-none",
+              expanded && "rotate-90",
+            )}
+          />
+          <span className="shrink-0 font-mono text-[13px] font-medium text-ink">
+            {name}
+          </span>
+          <span className="shrink-0 text-[11px] text-faint tabular-nums">
+            {order.length} model
+          </span>
+          {dirty && (
+            <span className="shrink-0 text-[11px] text-warning">
+              urutan belum disimpan
+            </span>
+          )}
+          <span
+            className="hidden min-w-0 flex-1 truncate font-mono text-[11.5px] text-faint lg:block"
+            title={order.join(" → ")}
+          >
+            {preview}
+          </span>
+        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            variant="icon"
+            size="sm"
+            onClick={onEdit}
+            aria-label={`Edit combo ${name}`}
+            title="Edit"
+            className="border-transparent bg-transparent text-faint hover:bg-surface-2 hover:text-ink"
+          >
+            <Pencil size={13} aria-hidden="true" />
           </Button>
-          <Button variant="danger" onClick={onDelete}>
-            <Trash2 size={12} aria-hidden="true" />
-            Hapus
+          <Button
+            variant="icon"
+            size="sm"
+            onClick={onDelete}
+            aria-label={`Hapus combo ${name}`}
+            title="Hapus"
+            className="border-transparent bg-transparent text-faint hover:bg-danger-soft hover:text-danger"
+          >
+            <Trash2 size={13} aria-hidden="true" />
           </Button>
         </div>
       </div>
 
-      <ol className="mt-2 space-y-1">
-        {order.map((m, i) => (
-          <li
-            key={`${m}-${i}`}
-            className="flex items-center gap-2 rounded-md border border-border bg-bg px-2 py-1"
-          >
-            <span className="w-5 shrink-0 text-right text-[11px] text-faint tabular-nums">
-              {i + 1}
-            </span>
-            <span
-              className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink"
-              title={m}
+      {expanded && (
+        <div className="mt-1.5 ml-7">
+          <p className="mb-1 text-[11px] text-faint">
+            Urutan = prioritas fallback
+          </p>
+          {order.length === 0 ? (
+            <p className="text-[12px] text-faint">Belum ada anggota.</p>
+          ) : (
+            <DndContext
+              id={contextId}
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragEnd={handleDragEnd}
             >
-              {m}
-            </span>
-            {i === 0 && order.length > 1 && (
-              <span className="hidden shrink-0 text-[10.5px] text-faint sm:inline">
-                prioritas utama
-              </span>
-            )}
-            <Button
-              variant="icon"
-              onClick={() => onMove(i, -1)}
-              disabled={i === 0 || saving}
-              aria-label={`Naikkan prioritas ${m}`}
-              title="Naikkan prioritas"
-            >
-              <ArrowUp size={12} aria-hidden="true" />
-            </Button>
-            <Button
-              variant="icon"
-              onClick={() => onMove(i, 1)}
-              disabled={i === order.length - 1 || saving}
-              aria-label={`Turunkan prioritas ${m}`}
-              title="Turunkan prioritas"
-            >
-              <ArrowDown size={12} aria-hidden="true" />
-            </Button>
-          </li>
-        ))}
-      </ol>
+              <SortableContext
+                items={sortableIds}
+                strategy={verticalListSortingStrategy}
+              >
+                <ol>
+                  {order.map((model, index) => (
+                    <SortableMemberRow
+                      key={sortableIds[index]}
+                      id={sortableIds[index]}
+                      model={model}
+                      index={index}
+                      total={order.length}
+                      saving={saving}
+                      onMove={onMove}
+                    />
+                  ))}
+                </ol>
+              </SortableContext>
+            </DndContext>
+          )}
 
-      {dirty && (
-        <div className="mt-2 flex items-center gap-2">
-          <Button onClick={onSave} disabled={saving}>
-            {saving ? "Menyimpan…" : "Simpan urutan"}
-          </Button>
-          <Button variant="ghost" onClick={onDiscard} disabled={saving}>
-            <RotateCcw size={12} aria-hidden="true" />
-            Batal
-          </Button>
+          {dirty && (
+            <div className="mt-2 flex items-center gap-2">
+              <Button size="sm" onClick={onSave} disabled={saving}>
+                {saving ? "Menyimpan…" : "Simpan urutan"}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onDiscard}
+                disabled={saving}
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                Batal
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </li>

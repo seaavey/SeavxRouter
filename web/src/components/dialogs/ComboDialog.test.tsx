@@ -1,0 +1,57 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ThemeProvider } from '@/contexts/ThemeProvider'
+import { SonnerProvider } from '@/contexts/SonnerProvider'
+import ComboDialog from './ComboDialog'
+import type { ModelItem } from '@/lib/api'
+
+afterEach(() => cleanup())
+
+const catalog: ModelItem[] = [
+  { id: 'a/one', object: 'model', created: 0, owned_by: 'antigravity' },
+  { id: 'codex/gpt-5', object: 'model', created: 0, owned_by: 'codex' },
+]
+
+function renderComboDialog() {
+  const onClose = vi.fn()
+  const onSaved = vi.fn()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ThemeProvider>
+        <SonnerProvider>
+          <ComboDialog
+            initial={{ name: 'coding', models: ['a/one'] }}
+            models={catalog}
+            onClose={onClose}
+            onSaved={onSaved}
+          />
+        </SonnerProvider>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  )
+  fireEvent.click(screen.getByText('Pilih dari katalog'))
+  return { onClose, onSaved }
+}
+
+describe('ComboDialog catalog dialog', () => {
+  it('adds confirmed catalog models as chips in the combo dialog', () => {
+    renderComboDialog()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'codex/gpt-5' }))
+    fireEvent.click(screen.getByText('Tambah 1 model'))
+
+    expect(screen.getByText('codex/gpt-5')).toBeTruthy()
+    expect(screen.queryByText('Pilih model')).toBeNull()
+  })
+
+  it('closes only the catalog dialog on Escape', () => {
+    const { onClose } = renderComboDialog()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    expect(screen.queryByText('Pilih model')).toBeNull()
+    expect(screen.getByText('Edit combo coding')).toBeTruthy()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+})
