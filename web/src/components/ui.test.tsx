@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { ApiError } from '../lib/api'
-import { AnimatedNumber, Badge, EmptyState, ErrorBox, Spinner, fmtBytes, fmtCostLocal, fmtDuration, fmtNum, fmtUsd } from './ui'
+import { AnimatedNumber, Badge, EmptyState, ErrorBox, SearchInput, Spinner, StatusPill, fmtBytes, fmtCostLocal, fmtDuration, fmtNum, fmtUsd, statusTone } from './ui'
 
 describe('format helpers', () => {
   it('fmtNum memakai pemisah ribuan id-ID dan — untuk kosong', () => {
@@ -75,5 +75,36 @@ describe('komponen ui (smoke)', () => {
   it('Spinner memberi tahu apa yang dimuat', () => {
     render(<Spinner label="Memuat model…" />)
     expect(screen.getByRole('status').textContent).toContain('Memuat model…')
+  })
+
+  it('statusTone memetakan kelas kode HTTP', () => {
+    expect(statusTone(200)).toBe('success')
+    expect(statusTone(302)).toBe('neutral')
+    expect(statusTone(429)).toBe('warning')
+    expect(statusTone(503)).toBe('danger')
+  })
+
+  it('StatusPill menampilkan kode status dan — untuk nilai kosong', () => {
+    const { rerender } = render(<StatusPill status={503} />)
+    expect(screen.getByText('503').textContent).toBe('503')
+    rerender(<StatusPill status={0} />)
+    expect(screen.getByText('—').textContent).toBe('—')
+  })
+
+  it('SearchInput meneruskan ketikan sebagai string', () => {
+    let typed = ''
+    render(
+      <SearchInput
+        value=""
+        onChange={(v) => {
+          typed = v
+        }}
+        ariaLabel="Cari combo"
+        placeholder="Cari combo…"
+      />,
+    )
+    const input = screen.getByLabelText('Cari combo')
+    fireEvent.change(input, { target: { value: 'gpt' } })
+    expect(typed).toBe('gpt')
   })
 })

@@ -40,6 +40,7 @@ const NAV_GROUPS: {
 ]
 
 const THEME_STORAGE = 'seavx-theme'
+const GITHUB_URL = 'https://github.com/seaavey/SeavxRouter'
 
 export function useDarkMode(): [boolean, () => void] {
   const [dark, setDark] = useState(
@@ -133,10 +134,19 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
 
   const sidebarFooter = (
     <div className="border-t border-border px-3 py-3 text-[11px] text-faint">
-      <p>
+      <a
+        href={GITHUB_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        title="SeavxRouter di GitHub (buka tab baru)"
+        aria-label="SeavxRouter di GitHub (buka tab baru)"
+        className="rounded-sm hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+      >
         SeavxRouter{' '}
-        <span className="font-mono text-muted">{version ? `v${version.replace(/^v/, '')}` : '—'}</span>
-      </p>
+        <span className="font-mono text-muted">
+          {version ? `v${version.replace(/^v/, '')}` : '—'}
+        </span>
+      </a>
     </div>
   )
 

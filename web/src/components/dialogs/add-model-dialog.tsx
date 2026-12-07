@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ApiError, api } from '../lib/api'
-import { ResponsiveDialog, btnDanger, btnGhost, btnPrimary, inputCls } from './ui'
+import { ApiError, api } from '../../lib/api'
+import { ResponsiveDialog, btnDanger, btnGhost, btnPrimary, inputCls } from '../ui'
 
 /**
  * Dialog tambah model custom untuk satu provider: ID yang dimasukkan adalah
@@ -80,7 +80,7 @@ export function AddModelDialog({
     <ResponsiveDialog
       open={open}
       onClose={close}
-      title={resultId ? 'Model Custom Ditambahkan' : 'Add Custom Model'}
+      title={resultId ? 'Model Custom Ditambahkan' : 'Tambah Model Custom'}
       description={
         resultId
           ? 'Model langsung masuk katalog dan tabel Models, tanpa restart server.'
@@ -103,7 +103,7 @@ export function AddModelDialog({
               className={btnPrimary}
               disabled={busy}
             >
-              {busy ? 'Menambahkan…' : 'Add Custom Model'}
+              {busy ? 'Menambahkan…' : 'Tambah Model'}
             </button>
           </>
         )

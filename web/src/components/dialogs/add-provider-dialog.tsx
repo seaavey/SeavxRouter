@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ApiError, apiFetch } from '../lib/api'
-import { ResponsiveDialog, btnDanger, btnGhost, btnPrimary, inputCls } from './ui'
+import { ApiError, apiFetch } from '../../lib/api'
+import { ResponsiveDialog, btnDanger, btnGhost, btnPrimary, inputCls } from '../ui'
 
 export interface CustomProviderInput {
   name: string

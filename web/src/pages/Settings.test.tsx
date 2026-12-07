@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { SettingsPage } from './Settings'
+import { SettingsPage } from './settings'
 
 const keyRow = {
   id: 1,

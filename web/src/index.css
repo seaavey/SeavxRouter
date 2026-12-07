@@ -1,15 +1,15 @@
-@import 'tailwindcss';
+@import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
  * SeavxRouter admin design system.
  * Netral, rapat, dan tenang: abu netral untuk permukaan, biru tunggal untuk
- * aksi. Semua komponen memakai token ini (lihat components/ui.tsx).
+ * aksi. Semua komponen memakai token ini (lihat components/ui/).
  */
 @theme {
-  --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, 'SFMono-Regular', monospace;
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", monospace;
 
   --color-bg: #fafafa;
   --color-surface: #ffffff;
@@ -28,6 +28,64 @@
   --color-warning-soft: #fffbeb;
   --color-danger: #b91c1c;
   --color-danger-soft: #fef2f2;
+
+  /* Animasi masuk dialog (overlay/modal/drawer) dan dock aksi massal.
+   * Dipakai sebagai utility animate-*; dimatikan per komponen lewat
+   * motion-reduce:animate-none. Hanya transform/opacity. */
+  --animate-overlay-in: overlay-in 160ms ease-out;
+  --animate-modal-in: modal-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-drawer-in: drawer-in 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-dock-in: dock-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-dock-out: dock-out 160ms ease-in forwards;
+
+  @keyframes overlay-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes modal-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96) translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
+  @keyframes drawer-in {
+    from {
+      opacity: 0;
+      transform: translateY(100%);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @keyframes dock-in {
+    from {
+      opacity: 0;
+      transform: translateY(12px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  @keyframes dock-out {
+    from {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(8px) scale(0.97);
+    }
+  }
 }
 
 .dark {
@@ -58,7 +116,7 @@ body {
   background: var(--color-bg);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-feature-settings: 'cv11', 'ss01';
+  font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -67,17 +125,11 @@ body {
   background: var(--color-accent-soft);
 }
 
-/*
- * Tailwind v4 mengikuti default browser: tombol tidak lagi memakai cursor
- * pointer. Kembalikan untuk semua kontrol yang bisa diklik; tombol disabled
- * tetap memakai cursor default agar tidak terkesan bisa ditekan.
- */
 button:not(:disabled),
-[role='button']:not([aria-disabled='true']) {
+[role="button"]:not([aria-disabled="true"]) {
   cursor: pointer;
 }
 
-/* Scrollbar tipis, netral */
 *::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -90,149 +142,6 @@ button:not(:disabled),
   background: var(--color-border-strong);
 }
 
-/* Fokus keyboard selalu terlihat tanpa mengganggu layout mouse. */
 :focus-visible {
   outline: none;
-}
-
-/*
- * Dialog responsif (ResponsiveDialog):
- * - Modal (>= lg): fade + scale dari tengah.
- * - Drawer (< lg): slide-up dari bawah.
- * Hanya transform/opacity (compositor-friendly). Dimatikan saat reduced-motion.
- */
-@keyframes svx-overlay-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes svx-modal-in {
-  from { opacity: 0; transform: scale(0.96) translateY(8px); }
-  to { opacity: 1; transform: scale(1) translateY(0); }
-}
-@keyframes svx-drawer-in {
-  from { opacity: 0; transform: translateY(100%); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.svx-overlay {
-  animation: svx-overlay-in 160ms ease-out;
-}
-.svx-panel {
-  transform-origin: center;
-  animation: svx-modal-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-@media (max-width: 1023.98px) {
-  .svx-panel {
-    transform-origin: bottom center;
-    animation: svx-drawer-in 240ms cubic-bezier(0.16, 1, 0.3, 1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .svx-overlay,
-  .svx-panel {
-    animation: none;
-  }
-}
-
-/*
- * Dock aksi massal tabel Models (fixed di bawah tengah): naik dari bawah
- * sambil fade saat pilihan pertama dibuat, turun kembali saat pilihan
- * kosong. Hanya transform/opacity; posisi tengahnya dari utility Tailwind
- * (properti `translate` di v4) yang tidak bentrok dengan `transform` animasi.
- */
-@keyframes svx-dock-in {
-  from { opacity: 0; transform: translateY(12px) scale(0.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-@keyframes svx-dock-out {
-  from { opacity: 1; transform: translateY(0) scale(1); }
-  to { opacity: 0; transform: translateY(8px) scale(0.97); }
-}
-.svx-dock-in {
-  animation: svx-dock-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-.svx-dock-out {
-  animation: svx-dock-out 160ms ease-in forwards;
-}
-@media (prefers-reduced-motion: reduce) {
-  .svx-dock-in,
-  .svx-dock-out {
-    animation: none;
-  }
-}
-
-/*
- * Checkbox custom tabel Models: kotak rounded dengan border token tema,
- * terisi aksen + centang putih saat terpilih, strip saat indeterminate
- * (header select-all terpilih sebagian). Warna mengikuti token .dark lewat
- * variabel CSS, jadi tidak perlu override terpisah.
- */
-.svx-checkbox {
-  appearance: none;
-  -webkit-appearance: none;
-  display: inline-grid;
-  place-content: center;
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  border-radius: 4px;
-  border: 1px solid var(--color-border-strong);
-  background-color: var(--color-surface);
-  cursor: pointer;
-  vertical-align: middle;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-.svx-checkbox:hover:not(:disabled) {
-  border-color: var(--color-accent);
-}
-.svx-checkbox:checked,
-.svx-checkbox:indeterminate {
-  background-color: var(--color-accent);
-  border-color: var(--color-accent);
-}
-.svx-checkbox:checked::after {
-  content: '';
-  width: 10px;
-  height: 10px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.5 8.5l3 3 6-7' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-.svx-checkbox:indeterminate::after {
-  content: '';
-  width: 8px;
-  height: 2px;
-  border-radius: 1px;
-  background: #fff;
-}
-.svx-checkbox:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-accent);
-}
-.svx-checkbox:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-/*
- * Select custom: panah native browser diganti chevron SVG sendiri (abu
- * netral, terbaca di tema terang maupun gelap) dengan ruang kanan khusus
- * supaya teks opsi tidak menabrak panah. Dropdown opsinya tetap memakai
- * menu native sistem operasi.
- */
-.svx-select {
-  appearance: none;
-  -webkit-appearance: none;
-  background-color: var(--color-surface-2);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.5 5.5l4.5 4.5 4.5-4.5' stroke='%23999999' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 0.45rem center;
-  background-size: 14px;
-  padding-right: 1.75rem;
-  cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-.svx-select:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
-}
-.svx-select:disabled {
-  cursor: default;
 }
