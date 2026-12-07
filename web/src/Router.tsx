@@ -5,6 +5,7 @@
 import { Link, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Layout, LockScreen } from './components/Layout'
+import { Spinner } from './components/ui'
 import DashboardPage from './pages/dashboard/DashboardPage'
 import ProvidersPage from './pages/providers/ProvidersPage'
 import ProviderDetailPage from './pages/provider-detail/ProviderDetailPage'
@@ -17,6 +18,7 @@ import PlaygroundPage from './pages/playground/PlaygroundPage'
 import UsagePage from './pages/usage/UsagePage'
 import AuditPage from './pages/audit/AuditPage'
 import { probeQueryOptions, type UsageRange } from './lib/queries'
+import useAuth from './hooks/useAuth'
 import type { ApiError } from './lib/api'
 import { parseLogsSearch, type LogsSearch } from './pages/logs/logFilters'
 
@@ -40,15 +42,36 @@ function NotFound() {
 export function Root() {
   // Probe: /v1/quota butuh master key bila server memakai api-key.
   // 401/403 -> tampilkan layar kunci; error jaringan -> banner di Layout.
+  // The probe also fires with no credential stored (that is how an
+  // auth-free server is detected), so the red banner is only shown when a
+  // stored credential was actually rejected — a first visit must not look
+  // like a failed login.
+  const { isAuthenticated } = useAuth()
   const probe = useQuery(probeQueryOptions())
   const status = (probe.error as ApiError | undefined)?.status
   const locked = probe.isError && (status === 401 || status === 403)
   const connectionError = probe.isError && status === 0
 
+  // While the probe is in flight, render a loading screen instead of the
+  // Layout: the Dashboard would otherwise fire its queries without a
+  // credential and collect a 401 for each of them before the probe even
+  // resolves. The probe itself is the only unauthenticated request.
+  if (probe.isPending) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-bg px-4">
+        <Spinner label="Memuat panel admin…" />
+      </div>
+    )
+  }
+
   if (locked) {
     return (
       <LockScreen
-        error="Master API key tidak valid atau belum dimasukkan."
+        error={
+          isAuthenticated
+            ? "Master API key tidak valid atau belum dimasukkan."
+            : undefined
+        }
         onUnlock={() => void probe.refetch()}
       />
     )

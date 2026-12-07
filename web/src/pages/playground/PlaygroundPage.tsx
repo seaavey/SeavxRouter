@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
-import { Play, Square } from "lucide-react";
+import { Play, Square, Trash2 } from "lucide-react";
 import { api, streamSSE, type ApiError } from "@/lib/api";
 import { adminCombosQueryOptions, modelsQueryOptions } from "@/lib/queries";
 import useSonner from "@/hooks/useSonner";
@@ -245,6 +245,15 @@ export default function PlaygroundPage() {
                       </span>
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setResult(null)}
+                    disabled={running}
+                    className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50"
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                    Hapus hasil
+                  </button>
                 </div>
                 <pre className="max-h-96 overflow-auto rounded-lg border border-border bg-surface-2/50 px-3 py-2.5 text-[13px] whitespace-pre-wrap break-words">
                   {result.content || (running ? "Menunggu…" : "(respons kosong)")}

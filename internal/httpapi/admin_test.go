@@ -661,6 +661,45 @@ func TestAdminAddCustomModel(t *testing.T) {
 	}
 }
 
+func TestAdminRemoveCustomModel(t *testing.T) {
+	s, _, _, _, _ := newAdminServer(t)
+	h := s.Handler()
+
+	// Removing a model that was never registered is a 404.
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"remove","id":"runcrate/custom-1"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("remove missing status = %d body %s, want 404", rec.Code, rec.Body.String())
+	}
+	// Invalid IDs refuse.
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"remove","id":"no-slash"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("remove invalid id status = %d body %s, want 400", rec.Code, rec.Body.String())
+	}
+
+	// Add, then remove: it disappears from the public catalog, and a
+	// second remove is a 404 again.
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"add","id":"runcrate/custom-1"}`); rec.Code != http.StatusOK {
+		t.Fatalf("add custom status = %d body %s", rec.Code, rec.Body.String())
+	}
+	rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"remove","id":"runcrate/custom-1"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("remove custom status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var acted struct {
+		Object  string `json:"object"`
+		ID      string `json:"id"`
+		Removed bool   `json:"removed"`
+	}
+	decodeBody(t, rec, &acted)
+	if acted.ID != "runcrate/custom-1" || !acted.Removed {
+		t.Fatalf("remove custom response = %+v", acted)
+	}
+	if rec := doRequest(h, "GET", "/v1/models", "admin", ""); strings.Contains(rec.Body.String(), `"runcrate/custom-1"`) {
+		t.Fatalf("removed custom model still in /v1/models: %s", rec.Body.String())
+	}
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"remove","id":"runcrate/custom-1"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("re-remove custom status = %d body %s, want 404", rec.Code, rec.Body.String())
+	}
+}
+
 func TestWebUI(t *testing.T) {
 	s, _, _, _, _ := newAdminServer(t)
 	h := s.Handler()

@@ -207,9 +207,16 @@ export default function ProvidersPage() {
             tint: "var(--color-warning-soft)",
           },
           {
+            value: "no_accounts",
+            label: "No accounts",
+            count: counts.health.no_accounts,
+            accent: "var(--color-muted)",
+            tint: "var(--color-surface-2)",
+          },
+          {
             value: "error",
             label: "Error",
-            count: counts.health.error + counts.health.no_accounts,
+            count: counts.health.error,
             accent: "var(--color-danger)",
             tint: "var(--color-danger-soft)",
           },

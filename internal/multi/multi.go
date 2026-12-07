@@ -80,6 +80,15 @@ func (m *MultiBackend) CustomModelIDs() []string {
 	return m.CustomModels.IDs()
 }
 
+// RemoveCustomModel unregisters a full provider/model ID from the
+// custom-model registry. It reports false when it was not registered.
+func (m *MultiBackend) RemoveCustomModel(id string) (bool, error) {
+	if m.CustomModels == nil {
+		return false, fmt.Errorf("custom models are not configured on this server")
+	}
+	return m.CustomModels.Remove(id)
+}
+
 // isCustomModel reports whether a full model ID is in the custom registry.
 func (m *MultiBackend) isCustomModel(id string) bool {
 	return m.CustomModels != nil && m.CustomModels.Has(id)

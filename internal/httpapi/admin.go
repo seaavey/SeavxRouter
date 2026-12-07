@@ -55,9 +55,10 @@ type comboStatsReporter interface {
 }
 
 // customModelAdder is the subset of multi.MultiBackend the admin model
-// handler needs to register operator-defined custom models.
+// handler needs to register and unregister operator-defined custom models.
 type customModelAdder interface {
 	AddCustomModel(id string) (bool, error)
+	RemoveCustomModel(id string) (bool, error)
 	CustomModelIDs() []string
 }
 
@@ -647,8 +648,10 @@ func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) 
 		s.writeAdminModel(w, id)
 	case "add":
 		s.handleAdminAddCustomModel(w, r, req.ID)
+	case "remove":
+		s.handleAdminRemoveCustomModel(w, r, req.ID)
 	default:
-		writeError(w, &apiError{http.StatusBadRequest, "unknown action (want hide, unhide, add or list)", "invalid_request_error", "invalid_action"})
+		writeError(w, &apiError{http.StatusBadRequest, "unknown action (want hide, unhide, add, remove or list)", "invalid_request_error", "invalid_action"})
 		return
 	}
 }
@@ -714,6 +717,39 @@ func (s *Server) handleAdminAddCustomModel(w http.ResponseWriter, r *http.Reques
 		"id":     id,
 		"hidden": s.hidden.Hidden(id),
 		"custom": true,
+	})
+}
+
+// handleAdminRemoveCustomModel unregisters one operator-defined model ID
+// from the custom-models registry. Removing a model that was never
+// registered is a 404, so a double delete is visible instead of silently
+// succeeding. The hidden-models entry (if any) is left alone: the model
+// comes back hidden if it is re-added later.
+func (s *Server) handleAdminRemoveCustomModel(w http.ResponseWriter, r *http.Request, rawID string) {
+	id, err := multi.ValidateCustomModelID(rawID)
+	if err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, err.Error(), "invalid_request_error", "invalid_model_id"})
+		return
+	}
+	adder, ok := s.backend.(customModelAdder)
+	if !ok {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "custom models are not configured on this server", "server_error", "custom_models_unavailable"})
+		return
+	}
+	removed, err := adder.RemoveCustomModel(id)
+	if err != nil {
+		writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save custom models: %v", err), "server_error", "custom_models_save_failed"})
+		return
+	}
+	if !removed {
+		writeError(w, &apiError{http.StatusNotFound, fmt.Sprintf("custom model %q is not registered", id), "invalid_request_error", "custom_model_not_found"})
+		return
+	}
+	s.audit("model.remove_custom", id, "")
+	writeJSON(w, map[string]any{
+		"object":  "admin_model",
+		"id":      id,
+		"removed": true,
 	})
 }
 

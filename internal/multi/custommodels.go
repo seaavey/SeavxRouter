@@ -158,6 +158,34 @@ func (c *CustomModels) Add(id string) (bool, error) {
 	return true, nil
 }
 
+// Remove unregisters a full model ID and persists the registry atomically.
+// It reports false when the ID was not registered.
+func (c *CustomModels) Remove(id string) (bool, error) {
+	id, err := ValidateCustomModelID(id)
+	if err != nil {
+		return false, err
+	}
+	c.refresh()
+	// Same serialization as Add: the snapshot-and-save cycle must hold the
+	// lock, or two concurrent writes would silently drop each other's entry.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ids == nil || !c.ids[id] {
+		return false, nil
+	}
+	ids := make([]string, 0, len(c.ids)-1)
+	for existing := range c.ids {
+		if existing != id {
+			ids = append(ids, existing)
+		}
+	}
+	if err := c.save(ids); err != nil {
+		return false, err
+	}
+	delete(c.ids, id)
+	return true, nil
+}
+
 func (c *CustomModels) save(ids []string) error {
 	sort.Strings(ids)
 	var b strings.Builder

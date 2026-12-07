@@ -11,7 +11,7 @@ import {
   type RowSelectionState,
   type SortingState,
 } from "@tanstack/react-table";
-import { Plus } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { ProviderModelRow } from "@/lib/providers";
 import useSonner from "@/hooks/useSonner";
@@ -23,6 +23,7 @@ import {
   Checkbox,
   EmptyState,
   ErrorBox,
+  ResponsiveDialog,
   Skeleton,
   SearchInput,
   StatusDot,
@@ -82,6 +83,8 @@ export default function ModelsCard({
   });
   const { toast } = useSonner();
   const [addModelOpen, setAddModelOpen] = useState(false);
+  // Model custom yang menunggu konfirmasi hapus (null = tidak ada dialog).
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   // Pilihan baris tabel Models (key = ID model) untuk aksi massal
   // sembunyikan/tampilkan. Bertahan lintas halaman, direset saat pencarian,
   // filter, atau provider berganti supaya tidak ada pilihan tak terlihat.
@@ -139,6 +142,30 @@ export default function ModelsCard({
   const pendingModelId = toggleModel.isPending
     ? toggleModel.variables?.id
     : undefined;
+
+  // Hapus model custom via /v1/admin/models (action "remove"). Hanya baris
+  // custom yang punya tombol hapus; model dari katalog upstream tidak bisa
+  // dihapus dari sini.
+  const removeModel = useMutation({
+    mutationFn: (id: string) => api.removeCustomModel(id),
+    onSuccess: (_d, id) => {
+      toast.success(
+        <>
+          Model custom <strong>{id}</strong> dihapus dari katalog.
+        </>,
+      );
+      invalidateCatalog(qc);
+    },
+    onError: (e, id) => {
+      toast.error(
+        <>
+          Gagal menghapus model custom <strong>{id}</strong>:{" "}
+          {(e as Error).message}
+        </>,
+      );
+    },
+  });
+  const pendingRemoveId = removeModel.isPending ? removeModel.variables : undefined;
 
   // The mutation settles long before the invalidated catalog refetch
   // lands (~1s for /v1/models), so tying the skeleton to the mutation
@@ -354,6 +381,20 @@ export default function ModelsCard({
           const row = info.row.original;
           return (
             <div className="flex items-center justify-end gap-1.5">
+              {row.custom && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="whitespace-nowrap text-danger hover:bg-danger-soft"
+                  onClick={() => setPendingDelete(row.id)}
+                  disabled={adminError || pendingRemoveId === row.id}
+                  title="Hapus model custom"
+                  aria-label={`Hapus model custom ${row.id}`}
+                >
+                  <Trash2 size={13} aria-hidden="true" />
+                  Hapus
+                </Button>
+              )}
               <ModelVisibilityButton
                 model={row}
                 pending={isRowPending(row)}
@@ -372,7 +413,7 @@ export default function ModelsCard({
       }),
     ],
     // toggleModel.mutate stabil dari react-query, jadi tidak perlu di dep.
-    [defaultModel, pendingModelId, settling, adminError],
+    [defaultModel, pendingModelId, pendingRemoveId, settling, adminError],
   );
 
   const modelTable = useReactTable({
@@ -570,6 +611,31 @@ export default function ModelsCard({
           )}
         </>
       )}
+
+      <ResponsiveDialog
+        open={pendingDelete !== null}
+        title={`Hapus model custom "${pendingDelete ?? ""}"?`}
+        description="Model custom akan dihapus dari katalog. Tindakan ini tidak bisa dibatalkan."
+        onClose={() => setPendingDelete(null)}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" data-autofocus onClick={() => setPendingDelete(null)}>
+              Batal
+            </Button>
+            <Button
+              variant="dangerSolid"
+              disabled={removeModel.isPending}
+              onClick={() => {
+                if (pendingDelete) removeModel.mutate(pendingDelete);
+                setPendingDelete(null);
+              }}
+            >
+              {removeModel.isPending ? "Memproses…" : "Hapus"}
+            </Button>
+          </>
+        }
+      />
 
       <AddModelDialog
         open={addModelOpen}

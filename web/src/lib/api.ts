@@ -503,6 +503,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action: 'add', id }),
     }),
+  /** Hapus model custom (id penuh "provider/model") dari katalog server. */
+  removeCustomModel: (id: string) =>
+    apiFetch<{ id: string; removed: boolean }>('/v1/admin/models', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'remove', id }),
+    }),
   // GET /v1/keys membalas { keys: [...] } (bukan { data: [...] }).
   keys: () => apiFetch<{ keys: TenantKey[] } | { data: TenantKey[] } | TenantKey[]>('/v1/keys'),
   createKey: (name: string, budget_usd = 0, limit_token = 0) =>

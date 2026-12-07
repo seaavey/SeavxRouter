@@ -279,6 +279,15 @@ func (h *hiddenBackend) AddCustomModel(id string) (bool, error) {
 	return false, errors.New("custom models are not configured on this server")
 }
 
+// RemoveCustomModel delegates custom-model removal to the wrapped backend
+// (multi.MultiBackend), keeping the method reachable through this wrapper.
+func (h *hiddenBackend) RemoveCustomModel(id string) (bool, error) {
+	if a, ok := h.BackendAPI.(customModelAdder); ok {
+		return a.RemoveCustomModel(id)
+	}
+	return false, errors.New("custom models are not configured on this server")
+}
+
 // CustomModelIDs delegates the custom-model listing likewise.
 func (h *hiddenBackend) CustomModelIDs() []string {
 	if a, ok := h.BackendAPI.(customModelAdder); ok {

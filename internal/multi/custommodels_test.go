@@ -58,6 +58,72 @@ func TestCustomModelsAddPersistsAndReloads(t *testing.T) {
 	}
 }
 
+func TestCustomModelsRemove(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "custom-models.txt")
+	c := NewCustomModels(path)
+	for _, id := range []string{"runcrate/custom-1", "runcrate/custom-2", "runcrate/custom-3"} {
+		if added, err := c.Add(id); err != nil || !added {
+			t.Fatalf("Add(%q) = %v, %v", id, added, err)
+		}
+	}
+
+	removed, err := c.Remove("runcrate/custom-2")
+	if err != nil || !removed {
+		t.Fatalf("Remove = %v, %v; want true, nil", removed, err)
+	}
+	// Removing the same ID again reports not-registered instead of failing.
+	removed, err = c.Remove("runcrate/custom-2")
+	if err != nil || removed {
+		t.Fatalf("duplicate Remove = %v, %v; want false, nil", removed, err)
+	}
+	if ids := c.IDs(); !slices.Equal(ids, []string{"runcrate/custom-1", "runcrate/custom-3"}) {
+		t.Fatalf("IDs = %v", ids)
+	}
+	// The removal survived a reload from disk.
+	reloaded := NewCustomModels(path)
+	if ids := reloaded.IDs(); !slices.Equal(ids, []string{"runcrate/custom-1", "runcrate/custom-3"}) {
+		t.Fatalf("reloaded IDs = %v", ids)
+	}
+}
+
+func TestCustomModelsRemoveConcurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "custom-models.txt")
+	c := NewCustomModels(path)
+	const n = 16
+	for i := 0; i < n; i++ {
+		if _, err := c.Add(fmt.Sprintf("runcrate/custom-%02d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	removed := make([]bool, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			removed[i], errs[i] = c.Remove(fmt.Sprintf("runcrate/custom-%02d", i))
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("Remove %d: %v", i, err)
+		}
+		if !removed[i] {
+			t.Fatalf("Remove %d reported not-registered", i)
+		}
+	}
+	if ids := c.IDs(); len(ids) != 0 {
+		t.Fatalf("after %d parallel Removes, IDs = %v, want []", n, ids)
+	}
+	reloaded := NewCustomModels(path)
+	if ids := reloaded.IDs(); len(ids) != 0 {
+		t.Fatalf("reloaded IDs = %v, want []", ids)
+	}
+}
+
 func TestCustomModelsAddConcurrent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "custom-models.txt")
 	c := NewCustomModels(path)

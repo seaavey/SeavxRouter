@@ -31,6 +31,7 @@ export default function TenantKeyDialog({
     initial ? String(initial.limit_token) : "",
   );
   const [created, setCreated] = useState<CreatedTenantKey | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const invalidate = () =>
     void qc.invalidateQueries({ queryKey: ["keys"] });
@@ -44,6 +45,7 @@ export default function TenantKeyDialog({
       ),
     onSuccess: (d) => {
       setCreated(d);
+      setCopied(false);
       invalidate();
     },
     onError: (e) => toast.error(`Gagal membuat key: ${(e as Error).message}`),
@@ -109,7 +111,25 @@ export default function TenantKeyDialog({
       size="sm"
       footer={
         created ? (
-          <Button onClick={onClose}>Selesai</Button>
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                const p = navigator.clipboard?.writeText(created.key);
+                if (!p) {
+                  toast.error("Clipboard tidak tersedia di browser ini.");
+                  return;
+                }
+                void p.then(
+                  () => setCopied(true),
+                  () => toast.error("Gagal menyalin key."),
+                );
+              }}
+            >
+              {copied ? "Tersalin" : "Salin"}
+            </Button>
+            <Button onClick={onClose}>Selesai</Button>
+          </>
         ) : (
           <>
             <Button variant="ghost" onClick={onClose} disabled={busy}>
