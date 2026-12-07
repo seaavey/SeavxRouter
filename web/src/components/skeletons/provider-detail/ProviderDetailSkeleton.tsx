@@ -1,4 +1,5 @@
-import { AccountStatsStrip, AccountTable } from "@/components/Accounts";
+import AccountStatsStrip from "@/components/AccountStatsStrip";
+import AccountTable from "@/components/AccountTable";
 import { Card, Skeleton } from "@/components/ui";
 import TableRowsSkeleton from "@/components/skeletons/shared/TableRowsSkeleton";
 import type { AccountStats } from "@/lib/providers";

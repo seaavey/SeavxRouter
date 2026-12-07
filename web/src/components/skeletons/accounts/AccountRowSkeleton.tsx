@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/ui";
  * Skeleton untuk satu baris akun: bentuknya sama persis dengan `AccountRow`
  * (judul + status, metadata dua kolom, satu bar kuota) supaya tata letak tidak
  * meloncat saat data asli menggantikan placeholder. Padding barisnya sama
- * dengan `ROW_CLS` di `components/Accounts.tsx` agar tingginya sama.
+ * dengan `ROW_CLS` di `components/AccountRow.tsx` agar tingginya sama.
  */
 export default function AccountRowSkeleton({
   compact = false,

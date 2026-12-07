@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { Row, Table } from "@tanstack/react-table";
 import { ChevronRight } from "lucide-react";
-import { AccountList } from "@/components/Accounts";
+import AccountList from "@/components/AccountList";
 import {
   DataTableEmptyRow,
   DataTableHead,

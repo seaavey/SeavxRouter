@@ -6,7 +6,8 @@ import useDelayedFlag from "@/hooks/useDelayedFlag";
 import useProviderDetail from "@/hooks/useProviderDetail";
 import useProviderLogs from "@/hooks/useProviderLogs";
 import useProviderUsage from "@/hooks/useProviderUsage";
-import { AccountStatsStrip, AccountTable } from "@/components/Accounts";
+import AccountStatsStrip from "@/components/AccountStatsStrip";
+import AccountTable from "@/components/AccountTable";
 import {
   Card,
   EmptyState,
