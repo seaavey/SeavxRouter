@@ -829,8 +829,9 @@ export const inputCls =
   "w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] text-ink placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-50";
 
 // Select toolbar: tinggi tetap, lebar mengikuti isi (tanpa w-full).
+// `svx-select` (index.css) mengganti panah native dengan chevron SVG.
 export const selectCls =
-  "h-8 rounded-lg border border-border bg-surface px-2 text-[13px] text-ink outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-50";
+  "svx-select h-8 rounded-lg border border-border bg-surface pl-2 text-[13px] text-ink outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-50";
 
 export const btnPrimary =
   "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-[13px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg";

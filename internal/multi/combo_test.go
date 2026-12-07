@@ -140,6 +140,31 @@ func TestComboFailsOverAfterInStreamProviderError(t *testing.T) {
 	}
 }
 
+func TestComboFailsOverOnUnsupportedToolCalling(t *testing.T) {
+	first := &fakeBackend{
+		models: map[string]bool{"deepseek-4-1-flash": true},
+		errs: []error{&backend.HTTPError{
+			Status:  http.StatusBadRequest,
+			Message: "400 Bad Request: messages[3].role must be one of system, user, assistant (tool calling is not supported)",
+		}},
+	}
+	second := &fakeBackend{models: map[string]bool{"deepseek-4-1-flash": true}}
+	m := &MultiBackend{
+		Custom: map[string]backend.BackendAPI{"cantrustai": first, "backup": second},
+		Combos: &Combos{entries: map[string][]string{"tools": {"cantrustai/deepseek-4-1-flash", "backup/deepseek-4-1-flash"}}},
+	}
+	result, err := m.Chat(context.Background(), &backend.ChatRequest{
+		Model: "combo/tools",
+		Tools: []backend.ToolDefinition{{Name: "shell"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.calls != 1 || second.calls != 1 || result.Provider != "backup" {
+		t.Fatalf("calls cantrustai=%d backup=%d result=%+v", first.calls, second.calls, result)
+	}
+}
+
 func TestComboFailsOverOn422TrialBalanceAndKeepsContextAmbiguous(t *testing.T) {
 	first := &fakeBackend{
 		models: map[string]bool{"deepseek-4-1-flash": true},

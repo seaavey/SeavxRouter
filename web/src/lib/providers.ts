@@ -165,6 +165,8 @@ export interface AccountStats {
   total: number
   ready: number
   limited: number
+  /** Akun yang tidak bisa dipakai sama sekali: suspend/ban/revoked/expired/error. */
+  unusable: number
   /** Window terpakai tertinggi lintas semua akun (0–100). */
   maxUsedPercent?: number
   /** Label window yang paling banyak terpakai, mis. "5h" atau "weekly". */
@@ -182,14 +184,16 @@ export interface AccountStats {
 export function accountStats(accounts: AccountQuota[]): AccountStats {
   let ready = 0
   let limited = 0
+  let unusable = 0
   let maxUsed: number | undefined
   let hottestWindow: string | undefined
   let earliestResetMs: number | undefined
 
   for (const a of accounts) {
-    const status = (a.status ?? '').toLowerCase()
-    if (status === 'ready') ready++
-    else if (status === 'limited') limited++
+    const group = accountStatusGroup(a.status)
+    if (group === 'usable') ready++
+    else if (group === 'limited') limited++
+    else unusable++
 
     const windows = a.windows ?? []
     for (const w of windows) {
@@ -214,11 +218,77 @@ export function accountStats(accounts: AccountQuota[]): AccountStats {
     total: accounts.length,
     ready,
     limited,
+    unusable,
     maxUsedPercent: maxUsed === undefined ? undefined : Math.round(maxUsed),
     hottestWindow,
     earliestReset:
       earliestResetMs === undefined ? undefined : new Date(earliestResetMs).toISOString(),
   }
+}
+
+export type AccountStatusGroup = 'usable' | 'limited' | 'unusable'
+
+const USABLE_STATUSES = new Set(['ready', 'ok', 'active'])
+
+/**
+ * Kelompok kegunaan akun dari status mentah provider: bisa dipakai
+ * sekarang (`usable`), habis kuota tapi akan reset (`limited`), atau tidak
+ * bisa dipakai sama sekali (`unusable` — suspend/ban/revoked/expired/error,
+ * termasuk status yang tidak dikenal). Backend saat ini hanya mengirim
+ * ready/limited, tetapi frontend tidak boleh salah urut/warna hanya karena
+ * provider mengirim status lain.
+ */
+export function accountStatusGroup(status: string | undefined): AccountStatusGroup {
+  const s = (status ?? '').toLowerCase()
+  if (USABLE_STATUSES.has(s)) return 'usable'
+  if (s === 'limited') return 'limited'
+  return 'unusable'
+}
+
+const STATUS_GROUP_RANK: Record<AccountStatusGroup, number> = {
+  usable: 0,
+  limited: 1,
+  unusable: 2,
+}
+
+/**
+ * Akun terurut untuk tabel Account health di halaman detail. Urutan utama
+ * kelompok status (bisa dipakai → limited → tidak usable), baru di dalam
+ * kelompoknya window terpanas terpakai terendah dulu — supaya akun yang
+ * masih bisa dipakai muncul di atas, dan akun suspend/ban tidak naik ke
+ * atas hanya karena barnya 0%/kosong. Akun tanpa data window (terpakai
+ * tidak diketahui) ditaruh terakhir di kelompoknya. Seri diurutkan abjad
+ * identitasnya agar urutan stabil dan tidak bergantung urutan mentah
+ * dari server.
+ */
+export function sortedAccountsByUsage(accounts: AccountQuota[]): AccountQuota[] {
+  const identity = (a: AccountQuota) => a.email || a.account_id || ''
+  const hottestUsed = (a: AccountQuota): number | undefined => {
+    let hottest: number | undefined
+    for (const w of a.windows ?? []) {
+      const used =
+        w.used_percent ??
+        (w.remaining_percent !== undefined ? 100 - w.remaining_percent : undefined)
+      if (used !== undefined && Number.isFinite(used) && (hottest === undefined || used > hottest)) {
+        hottest = used
+      }
+    }
+    return hottest
+  }
+
+  return [...accounts].sort((a, b) => {
+    const rankDiff =
+      STATUS_GROUP_RANK[accountStatusGroup(a.status)] -
+      STATUS_GROUP_RANK[accountStatusGroup(b.status)]
+    if (rankDiff !== 0) return rankDiff
+    const au = hottestUsed(a)
+    const bu = hottestUsed(b)
+    if (au === undefined && bu === undefined) return identity(a).localeCompare(identity(b))
+    if (au === undefined) return 1
+    if (bu === undefined) return -1
+    if (au !== bu) return au - bu
+    return identity(a).localeCompare(identity(b))
+  })
 }
 
 /** Rentang angka [min, max] dari daftar; kosong bila tidak ada nilai valid. */
@@ -253,4 +323,48 @@ export function providerModels<T extends ModelItemLike>(models: T[], provider: s
 export function modelBelongsTo(id: string, ownedBy: string | undefined, provider: string): boolean {
   if (ownedBy === provider) return true
   return id.startsWith(`${provider}/`) || id.split('/')[0] === provider
+}
+
+export interface ProviderModelRow extends ModelItemLike {
+  hidden: boolean
+  /** Dari registri custom-models server, bukan discovery upstream. */
+  custom: boolean
+  name?: string
+}
+
+/**
+ * Gabungkan katalog publik (/v1/models — model tersembunyi sudah disaring
+ * backend) dengan katalog admin (/v1/admin/models — termasuk yang hidden,
+ * lengkap dengan statusnya) menjadi satu daftar per id, untuk tabel Models
+ * di halaman detail provider. Status `hidden` dari katalog admin yang
+ * menang; `owned_by` diambil dari katalog publik bila ada, karena katalog
+ * admin hanya mengirim id + name + hidden. Entri blocklist yang tidak ada
+ * di katalog publik tetap ikut sebagai baris tersembunyi, supaya operator
+ * bisa menampilkannya kembali dari tabel yang sama.
+ */
+export function mergeCatalogModels(
+  visible: ModelItemLike[],
+  admin: readonly {
+    id: string
+    hidden?: boolean
+    custom?: boolean
+    name?: string
+    owned_by?: string
+  }[],
+): ProviderModelRow[] {
+  const byId = new Map<string, ProviderModelRow>()
+  for (const m of visible) {
+    byId.set(m.id, { id: m.id, owned_by: m.owned_by, hidden: false, custom: false })
+  }
+  for (const m of admin) {
+    const prev = byId.get(m.id)
+    byId.set(m.id, {
+      id: m.id,
+      owned_by: m.owned_by ?? prev?.owned_by,
+      name: m.name ?? prev?.name,
+      hidden: m.hidden ?? prev?.hidden ?? false,
+      custom: m.custom ?? prev?.custom ?? false,
+    })
+  }
+  return [...byId.values()]
 }

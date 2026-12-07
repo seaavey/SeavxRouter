@@ -172,6 +172,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/usage", s.auth(s.requireMaster(s.handleUsage)))
 	mux.HandleFunc("GET /v1/compression", s.auth(s.requireMaster(s.handleCompression)))
 	mux.HandleFunc("GET /v1/logging", s.auth(s.requireMaster(s.handleLogging)))
+	mux.HandleFunc("GET /v1/logging/stats", s.auth(s.requireMaster(s.handleLogStats)))
 	mux.HandleFunc("GET /v1/logging/stream", s.auth(s.requireMaster(s.handleLogStream)))
 	mux.HandleFunc("GET /v1/logging/{id}", s.auth(s.requireMaster(s.handleLog)))
 	mux.HandleFunc("GET /v1/admin/status", s.auth(s.requireMaster(s.handleAdminStatus)))

@@ -28,8 +28,9 @@ func newAdminServer(t *testing.T) (*Server, *KeyStore, *UsageStore, string, stri
 		def:      "m",
 	}
 	router := &multi.MultiBackend{
-		Custom: map[string]backend.BackendAPI{"runcrate": provider},
-		Combos: multi.NewCombos(combosPath),
+		Custom:       map[string]backend.BackendAPI{"runcrate": provider},
+		Combos:       multi.NewCombos(combosPath),
+		CustomModels: multi.NewCustomModels(filepath.Join(dir, "custom-models.txt")),
 	}
 	s := NewServer(router, "admin", usage,
 		WithKeys(keys),
@@ -544,6 +545,61 @@ func TestAdminModelsPrefix(t *testing.T) {
 	}
 	if rec := doRequest(h, "GET", "/v1/admin/models", "admin", ""); !strings.Contains(rec.Body.String(), `"hidden":[]`) {
 		t.Fatalf("hidden list after prefix removal = %s", rec.Body.String())
+	}
+}
+
+func TestAdminAddCustomModel(t *testing.T) {
+	s, _, _, _, _ := newAdminServer(t)
+	h := s.Handler()
+
+	// Register a model the runcrate catalog does not list.
+	rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"add","id":"runcrate/custom-1"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("add custom status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var acted struct {
+		Object string `json:"object"`
+		ID     string `json:"id"`
+		Hidden bool   `json:"hidden"`
+		Custom bool   `json:"custom"`
+	}
+	decodeBody(t, rec, &acted)
+	if acted.ID != "runcrate/custom-1" || !acted.Custom || acted.Hidden {
+		t.Fatalf("add custom response = %+v", acted)
+	}
+
+	// It appears in the public catalog and in the admin list as custom.
+	if rec := doRequest(h, "GET", "/v1/models", "admin", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"runcrate/custom-1"`) {
+		t.Fatalf("custom model missing from /v1/models: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "GET", "/v1/admin/models", "admin", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"runcrate/custom-1"`) || !strings.Contains(rec.Body.String(), `"custom":true`) {
+		t.Fatalf("custom model missing from admin list: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Re-adding is idempotent; discovered and unknown-provider IDs refuse.
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"add","id":"runcrate/custom-1"}`); rec.Code != http.StatusOK {
+		t.Fatalf("re-add custom status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"add","id":"runcrate/m"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("add discovered model status = %d body %s, want 409", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"add","id":"nope/x"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("add unknown provider status = %d body %s, want 400", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"add","id":"no-slash"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("add invalid id status = %d body %s, want 400", rec.Code, rec.Body.String())
+	}
+
+	// Hiding a custom model removes it from the public catalog again, while
+	// the admin list keeps it flagged custom + hidden.
+	if rec := doRequest(h, "POST", "/v1/admin/models", "admin", `{"action":"hide","id":"runcrate/custom-1"}`); rec.Code != http.StatusOK {
+		t.Fatalf("hide custom status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "GET", "/v1/models", "admin", ""); strings.Contains(rec.Body.String(), `"runcrate/custom-1"`) {
+		t.Fatalf("hidden custom model still in /v1/models: %s", rec.Body.String())
+	}
+	if rec := doRequest(h, "GET", "/v1/admin/models", "admin", ""); !strings.Contains(rec.Body.String(), `"id":"runcrate/custom-1"`) || !strings.Contains(rec.Body.String(), `"custom":true`) {
+		t.Fatalf("hidden custom model missing from admin list: %s", rec.Body.String())
 	}
 }
 

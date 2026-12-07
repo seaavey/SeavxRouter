@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import type { AccountQuota, QuotaWindow } from '../lib/api'
-import type { AccountStats } from '../lib/providers'
+import { sortedAccountsByUsage, type AccountStats } from '../lib/providers'
 import {
   EmptyState,
   Skeleton,
@@ -22,6 +23,14 @@ import {
  * terpanas ("Highest usage") dan setiap baris menampilkan persen terpakai;
  * sebelumnya strip memakai "sisa" lalu bar memakai "terpakai", sehingga
  * angka 100% dan 0% muncul berdampingan dan terbaca seolah bertentangan.
+ *
+ * Dua bentuk penyajian dari bahasa yang sama:
+ *   - `AccountList` (list vertikal) untuk panel ringkas di halaman Providers.
+ *   - `AccountTable` (tabel satu baris per akun) untuk halaman detail
+ *     provider, tempat puluhan akun dibandingkan sekaligus. Barisnya hanya
+ *     ringkasan (identitas, status, window terpanas, reset); sisanya —
+ *     metadata dan semua window — dibuka lewat expand per baris, yang isinya
+ *     detail yang sama dengan list vertikal.
  */
 
 /** Padding baris akun. Dipakai bersama skeleton agar baris placeholder dan
@@ -55,7 +64,14 @@ function StatusText({ status }: { status: string }) {
       ? 'success'
       : s === 'limited'
         ? 'warning'
-        : s === 'error' || s === 'revoked' || s === 'expired'
+        : s === 'error' ||
+            s === 'revoked' ||
+            s === 'expired' ||
+            s === 'suspended' ||
+            s === 'suspend' ||
+            s === 'banned' ||
+            s === 'disabled' ||
+            s === 'invalid'
           ? 'danger'
           : 'muted'
   const label = status || 'unknown'
@@ -143,9 +159,9 @@ export function AccountStatsStrip({
             label="Connected"
             value={fmtNum(stats.total)}
             hint={
-              stats.ready === stats.total
+              stats.ready === stats.total && stats.total > 0
                 ? 'Semua siap'
-                : `${stats.ready} siap${stats.limited > 0 ? ` · ${stats.limited} limited` : ''}`
+                : `${stats.ready} siap${stats.limited > 0 ? ` · ${stats.limited} limited` : ''}${stats.unusable > 0 ? ` · ${stats.unusable} tidak usable` : ''}`
             }
           />
           <AccountStatCell
@@ -243,8 +259,36 @@ function Meta({ label, value, mono, title }: { label: string; value: string; mon
  * dengan ellipsis dan `title` penuh, tidak pernah mendorong layout.
  */
 export function AccountRow({ account, compact = false }: { account: AccountQuota; compact?: boolean }) {
-  const windows = account.windows ?? []
   const identity = account.email || account.account_id || 'Akun tanpa identitas'
+
+  return (
+    <li className={compact ? 'py-2.5' : ROW_CLS}>
+      <div className="flex items-baseline justify-between gap-4">
+        <p
+          className={`min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-ink ${
+            account.email ? '' : 'font-mono text-[12px]'
+          }`}
+          title={identity}
+        >
+          {identity}
+        </p>
+        <StatusText status={account.status} />
+      </div>
+
+      <AccountDetail account={account} />
+    </li>
+  )
+}
+
+/**
+ * Isi lengkap satu akun tanpa judul identitas/status: metadata (tier,
+ * consumer, token, ID, limited sejak), bar semua window kuota, dan catatan
+ * limited tanpa window. Dipakai `AccountRow` apa adanya, dan sebagai isi
+ * baris expand di `AccountTable` — di sana identitas/status sudah tampil di
+ * baris ringkasannya, jadi tidak diulang.
+ */
+function AccountDetail({ account }: { account: AccountQuota }) {
+  const windows = account.windows ?? []
   const showAccountId = Boolean(account.email && account.account_id)
   const limited = (account.status ?? '').toLowerCase() === 'limited'
 
@@ -263,19 +307,7 @@ export function AccountRow({ account, compact = false }: { account: AccountQuota
   ].filter((m): m is NonNullable<typeof m> => m !== null)
 
   return (
-    <li className={compact ? 'py-2.5' : ROW_CLS}>
-      <div className="flex items-baseline justify-between gap-4">
-        <p
-          className={`min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-ink ${
-            account.email ? '' : 'font-mono text-[12px]'
-          }`}
-          title={identity}
-        >
-          {identity}
-        </p>
-        <StatusText status={account.status} />
-      </div>
-
+    <>
       {meta.length > 0 && (
         <dl className="mt-1.5 grid grid-cols-1 gap-x-5 gap-y-0.5 sm:grid-cols-2">
           {meta.map((m) => (
@@ -335,7 +367,7 @@ export function AccountRow({ account, compact = false }: { account: AccountQuota
           Kuota habis; akun tidak dipakai sampai window berikutnya.
         </p>
       )}
-    </li>
+    </>
   )
 }
 
@@ -408,6 +440,242 @@ export function AccountList({
           </button>
           <span className="text-[11px] text-faint tabular-nums">
             {showAll ? `${fmtNum(accounts.length)} akun` : `${ACCOUNT_PREVIEW} dari ${fmtNum(accounts.length)}`}
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Window kuota akun dengan persen terpakai tertinggi, bila ada yang berangka. */
+function hottestWindow(account: AccountQuota): QuotaWindow | undefined {
+  let hottest: QuotaWindow | undefined
+  let hottestUsed = Number.NEGATIVE_INFINITY
+  for (const w of account.windows ?? []) {
+    const used = usedPercent(w)
+    if (used !== undefined && used > hottestUsed) {
+      hottest = w
+      hottestUsed = used
+    }
+  }
+  return hottest
+}
+
+/** Jumlah akun yang tampil di tabel sebelum "Tampilkan semua" ditekan. */
+const TABLE_PREVIEW = 10
+
+/**
+ * Kerangka tabel akun: kepala dan baris tiruan dengan tinggi yang sama
+ * seperti tabel asli (`py-1.5`, tombol detail 24px), supaya kartu tidak
+ * meloncat saat data menggantikan placeholder.
+ */
+function AccountTableSkeleton() {
+  return (
+    <div className="overflow-x-auto" aria-hidden="true">
+      <table className="w-full min-w-[460px] text-left">
+        <thead>
+          <tr className="border-b border-border">
+            <th className="w-[160px] px-4 py-1.5 sm:w-[240px]"><Skeleton className="h-[15px] w-10" /></th>
+            <th className="w-[110px] px-4 py-1.5 sm:w-[140px]"><Skeleton className="h-[15px] w-12" /></th>
+            <th className="px-4 py-1.5"><Skeleton className="h-[15px] w-16" /></th>
+            <th className="hidden w-[90px] px-4 py-1.5 sm:table-cell"><Skeleton className="ml-auto h-[15px] w-10" /></th>
+            <th className="w-[40px] px-2 py-1.5"><Skeleton className="ml-auto h-6 w-6" /></th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <tr key={i}>
+              <td className="px-4 py-1.5"><Skeleton className="h-5 w-44 max-w-full" /></td>
+              <td className="px-4 py-1.5"><Skeleton className="h-[17px] w-16" /></td>
+              <td className="px-4 py-1.5">
+                <div className="flex min-w-[120px] items-center gap-2.5 sm:min-w-[170px]">
+                  <Skeleton className="h-1 min-w-[72px] flex-1 rounded-full" />
+                  <Skeleton className="h-[17px] w-[52px] shrink-0" />
+                </div>
+              </td>
+              <td className="hidden px-4 py-1.5 sm:table-cell"><Skeleton className="ml-auto h-[17px] w-10" /></td>
+              <td className="px-2 py-1.5"><Skeleton className="ml-auto h-6 w-6" /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/**
+ * Tabel akun untuk halaman detail provider: satu baris per akun berisi
+ * ringkasan yang dibandingkan antar-akun (identitas, status, window
+ * terpanas, reset terpanas), terurut dari yang paling bisa dipakai
+ * (`sortedAccountsByUsage`). Barisnya bisa dibuka untuk melihat detail
+ * lengkap akun itu (`AccountDetail`) — semua window, tier, ID, dst.
+ * Sepuluh baris pertama tampil; sisanya di balik "Tampilkan semua".
+ */
+export function AccountTable({
+  accounts,
+  pending = false,
+}: {
+  accounts: AccountQuota[]
+  /** Kuota masih dimuat: tampilkan baris akun tiruan, bukan empty state. */
+  pending?: boolean
+}) {
+  const [showAll, setShowAll] = useState(false)
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+
+  if (pending && accounts.length === 0) {
+    return (
+      <div role="status">
+        <span className="sr-only">Memuat akun…</span>
+        <AccountTableSkeleton />
+      </div>
+    )
+  }
+  if (accounts.length === 0) {
+    return (
+      <div className="px-4 py-3.5">
+        <EmptyState
+          title="Tidak ada akun terdeteksi"
+          hint="Provider ini belum melaporkan akun. Backend saat ini tidak menyediakan cara untuk menambah atau mengubah akun dari panel."
+        />
+      </div>
+    )
+  }
+
+  const sorted = sortedAccountsByUsage(accounts)
+  const hidden = sorted.length - TABLE_PREVIEW
+  const shown = showAll ? sorted : sorted.slice(0, TABLE_PREVIEW)
+
+  const toggle = (key: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+
+  return (
+    <div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[460px] text-left">
+          <thead>
+            <tr className="border-b border-border text-[11px] text-faint">
+              <th scope="col" className="w-[160px] px-4 py-1.5 font-medium sm:w-[240px]">Akun</th>
+              <th scope="col" className="w-[110px] px-4 py-1.5 font-medium sm:w-[140px]">Status</th>
+              <th scope="col" className="px-4 py-1.5 font-medium">Terpakai</th>
+              <th scope="col" className="hidden w-[90px] px-4 py-1.5 text-right font-medium sm:table-cell">Reset</th>
+              <th scope="col" className="w-[40px] px-2 py-1.5">
+                <span className="sr-only">Detail</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {shown.map((a, i) => {
+              const key = `${a.email ?? a.account_id ?? 'akun'}-${i}`
+              const identity = a.email || a.account_id || 'Akun tanpa identitas'
+              const hot = hottestWindow(a)
+              const used = hot ? usedPercent(hot) : undefined
+              const label = hot ? hot.group || hot.name || 'Kuota' : 'Kuota'
+              const tone = remainingTone(used === undefined ? undefined : 100 - used)
+              const windowCount = a.windows?.length ?? 0
+              const isOpen = expanded.has(key)
+              return (
+                <Fragment key={key}>
+                  <tr className="hover:bg-surface-2/60">
+                    <td className="max-w-[200px] px-4 py-1.5">
+                      <span
+                        className={`block truncate text-[13px] leading-5 font-medium text-ink ${
+                          a.email ? '' : 'font-mono text-[12px]'
+                        }`}
+                        title={identity}
+                      >
+                        {identity}
+                      </span>
+                    </td>
+                    <td className="px-4 py-1.5 whitespace-nowrap">
+                      <StatusText status={a.status} />
+                    </td>
+                    <td className="px-4 py-1.5">
+                      <div
+                        className="flex min-w-[120px] items-center gap-2.5 sm:min-w-[170px]"
+                        title={
+                          hot
+                            ? `${label} terpakai${hot.resets_at ? ` · reset ${fmtTime(hot.resets_at)}` : ''}`
+                            : 'Tidak ada window kuota'
+                        }
+                      >
+                        <div
+                          className="relative h-1 min-w-[72px] flex-1 overflow-hidden rounded-full bg-surface-2"
+                          role="progressbar"
+                          aria-label={`${label} terpakai`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={used === undefined ? undefined : Math.round(used)}
+                        >
+                          <div
+                            className={`h-full rounded-full transition-[width] duration-500 ${tone ? TONE_BG[tone] : 'bg-faint'}`}
+                            style={{ width: `${Math.min(100, Math.max(0, used ?? 0))}%` }}
+                          />
+                        </div>
+                        <span className="w-[52px] shrink-0 text-right text-[11.5px] font-medium whitespace-nowrap tabular-nums text-ink">
+                          {used === undefined ? '—' : `${Math.round(used)}%`}
+                        </span>
+                        {windowCount > 1 && (
+                          <span
+                            className="shrink-0 text-[11px] text-faint tabular-nums"
+                            title="Akun ini punya window kuota lain; buka detail untuk melihat semuanya"
+                          >
+                            +{windowCount - 1}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td
+                      className="hidden px-4 py-1.5 text-right text-[11.5px] whitespace-nowrap text-muted tabular-nums sm:table-cell"
+                      title={hot?.resets_at ? `Reset ${fmtTime(hot.resets_at)}` : undefined}
+                    >
+                      {hot?.resets_at ? fmtClock(hot.resets_at) : '—'}
+                    </td>
+                    <td className="px-2 py-1.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => toggle(key)}
+                        aria-expanded={isOpen}
+                        aria-label={`${isOpen ? 'Tutup' : 'Buka'} detail ${identity}`}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                      >
+                        <ChevronDown
+                          size={13}
+                          aria-hidden="true"
+                          className={`transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+                    </td>
+                  </tr>
+                  {isOpen && (
+                    <tr>
+                      <td colSpan={5} className="bg-surface-2/40 px-4 py-3">
+                        <AccountDetail account={a} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      {hidden > 0 && (
+        <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => setShowAll((v) => !v)}
+            aria-expanded={showAll}
+            className="text-[12px] font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+          >
+            {showAll ? 'Tampilkan lebih sedikit' : `Tampilkan semua ${fmtNum(sorted.length)} akun`}
+          </button>
+          <span className="text-[11px] text-faint tabular-nums">
+            {showAll ? `${fmtNum(sorted.length)} akun` : `${TABLE_PREVIEW} dari ${fmtNum(sorted.length)}`}
           </span>
         </div>
       )}

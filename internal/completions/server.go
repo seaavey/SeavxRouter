@@ -204,7 +204,9 @@ func upstreamError(err error) *apiError {
 		return &apiError{http.StatusTooManyRequests, err.Error(), "insufficient_quota", "insufficient_quota"}
 	case backend.ErrorClassContextLimit:
 		return &apiError{http.StatusUnprocessableEntity, err.Error(), "invalid_request_error", "context_length_exceeded"}
-	case backend.ErrorClassClient:
+	case backend.ErrorClassClient, backend.ErrorClassUnsupportedCapability:
+		// A capability rejection is still a 400 for a direct model request;
+		// only combos fall over to a provider that supports the feature.
 		return &apiError{backend.StatusCode(err), err.Error(), "invalid_request_error", "invalid_request"}
 	case backend.ErrorClassProviderAuth:
 		return &apiError{http.StatusBadGateway, err.Error(), "backend_error", "provider_authentication_failure"}
@@ -268,7 +270,7 @@ func streamErrorMetadata(err error) streamErrorInfo {
 	switch class {
 	case backend.ErrorClassRateLimited, backend.ErrorClassCapacityExhausted:
 		info.anthropicType = "rate_limit_error"
-	case backend.ErrorClassContextLimit, backend.ErrorClassClient:
+	case backend.ErrorClassContextLimit, backend.ErrorClassClient, backend.ErrorClassUnsupportedCapability:
 		info.anthropicType = "invalid_request_error"
 	case backend.ErrorClassAmbiguous:
 		info.anthropicType = "api_error"

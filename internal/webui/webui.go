@@ -7,20 +7,44 @@
 package webui
 
 import (
+	"bytes"
 	"embed"
+	"hash/fnv"
 	"io/fs"
 	"net/http"
+	"path"
+	"strconv"
 	"strings"
+	"time"
 )
 
 //go:embed web/dist
 var dist embed.FS
 
+const (
+	// assetsPrefix holds Vite's content-hashed output (index-<hash>.js/.css).
+	// Their names change on every build, so they can be cached forever.
+	assetsPrefix = "assets/"
+	// hashedAssetMaxAge is one year; paired with immutable, browsers will not
+	// revalidate a hashed asset until the URL changes.
+	hashedAssetMaxAge = 365 * 24 * time.Hour
+	// staticMaxAge applies to stable-name files (providers/*.png, favicons,
+	// etc.). A day balances freshness after an image swap with fewer requests.
+	staticMaxAge = 24 * time.Hour
+)
+
 // Handler serves the admin panel under /admin/. GET /admin/ returns
 // index.html; any other /admin/* path that is not a built asset falls back
-// to index.html so client-side routing works. index.html is always served
-// with Cache-Control: no-store so a new deploy is picked up immediately;
-// built assets may be cached for an hour.
+// to index.html so client-side routing works.
+//
+// Cache policy:
+//   - index.html: Cache-Control: no-store, so a new deploy is picked up on the
+//     very next navigation (it references the new hashed assets).
+//   - /admin/assets/*: public, max-age=1y, immutable — names are content-hashed.
+//   - other static files: public, max-age=1d.
+//
+// Every response carries an ETag so conditional requests (If-None-Match) get
+// a 304 Not Modified instead of the full body.
 func Handler() http.Handler {
 	sub, err := fs.Sub(dist, "web/dist")
 	if err != nil {
@@ -29,31 +53,58 @@ func Handler() http.Handler {
 			http.Error(w, "admin panel unavailable", http.StatusNotFound)
 		})
 	}
-	files := http.FileServer(http.FS(sub))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.TrimPrefix(r.URL.Path, "/admin")
 		rel = strings.TrimPrefix(rel, "/")
-		if rel == "" {
-			serveIndex(w)
+		if rel == "" || rel == "index.html" {
+			serveIndex(w, r, sub)
 			return
 		}
 		if info, err := fs.Stat(sub, rel); err != nil || info.IsDir() {
 			// Unknown path under /admin/: SPA fallback.
-			serveIndex(w)
+			serveIndex(w, r, sub)
 			return
 		}
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		http.StripPrefix("/admin", files).ServeHTTP(w, r)
+		serveFile(w, r, sub, rel)
 	})
 }
 
-func serveIndex(w http.ResponseWriter) {
-	data, err := dist.ReadFile("web/dist/index.html")
+// serveIndex serves index.html with no-store and a body-based ETag. no-store
+// already prevents revalidation, but the ETag keeps 304s working for clients
+// (or proxies) that choose to send If-None-Match anyway.
+func serveIndex(w http.ResponseWriter, r *http.Request, sub fs.FS) {
+	body, err := fs.ReadFile(sub, "index.html")
 	if err != nil {
 		http.Error(w, "admin panel unavailable", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(data)
+	w.Header().Set("ETag", etag(body))
+	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(body))
+}
+
+// serveFile serves an embedded file with the cache policy for its path.
+// http.ServeContent handles Range, If-None-Match and If-Modified-Since, so a
+// revalidating client gets a 304 with no body.
+func serveFile(w http.ResponseWriter, r *http.Request, sub fs.FS, rel string) {
+	body, err := fs.ReadFile(sub, rel)
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if strings.HasPrefix(rel, assetsPrefix) {
+		w.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(int(hashedAssetMaxAge.Seconds()))+", immutable")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(int(staticMaxAge.Seconds())))
+	}
+	w.Header().Set("ETag", etag(body))
+	http.ServeContent(w, r, path.Base(rel), time.Time{}, bytes.NewReader(body))
+}
+
+// etag returns a weak ETag derived from a hash of the content.
+func etag(data []byte) string {
+	h := fnv.New64a()
+	_, _ = h.Write(data)
+	return `W/"` + strconv.FormatUint(h.Sum64(), 16) + `"`
 }

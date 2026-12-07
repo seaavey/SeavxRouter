@@ -452,7 +452,7 @@ export function LogsPage() {
                   value={pageSize}
                   onChange={(e) => table.setPageSize(Number(e.target.value))}
                   aria-label="Baris per halaman"
-                  className="h-7 rounded-md border border-border bg-surface px-1.5 text-[12px]"
+                  className="svx-select h-7 rounded-md border border-border bg-surface pl-2 text-[12px] text-ink"
                 >
                   {[10, 25, 50, 100].map((s) => (
                     <option key={s} value={s}>{s} / halaman</option>

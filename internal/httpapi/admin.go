@@ -17,11 +17,17 @@ import (
 	"seavxrouter/internal/backend"
 	"seavxrouter/internal/multi"
 	"seavxrouter/internal/providers/upstream"
+	"seavxrouter/internal/version"
 )
 
-// Version is the server version reported by GET /v1/admin/status. Release
-// builds override it with -ldflags "-X seavxrouter/internal/httpapi.Version=vX.Y.Z".
-var Version = "dev"
+// Version is the server version reported by GET /v1/admin/status. It defaults
+// to the build's version package (VERSION file, or -ldflags in release CI), and
+// can still be overridden directly with
+// -ldflags "-X seavxrouter/internal/httpapi.Version=vX.Y.Z".
+var Version = version.Version
+
+// Commit is the build's git commit, empty when not provided by -ldflags.
+var Commit = version.Commit
 
 // comboNameRE mirrors the combo-name rule in main.go (normalizeComboName):
 // lowercase, starts with a letter, a-z 0-9 _ - only, max 32 chars.
@@ -40,6 +46,13 @@ type comboStore interface {
 // (multi.MultiBackend.Providers).
 type providerLister interface {
 	Providers() []multi.ProviderEntry
+}
+
+// customModelAdder is the subset of multi.MultiBackend the admin model
+// handler needs to register operator-defined custom models.
+type customModelAdder interface {
+	AddCustomModel(id string) (bool, error)
+	CustomModelIDs() []string
 }
 
 // WithListenAddr records the listen address reported by GET /v1/admin/status.
@@ -74,6 +87,7 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{
 		"object":         "admin_status",
 		"version":        Version,
+		"commit":         Commit,
 		"uptime_seconds": int64(time.Since(s.startedAt).Seconds()),
 		"listen_addr":    s.listenAddr,
 		"usage_db":       s.usage != nil,
@@ -407,6 +421,9 @@ type adminModel struct {
 	ID     string `json:"id"`
 	Name   string `json:"name,omitempty"`
 	Hidden bool   `json:"hidden"`
+	// Custom marks IDs from the custom-model registry rather than upstream
+	// discovery.
+	Custom bool `json:"custom,omitempty"`
 }
 
 // handleAdminModels lists the model catalog with hidden status, plus the raw
@@ -440,6 +457,12 @@ func (s *Server) adminModelList(ctx context.Context) ([]adminModel, []string, st
 		ids = []string{}
 	}
 	sort.Strings(ids)
+	customSet := map[string]bool{}
+	if adder, ok := s.backend.(customModelAdder); ok {
+		for _, id := range adder.CustomModelIDs() {
+			customSet[id] = true
+		}
+	}
 	data := []adminModel{}
 	seen := make(map[string]bool, len(ids))
 	models, err := s.backend.Models(ctx)
@@ -449,14 +472,23 @@ func (s *Server) adminModelList(ctx context.Context) ([]adminModel, []string, st
 	} else {
 		for _, m := range models {
 			seen[m.ID] = true
-			data = append(data, adminModel{ID: m.ID, Name: m.Name, Hidden: s.hidden.Hidden(m.ID)})
+			data = append(data, adminModel{ID: m.ID, Name: m.Name, Hidden: s.hidden.Hidden(m.ID), Custom: customSet[m.ID]})
 		}
 	}
+	blocklisted := make(map[string]bool, len(ids))
 	for _, id := range ids {
+		blocklisted[id] = true
 		if strings.HasSuffix(id, "/") || seen[id] {
 			continue
 		}
-		data = append(data, adminModel{ID: id, Hidden: true})
+		data = append(data, adminModel{ID: id, Hidden: true, Custom: customSet[id]})
+	}
+	// Registered custom models whose provider failed to load (or that are
+	// otherwise absent above) still belong in the operator list.
+	for id := range customSet {
+		if !seen[id] && !blocklisted[id] {
+			data = append(data, adminModel{ID: id, Custom: true})
+		}
 	}
 	sort.Slice(data, func(i, j int) bool { return data[i].ID < data[j].ID })
 	return data, ids, modelsErr
@@ -538,10 +570,73 @@ func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		s.writeAdminModel(w, id)
+	case "add":
+		s.handleAdminAddCustomModel(w, r, req.ID)
 	default:
-		writeError(w, &apiError{http.StatusBadRequest, "unknown action (want hide, unhide or list)", "invalid_request_error", "invalid_action"})
+		writeError(w, &apiError{http.StatusBadRequest, "unknown action (want hide, unhide, add or list)", "invalid_request_error", "invalid_action"})
 		return
 	}
+}
+
+// handleAdminAddCustomModel registers one operator-defined model ID that the
+// serving provider's upstream catalog does not list. The ID must be a full
+// "provider/model" ID for a configured provider; it is persisted in the
+// custom-models registry and routed by the multi backend from then on.
+func (s *Server) handleAdminAddCustomModel(w http.ResponseWriter, r *http.Request, rawID string) {
+	id, err := multi.ValidateCustomModelID(rawID)
+	if err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, err.Error(), "invalid_request_error", "invalid_model_id"})
+		return
+	}
+	adder, ok := s.backend.(customModelAdder)
+	if !ok {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "custom models are not configured on this server", "server_error", "custom_models_unavailable"})
+		return
+	}
+	providerName, _, _ := strings.Cut(id, "/")
+	if lister, ok := s.backend.(providerLister); ok {
+		configured := false
+		for _, entry := range lister.Providers() {
+			if entry.Name == providerName || (providerName == "cf" && entry.Name == "cloudflare") {
+				configured = true
+				break
+			}
+		}
+		if !configured {
+			writeError(w, &apiError{http.StatusBadRequest, fmt.Sprintf("provider %q is not configured on this server", providerName), "invalid_request_error", "unknown_provider"})
+			return
+		}
+	}
+	registered := false
+	for _, existing := range adder.CustomModelIDs() {
+		if existing == id {
+			registered = true
+			break
+		}
+	}
+	if !registered {
+		// A model discovery already lists needs no registration; refusing
+		// here keeps the registry free of duplicates that would silently
+		// shadow the discovered entry.
+		if data, _, _ := s.adminModelList(r.Context()); data != nil {
+			for _, m := range data {
+				if m.ID == id {
+					writeError(w, &apiError{http.StatusConflict, fmt.Sprintf("model %q already exists in the catalog", id), "invalid_request_error", "model_already_exists"})
+					return
+				}
+			}
+		}
+		if _, err := adder.AddCustomModel(id); err != nil {
+			writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save custom models: %v", err), "server_error", "custom_models_save_failed"})
+			return
+		}
+	}
+	writeJSON(w, map[string]any{
+		"object": "admin_model",
+		"id":     id,
+		"hidden": s.hidden.Hidden(id),
+		"custom": true,
+	})
 }
 
 // writeAdminModel reports one model's hidden status after a hide/unhide.

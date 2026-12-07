@@ -57,11 +57,15 @@ const (
 	ErrorClassCapacityExhausted ErrorClass = "provider_capacity_exhausted"
 	ErrorClassContextLimit      ErrorClass = "context_limit"
 	ErrorClassClient            ErrorClass = "client_error"
-	ErrorClassProviderAuth      ErrorClass = "provider_authentication_failure"
-	ErrorClassProviderAccess    ErrorClass = "provider_access_failure"
-	ErrorClassTemporary         ErrorClass = "temporary_upstream_failure"
-	ErrorClassAmbiguous         ErrorClass = "ambiguous_provider_rejection"
-	ErrorClassUnknown           ErrorClass = "unclassified"
+	// ErrorClassUnsupportedCapability is a provider rejecting a request
+	// feature it does not implement (tool calling, multimodal content). The
+	// request may be valid for another provider, so combos fall over.
+	ErrorClassUnsupportedCapability ErrorClass = "unsupported_provider_capability"
+	ErrorClassProviderAuth          ErrorClass = "provider_authentication_failure"
+	ErrorClassProviderAccess        ErrorClass = "provider_access_failure"
+	ErrorClassTemporary             ErrorClass = "temporary_upstream_failure"
+	ErrorClassAmbiguous             ErrorClass = "ambiguous_provider_rejection"
+	ErrorClassUnknown               ErrorClass = "unclassified"
 )
 
 // ClassifyError preserves typed upstream status through wrapping. Status takes
@@ -82,6 +86,9 @@ func ClassifyError(err error) ErrorClass {
 		case http.StatusPaymentRequired:
 			return ErrorClassCapacityExhausted
 		case http.StatusUnprocessableEntity:
+			if isUnsupportedCapabilityMessage(msg) {
+				return ErrorClassUnsupportedCapability
+			}
 			if isAmbiguousTrialBalance422(msg) {
 				return ErrorClassAmbiguous
 			}
@@ -90,6 +97,9 @@ func ClassifyError(err error) ErrorClass {
 			}
 			return ErrorClassClient
 		case http.StatusBadRequest:
+			if isUnsupportedCapabilityMessage(msg) {
+				return ErrorClassUnsupportedCapability
+			}
 			return ErrorClassClient
 		case http.StatusRequestEntityTooLarge:
 			// A body one provider rejects may fit another with a higher
@@ -151,6 +161,16 @@ func ClassifyError(err error) ErrorClass {
 	return ErrorClassUnknown
 }
 
+// isUnsupportedCapabilityMessage recognizes a provider saying it cannot
+// implement a feature the request uses. That is provider-specific rather than
+// a malformed request, so a combo may try a member that supports it.
+func isUnsupportedCapabilityMessage(msg string) bool {
+	if !containsAny(msg, "not supported", "unsupported", "not implemented", "does not support", "doesn't support") {
+		return false
+	}
+	return containsAny(msg, "tool calling", "tool call", "tool_calls", "tools", "function calling", "multimodal", "image input", "content must be a string")
+}
+
 func isAmbiguousTrialBalance422(msg string) bool {
 	// Any 422 that mentions a trial balance is ambiguous by construction:
 	// the upstream message ("too large for the remaining trial balance or
@@ -197,7 +217,15 @@ func IsRetryableError(err error) bool {
 	}
 }
 
-func IsFailoverError(err error) bool { return IsRetryableError(err) }
+// IsFailoverError reports whether a combo may try another member. Capability
+// rejections are provider-specific, so they fail over even though retrying the
+// same provider would be pointless.
+func IsFailoverError(err error) bool {
+	if ClassifyError(err) == ErrorClassUnsupportedCapability {
+		return true
+	}
+	return IsRetryableError(err)
+}
 
 func IsAuthError(err error) bool { return ClassifyError(err) == ErrorClassProviderAuth }
 

@@ -106,6 +106,32 @@ func TestUnknown422IsClientErrorAndNotFailover(t *testing.T) {
 	}
 }
 
+func TestUnsupportedCapabilityFallsOverOnlyInCombo(t *testing.T) {
+	cases := []string{
+		"400 Bad Request: messages[3].role must be one of system, user, assistant (tool calling is not supported)",
+		"400 Bad Request: messages[1].content must be a string (multimodal content not supported)",
+	}
+	for _, msg := range cases {
+		err := &HTTPError{Status: http.StatusBadRequest, Message: msg}
+		if got := ClassifyError(err); got != ErrorClassUnsupportedCapability {
+			t.Errorf("ClassifyError(%q) = %q, want %q", msg, got, ErrorClassUnsupportedCapability)
+		}
+		if !IsFailoverError(err) {
+			t.Errorf("IsFailoverError(%q) = false, want true", msg)
+		}
+		if IsRetryableError(err) || IsQuotaError(err) {
+			t.Errorf("retryable=%v quota=%v for %q, want neither", IsRetryableError(err), IsQuotaError(err), msg)
+		}
+	}
+	plain := &HTTPError{Status: http.StatusBadRequest, Message: "400 Bad Request: messages[2].content must not be empty"}
+	if got := ClassifyError(plain); got != ErrorClassClient {
+		t.Fatalf("plain 400 ClassifyError = %q, want %q", got, ErrorClassClient)
+	}
+	if IsFailoverError(plain) {
+		t.Fatal("plain 400 must not fail over")
+	}
+}
+
 func Test409ConflictIsFailoverButNotQuota(t *testing.T) {
 	err := &HTTPError{Status: http.StatusConflict, Message: "409 Conflict: This trial requires an eligible model and text-only content. Check the model and request content."}
 	if got := ClassifyError(err); got != ErrorClassProviderAccess {

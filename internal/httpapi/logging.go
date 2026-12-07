@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,6 +63,21 @@ const requestLogSchema = `CREATE TABLE IF NOT EXISTS request_logs (
 	total_tokens INTEGER NOT NULL DEFAULT 0
 )`
 
+// requestStatsSchema is the compact, never-pruned ledger behind the aggregate
+// metrics. request_logs keeps only the newest bodies; this table keeps one
+// small row per request so success rate and latency cover all recorded
+// traffic.
+const requestStatsSchema = `CREATE TABLE IF NOT EXISTS request_stats (
+	ts TEXT NOT NULL,
+	provider TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	status INTEGER NOT NULL DEFAULT 0,
+	duration_ms INTEGER NOT NULL DEFAULT 0
+)`
+
+const insertRequestStatSQL = `INSERT INTO request_stats (ts, provider, model, status, duration_ms)
+ VALUES (?, ?, ?, ?, ?)`
+
 // RecordLog queues one request log. Retention pruning runs in batches with the
 // other queued writes instead of on every request.
 func (s *UsageStore) RecordLog(e RequestLog) error {
@@ -81,6 +97,12 @@ func insertRequestLog(db execer, e *RequestLog) error {
 		e.Request, e.Response,
 		e.InputTokens, e.OutputTokens, e.ThinkingTokens, e.CacheReadTokens, e.TotalTokens,
 	)
+	if err != nil {
+		return err
+	}
+	// Same transaction as the detail row: a request is either fully recorded
+	// in both ledgers or not recorded at all.
+	_, err = db.Exec(insertRequestStatSQL, e.TS, e.Provider, e.Model, e.Status, e.DurationMS)
 	return err
 }
 
@@ -176,6 +198,95 @@ func (s *UsageStore) QueryLog(id string) (*RequestLog, error) {
 		return nil, err
 	}
 	return &e, nil
+}
+
+// LogStats aggregates the compact stats ledger. It covers every recorded
+// request, not just the bodies still present in request_logs.
+type LogStats struct {
+	Requests      int     `json:"requests"`
+	Successful    int     `json:"successful"`
+	ClientErrors  int     `json:"client_errors"`
+	ServerErrors  int     `json:"server_errors"`
+	Other         int     `json:"other"`
+	SuccessRate   float64 `json:"success_rate"`
+	AvgDurationMS int64   `json:"avg_duration_ms"`
+	P95DurationMS int64   `json:"p95_duration_ms"`
+}
+
+// LogStatsFilter narrows the aggregate by time range, provider, or model.
+type LogStatsFilter struct {
+	Start    *time.Time
+	End      *time.Time
+	Provider string
+	Model    string
+}
+
+func logStatsWhere(f LogStatsFilter) (string, []any) {
+	conds := []string{}
+	args := []any{}
+	if f.Start != nil {
+		conds = append(conds, "ts >= ?")
+		args = append(args, f.Start.UTC().Format(usageTimestampLayout))
+	}
+	if f.End != nil {
+		conds = append(conds, "ts <= ?")
+		args = append(args, f.End.UTC().Format(usageTimestampLayout))
+	}
+	if f.Provider != "" {
+		conds = append(conds, "provider = ?")
+		args = append(args, f.Provider)
+	}
+	if f.Model != "" {
+		conds = append(conds, "model = ?")
+		args = append(args, f.Model)
+	}
+	if len(conds) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+// QueryLogStats returns aggregate counts, success rate, average duration, and
+// p95 duration over the matching rows in request_stats.
+func (s *UsageStore) QueryLogStats(f LogStatsFilter) (LogStats, error) {
+	if err := s.Flush(); err != nil {
+		return LogStats{}, err
+	}
+	where, args := logStatsWhere(f)
+
+	var st LogStats
+	var totalDuration int64
+	err := s.db.QueryRow(`SELECT COUNT(*),
+		COALESCE(SUM(CASE WHEN status BETWEEN 200 AND 299 THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN status BETWEEN 400 AND 499 THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(duration_ms), 0)
+		FROM request_stats`+where, args...).
+		Scan(&st.Requests, &st.Successful, &st.ClientErrors, &st.ServerErrors, &totalDuration)
+	if err != nil {
+		return LogStats{}, fmt.Errorf("summing request stats: %w", err)
+	}
+	if st.Requests == 0 {
+		return LogStats{}, nil
+	}
+	st.Other = st.Requests - st.Successful - st.ClientErrors - st.ServerErrors
+	st.SuccessRate = float64(st.Successful) * 100 / float64(st.Requests)
+	st.AvgDurationMS = int64(math.Round(float64(totalDuration) / float64(st.Requests)))
+
+	// Nearest-rank percentile, matching the panel's previous calculation:
+	// index floor(n * 0.95), clamped to the last row.
+	idx := int(float64(st.Requests) * 0.95)
+	if idx >= st.Requests {
+		idx = st.Requests - 1
+	}
+	err = s.db.QueryRow(
+		"SELECT duration_ms FROM request_stats"+where+" ORDER BY duration_ms LIMIT 1 OFFSET ?",
+		append(args, idx)...,
+	).Scan(&st.P95DurationMS)
+	if err != nil {
+		return LogStats{}, fmt.Errorf("reading request stats p95: %w", err)
+	}
+	return st, nil
 }
 
 // logEntry is the in-flight log record attached to a request context.
@@ -460,6 +571,36 @@ func (s *Server) handleLogging(w http.ResponseWriter, r *http.Request) {
 		"object":       "logging",
 		"generated_at": time.Now().UTC(),
 		"data":         data,
+	})
+}
+
+// handleLogStats returns aggregate metrics from the full stats ledger.
+func (s *Server) handleLogStats(w http.ResponseWriter, r *http.Request) {
+	if s.usage == nil {
+		writeError(w, &apiError{http.StatusNotFound, "logging is disabled", "invalid_request_error", "logging_disabled"})
+		return
+	}
+	q := r.URL.Query()
+	f := LogStatsFilter{Provider: q.Get("provider"), Model: q.Get("model")}
+	var err error
+	if f.Start, err = parseUsageTime(q.Get("start")); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid start: " + err.Error(), "invalid_request_error", "invalid_time"})
+		return
+	}
+	if f.End, err = parseUsageTime(q.Get("end")); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid end: " + err.Error(), "invalid_request_error", "invalid_time"})
+		return
+	}
+	stats, err := s.usage.QueryLogStats(f)
+	if err != nil {
+		slog.Warn("log stats query failed", "err", err)
+		writeError(w, &apiError{http.StatusInternalServerError, "log stats query failed", "server_error", "log_stats_failed"})
+		return
+	}
+	writeJSON(w, map[string]any{
+		"object":       "logging.stats",
+		"generated_at": time.Now().UTC(),
+		"data":         stats,
 	})
 }
 

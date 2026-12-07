@@ -35,6 +35,9 @@ type MultiBackend struct {
 	Custom map[string]backend.BackendAPI
 	// Combos holds named fallback lists requested as "combo/<name>".
 	Combos *Combos
+	// CustomModels optionally registers provider/model IDs that an upstream
+	// catalog does not list but its chat endpoint serves. Nil disables it.
+	CustomModels *CustomModels
 	// breaker skips combo members that recently failed with transient errors.
 	breaker comboBreaker
 }
@@ -54,6 +57,76 @@ func (m *MultiBackend) custom(name string) (backend.BackendAPI, bool) {
 		return nil, false
 	}
 	return b, true
+}
+
+// AddCustomModel registers a full provider/model ID in the custom-model
+// registry (see CustomModels). It reports false when already registered.
+func (m *MultiBackend) AddCustomModel(id string) (bool, error) {
+	if m.CustomModels == nil {
+		return false, fmt.Errorf("custom models are not configured on this server")
+	}
+	return m.CustomModels.Add(id)
+}
+
+// CustomModelIDs returns the registered custom model IDs, sorted.
+func (m *MultiBackend) CustomModelIDs() []string {
+	if m.CustomModels == nil {
+		return nil
+	}
+	return m.CustomModels.IDs()
+}
+
+// isCustomModel reports whether a full model ID is in the custom registry.
+func (m *MultiBackend) isCustomModel(id string) bool {
+	return m.CustomModels != nil && m.CustomModels.Has(id)
+}
+
+// providerBackendFor returns the backend serving a provider name and its
+// canonical name ("cf" resolves to the "cloudflare" backend). Nil when the
+// provider is not configured.
+func (m *MultiBackend) providerBackendFor(name string) (backend.BackendAPI, string) {
+	switch name {
+	case "antigravity":
+		return m.Antigravity, name
+	case "codex":
+		return m.Codex, name
+	case "codebuddy":
+		return m.CodeBuddy, name
+	case "qoder":
+		return m.Qoder, name
+	case "kiro":
+		return m.Kiro, name
+	case "verboo":
+		return m.Verboo, name
+	case "nvidia":
+		return m.NVIDIA, name
+	case "groq":
+		return m.Groq, name
+	case "cloudflare", "cf":
+		return m.Cloudflare, "cloudflare"
+	case "ccode":
+		return m.CCode, name
+	case "opencode":
+		return m.OpenCode, name
+	}
+	if b, ok := m.custom(name); ok {
+		return b, name
+	}
+	return nil, ""
+}
+
+// normalizeCustomBare maps a registered bare model ID to the spelling the
+// serving backend expects, mirroring resolveNamed's per-provider handling.
+func normalizeCustomBare(provider, bare string) string {
+	switch provider {
+	case "codebuddy":
+		return codebuddy.ModelID(bare)
+	case "kiro":
+		return kiro.ModelID(bare)
+	case "codex", "antigravity":
+		return normalizeModel(bare)
+	}
+	return bare
 }
 
 func (m *MultiBackend) customNames() []string {
@@ -205,6 +278,16 @@ func (m *MultiBackend) resolve(ctx context.Context, model string) (backend.Backe
 // resolveNamed is resolve plus the provider name, which callers report in
 // usage and logs for models served through a combo.
 func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.BackendAPI, string, string, error) {
+	// Registered custom models bypass the per-provider catalog check below:
+	// the upstream endpoint serves them even though its catalog omits them.
+	if m.isCustomModel(model) {
+		name, bare, _ := strings.Cut(model, "/")
+		b, canonical := m.providerBackendFor(name)
+		if b == nil {
+			return nil, "", "", fmt.Errorf("%s provider not configured; cannot serve custom model %q", name, model)
+		}
+		return b, normalizeCustomBare(canonical, bare), canonical, nil
+	}
 	if name, id, ok := strings.Cut(model, "/"); ok {
 		switch name {
 		case "codex":
@@ -382,6 +465,24 @@ func (m *MultiBackend) modelsFromProviderFetch(providers []providerList, fetched
 	for _, name := range m.Combos.Names() {
 		out = append(out, backend.Model{ID: ComboPrefix + name, Name: ComboPrefix + name})
 	}
+	// Registered custom models join the catalog unless discovery already
+	// lists them (then the discovered entry wins and no duplicate appears).
+	if m.CustomModels != nil {
+		seen := make(map[string]bool, len(out))
+		for _, mo := range out {
+			seen[mo.ID] = true
+		}
+		for _, id := range m.CustomModels.IDs() {
+			if seen[id] {
+				continue
+			}
+			name := id
+			if _, bare, ok := strings.Cut(id, "/"); ok {
+				name = bare
+			}
+			out = append(out, backend.Model{ID: id, Name: name})
+		}
+	}
 	if len(out) == 0 && lastErr != nil {
 		return nil, ids, lastErr
 	}
@@ -508,6 +609,11 @@ func (m *MultiBackend) providerLists() []providerList {
 func (m *MultiBackend) HasModel(ctx context.Context, id string) bool {
 	if _, ok := m.comboMembers(id); ok {
 		return true
+	}
+	if m.isCustomModel(id) {
+		name, _, _ := strings.Cut(id, "/")
+		b, _ := m.providerBackendFor(name)
+		return b != nil
 	}
 	b, model, err := m.resolve(ctx, id)
 	if err != nil {
@@ -770,6 +876,13 @@ func aggregateComboFailure(combo string, attempts []ComboAttempt) *ComboFailure 
 			ambiguous = true
 		case backend.ErrorClassProviderAccess:
 			terminal = true
+		case backend.ErrorClassUnsupportedCapability:
+			// No eligible member implements the request feature (tool
+			// calling, images). The request itself is fine, so this is an
+			// upstream capability gap, not a client error: aggregate Mixed
+			// (502) instead of Terminal (400).
+			ambiguous = true
+			f.EligibleTried++
 		default:
 			terminal = true
 		}

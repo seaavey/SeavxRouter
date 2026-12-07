@@ -233,10 +233,26 @@ export interface LogsResponse {
   data: LogEntry[]
   total?: number
 }
+export interface LogStats {
+  requests: number
+  successful: number
+  client_errors: number
+  server_errors: number
+  other: number
+  success_rate: number
+  avg_duration_ms: number
+  p95_duration_ms: number
+}
+export interface LogStatsResponse {
+  object: string
+  generated_at: string
+  data: LogStats
+}
 
 // --- Endpoint admin BARU (kontrak dengan backend-engineer) -----------------
 export interface AdminStatus {
   version?: string
+  commit?: string
   uptime?: string
   uptime_seconds?: number
   listen?: string
@@ -276,7 +292,11 @@ export interface AdminProvider {
 }
 export interface AdminModel {
   id: string
+  /** Nama tampilan dari /v1/admin/models; kosong untuk entri blocklist murni. */
+  name?: string
   hidden?: boolean
+  /** Dari registri custom-models di server, bukan discovery upstream. */
+  custom?: boolean
   owned_by?: string
   [k: string]: unknown
 }
@@ -319,6 +339,14 @@ export const api = {
     apiFetch<LogsResponse>(
       `/v1/logging?limit=${limit}&offset=${offset}${includeAll ? '&include=all' : ''}`,
     ),
+  logStats: (params: { start?: string; end?: string; provider?: string; model?: string } = {}) => {
+    const q = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) {
+      if (v) q.set(k, v)
+    }
+    const qs = q.toString()
+    return apiFetch<LogStatsResponse>(`/v1/logging/stats${qs ? `?${qs}` : ''}`)
+  },
   log: (id: string) => apiFetch<LogEntry>(`/v1/logging/${encodeURIComponent(id)}`),
   chat: (body: Record<string, unknown>) =>
     apiFetch<Record<string, unknown>>('/v1/chat/completions', {
@@ -346,6 +374,12 @@ export const api = {
     apiFetch<unknown>('/v1/admin/models', {
       method: 'POST',
       body: JSON.stringify({ action: hidden ? 'hide' : 'unhide', id }),
+    }),
+  /** Daftarkan model custom (id penuh "provider/model") ke katalog server. */
+  addCustomModel: (id: string) =>
+    apiFetch<{ id: string; hidden: boolean; custom?: boolean }>('/v1/admin/models', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'add', id }),
     }),
   keys: () => apiFetch<{ data: TenantKey[] } | TenantKey[]>('/v1/keys'),
   createKey: (name: string, budget_usd = 0, limit_token = 0) =>

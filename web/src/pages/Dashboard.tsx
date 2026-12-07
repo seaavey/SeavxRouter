@@ -6,6 +6,7 @@ import { type LogEntry } from '../lib/api'
 import {
   adminStatusQueryOptions,
   compressionQueryOptions,
+  logStatsQueryOptions,
   logsQueryOptions,
   usageByModelQueryOptions,
   usageByProviderQueryOptions,
@@ -56,6 +57,8 @@ export function DashboardPage() {
   const byModelQ = useQuery(usageByModelQueryOptions(range))
   const compressionQ = useQuery(compressionQueryOptions())
   const logsQ = useQuery(logsQueryOptions())
+  const statsQ = useQuery(logStatsQueryOptions({ range }))
+  const stats = statsQ.data?.data
   const adminQ = useQuery(adminStatusQueryOptions())
 
   const totals = usageQ.data?.totals
@@ -72,10 +75,11 @@ export function DashboardPage() {
     .sort((a, b) => b.requests - a.requests)
     .slice(0, 4)
 
-  // Metrik dari 100 log terakhir — bukan sampel penuh, jadi selalu disebutkan.
+  // Tabel "Permintaan terakhir" memakai snapshot log terbaru; metrik di atas
+  // dihitung server dari seluruh ledger statistik, bukan dari tabel ini.
   const snapshot = logsQ.data?.data ?? []
   // Live-tail: pesan baru dari /v1/logging/stream ditaruh di depan snapshot,
-  // de-dupe by id, dan dipotong 100 supaya metrik tetap "100 log terakhir".
+  // de-dupe by id, dan dipotong 100 supaya tabel tetap ringkas.
   const live = useSSE<LogEntry>({
     path: '/v1/logging/stream',
     event: 'log',
@@ -84,9 +88,10 @@ export function DashboardPage() {
   })
 
   // Tiap log baru dari SSE, segarkan ringkasan pemakaian (Permintaan/Token/
-  // Biaya) supaya AnimatedNumber ikut bergerak, bukan nunggu stale 60 dtk.
-  // Di-throttle ~1,5 dtk (leading + trailing) supaya stream deras tidak
-  // membanjiri backend, tapi log terakhir tetap memicu satu refresh.
+  // Biaya) dan statistik request supaya AnimatedNumber ikut bergerak, bukan
+  // nunggu stale 60 dtk. Di-throttle ~1,5 dtk (leading + trailing) supaya
+  // stream deras tidak membanjiri backend, tapi log terakhir tetap memicu
+  // satu refresh.
   const qc = useQueryClient()
   const lastLiveId = live.messages[0]?.id
   const seenLiveId = useRef<string | undefined>(undefined)
@@ -99,6 +104,7 @@ export function DashboardPage() {
       lastRefresh.current = Date.now()
       void qc.invalidateQueries({ queryKey: ['usage', range] })
       void qc.invalidateQueries({ queryKey: ['usage-by-provider', range] })
+      void qc.invalidateQueries({ queryKey: ['log-stats'] })
     }
     const wait = 1500 - (Date.now() - lastRefresh.current)
     if (wait <= 0) {
@@ -117,20 +123,12 @@ export function DashboardPage() {
     .filter((l, i, arr) => arr.findIndex((x) => x.id === l.id) === i)
     .slice(0, 100)
   const logCount = logs.length
-  const okCount = logs.filter((l) => l.status >= 200 && l.status < 300).length
-  const clientErrors = logs.filter((l) => l.status >= 400 && l.status < 500).length
-  const serverErrors = logs.filter((l) => l.status >= 500).length
-  const successRate = logCount > 0 ? (okCount / logCount) * 100 : undefined
-  const avgLatency =
-    logCount > 0
-      ? Math.round(logs.reduce((sum, l) => sum + (l.duration_ms || 0), 0) / logCount)
-      : undefined
 
   const statusBuckets = [
-    { label: '2xx sukses', count: okCount, tone: 'bg-success' },
-    { label: '4xx client', count: clientErrors, tone: 'bg-warning' },
-    { label: '5xx server', count: serverErrors, tone: 'bg-danger' },
-    { label: 'Lainnya', count: logCount - okCount - clientErrors - serverErrors, tone: 'bg-faint' },
+    { label: '2xx sukses', count: stats?.successful ?? 0, tone: 'bg-success' },
+    { label: '4xx client', count: stats?.client_errors ?? 0, tone: 'bg-warning' },
+    { label: '5xx server', count: stats?.server_errors ?? 0, tone: 'bg-danger' },
+    { label: 'Lainnya', count: stats?.other ?? 0, tone: 'bg-faint' },
   ]
   const statusMax = Math.max(1, ...statusBuckets.map((b) => b.count))
 
@@ -192,19 +190,37 @@ export function DashboardPage() {
               />
               <Stat
                 label="Success rate"
-                value={<AnimatedNumber value={successRate} format={fmtPercent} />}
+                value={
+                  <AnimatedNumber
+                    value={stats?.requests ? stats.success_rate : undefined}
+                    format={fmtPercent}
+                  />
+                }
                 hint={
-                  logsQ.isPending
-                    ? 'Memuat log…'
-                    : logCount > 0
-                      ? `${okCount}/${logCount} request terakhir`
-                      : 'Belum ada request'
+                  statsQ.isError
+                    ? 'Tidak tersedia'
+                    : statsQ.isPending
+                      ? 'Memuat…'
+                      : stats && stats.requests > 0
+                        ? `${fmtNum(stats.successful)}/${fmtNum(stats.requests)} request · sejak ${fmtTime(start)}`
+                        : 'Belum ada request'
                 }
               />
               <Stat
                 label="Latency rata-rata"
-                value={<AnimatedNumber value={avgLatency} format={fmtDuration} />}
-                hint={logCount > 0 ? '100 log terakhir' : 'Belum ada data'}
+                value={
+                  <AnimatedNumber
+                    value={stats?.requests ? stats.avg_duration_ms : undefined}
+                    format={fmtDuration}
+                  />
+                }
+                hint={
+                  statsQ.isError
+                    ? 'Tidak tersedia'
+                    : stats && stats.requests > 0
+                      ? `${fmtNum(stats.requests)} request pada rentang ini`
+                      : 'Belum ada data'
+                }
               />
               <Stat
                 label="Provider"
@@ -302,12 +318,12 @@ export function DashboardPage() {
         </Card>
 
         <div className="space-y-4">
-          <Card title="Status request" subtitle="Distribusi dari 100 log terakhir">
-            {logsQ.isPending ? (
+          <Card title="Status request" subtitle="Distribusi seluruh request pada rentang ini">
+            {statsQ.isPending ? (
               <ChartSkeleton rows={4} />
-            ) : logsQ.isError ? (
-              <ErrorBox error={logsQ.error} onRetry={() => logsQ.refetch()} />
-            ) : logCount === 0 ? (
+            ) : statsQ.isError ? (
+              <ErrorBox error={statsQ.error} onRetry={() => statsQ.refetch()} />
+            ) : !stats || stats.requests === 0 ? (
               <p className="py-2 text-[12px] text-muted">Belum ada request tercatat.</p>
             ) : (
               <div className="space-y-2">

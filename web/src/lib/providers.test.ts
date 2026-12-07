@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  accountStatusGroup,
   accountStats,
   accountsForRow,
   buildProviderRows,
   extent,
   formatProviderName,
+  mergeCatalogModels,
   providerAuthType,
   providerModels,
+  sortedAccountsByUsage,
 } from './providers'
 import type { AdminProvider } from './api'
 
@@ -120,6 +123,7 @@ describe('accountStats', () => {
     expect(stats.total).toBe(3)
     expect(stats.ready).toBe(1)
     expect(stats.limited).toBe(1)
+    expect(stats.unusable).toBe(1)
     expect(stats.maxUsedPercent).toBe(100)
     expect(stats.hottestWindow).toBe('weekly')
   })
@@ -163,6 +167,78 @@ describe('accountStats', () => {
   })
 })
 
+describe('accountStatusGroup', () => {
+  it('ready/ok/active usable, limited sendiri, sisanya unusable', () => {
+    expect(accountStatusGroup('ready')).toBe('usable')
+    expect(accountStatusGroup('ACTIVE')).toBe('usable')
+    expect(accountStatusGroup('limited')).toBe('limited')
+    expect(accountStatusGroup('suspended')).toBe('unusable')
+    expect(accountStatusGroup('banned')).toBe('unusable')
+    expect(accountStatusGroup('revoked')).toBe('unusable')
+    expect(accountStatusGroup(undefined)).toBe('unusable')
+  })
+})
+
+describe('sortedAccountsByUsage', () => {
+  const acc = (email: string, used?: number) => ({
+    provider: 'p',
+    email,
+    status: 'ready',
+    windows: used === undefined ? [] : [{ name: 'Credits', used_percent: used }],
+  })
+
+  it('window terpanas terendah dulu: akun bisa dipakai di atas akun habis', () => {
+    const sorted = sortedAccountsByUsage([
+      { ...acc('habis@x.y', 100), status: 'limited' },
+      acc('segar@x.y', 0),
+      acc('sedang@x.y', 40),
+    ])
+    expect(sorted.map((a) => a.email)).toEqual(['segar@x.y', 'sedang@x.y', 'habis@x.y'])
+  })
+
+  it('akun suspend/ban tetap di bawah limited walau barnya 0%', () => {
+    const sorted = sortedAccountsByUsage([
+      { ...acc('ban@x.y', 0), status: 'banned' },
+      { ...acc('habis@x.y', 100), status: 'limited' },
+      { ...acc('suspend@x.y', 0), status: 'suspended' },
+      acc('segar@x.y', 50),
+    ])
+    expect(sorted.map((a) => a.email)).toEqual([
+      'segar@x.y',
+      'habis@x.y',
+      'ban@x.y',
+      'suspend@x.y',
+    ])
+  })
+
+  it('memakai window terpanas dari semua window akun', () => {
+    const sorted = sortedAccountsByUsage([
+      {
+        provider: 'p',
+        email: 'multi@x.y',
+        status: 'ready',
+        windows: [
+          { name: '5h', used_percent: 10 },
+          { name: 'weekly', used_percent: 90 },
+        ],
+      },
+      acc('ringan@x.y', 50),
+    ])
+    expect(sorted.map((a) => a.email)).toEqual(['ringan@x.y', 'multi@x.y'])
+  })
+
+  it('akun tanpa data window ditaruh terakhir', () => {
+    const sorted = sortedAccountsByUsage([acc('tak-ada-data@x.y'), acc('ada@x.y', 100)])
+    expect(sorted.map((a) => a.email)).toEqual(['ada@x.y', 'tak-ada-data@x.y'])
+  })
+
+  it('seri diurutkan abjad dan urutan masukan tidak berubah', () => {
+    const input = [acc('zeta@x.y', 100), acc('alpha@x.y', 100)]
+    expect(sortedAccountsByUsage(input).map((a) => a.email)).toEqual(['alpha@x.y', 'zeta@x.y'])
+    expect(input.map((a) => a.email)).toEqual(['zeta@x.y', 'alpha@x.y'])
+  })
+})
+
 describe('providerModels', () => {
   it('menyaring milik provider dan mendahulukan id tanpa prefix', () => {
     const models = [
@@ -176,6 +252,38 @@ describe('providerModels', () => {
       'z-model',
       'openai/gpt-4o',
     ])
+  })
+})
+
+describe('mergeCatalogModels', () => {
+  it('menggabungkan per id, status hidden dari katalog admin yang menang', () => {
+    const merged = mergeCatalogModels(
+      [
+        { id: 'openai/gpt-4o', owned_by: 'openai' },
+        { id: 'openai/gpt-4o-mini', owned_by: 'openai' },
+      ],
+      [
+        { id: 'openai/gpt-4o', hidden: false, name: 'GPT-4o' },
+        { id: 'openai/model-lama', hidden: true },
+      ],
+    )
+    expect(merged).toEqual([
+      { id: 'openai/gpt-4o', owned_by: 'openai', name: 'GPT-4o', hidden: false, custom: false },
+      { id: 'openai/gpt-4o-mini', owned_by: 'openai', hidden: false, custom: false },
+      { id: 'openai/model-lama', owned_by: undefined, hidden: true, custom: false },
+    ])
+  })
+
+  it('model yang hanya ada di katalog publik tetap tampil sebagai terlihat', () => {
+    expect(mergeCatalogModels([{ id: 'gpt-4o', owned_by: 'openai' }], [])).toEqual([
+      { id: 'gpt-4o', owned_by: 'openai', hidden: false, custom: false },
+    ])
+  })
+
+  it('flag custom dari katalog admin diteruskan ke baris', () => {
+    expect(
+      mergeCatalogModels([], [{ id: 'openai/model-custom', hidden: false, custom: true }]),
+    ).toEqual([{ id: 'openai/model-custom', owned_by: undefined, hidden: false, custom: true }])
   })
 })
 

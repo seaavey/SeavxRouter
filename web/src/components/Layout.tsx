@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Layers,
   LayoutDashboard,
@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { setApiKey, useApiKey } from '../lib/api'
+import { adminStatusQueryOptions } from '../lib/queries'
 import { versionedGet, versionedSet } from '../lib/storage'
 
 // Navigasi dikelompokkan menurut pekerjaan, sesuai alur operasional:
@@ -64,6 +65,8 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
   const [dark, toggleDark] = useDarkMode()
   const [key] = useApiKey()
   const qc = useQueryClient()
+  const statusQ = useQuery(adminStatusQueryOptions())
+  const version = statusQ.data?.version
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [mobileNav, setMobileNav] = useState(false)
@@ -129,17 +132,10 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
   )
 
   const sidebarFooter = (
-    <div className="space-y-1.5 border-t border-border px-3 py-3 text-[11px] text-faint">
-      <p className="flex items-center gap-1.5">
-        <span
-          aria-hidden="true"
-          className={`h-1.5 w-1.5 rounded-full ${connectionError ? 'bg-danger' : 'bg-success'}`}
-        />
-        {connectionError ? 'Server tidak terjangkau' : 'Terhubung ke server'}
-      </p>
+    <div className="border-t border-border px-3 py-3 text-[11px] text-faint">
       <p>
-        API <span className="font-mono text-muted">/v1</span> ·{' '}
-        {key ? 'master key aktif' : 'tanpa key'}
+        SeavxRouter{' '}
+        <span className="font-mono text-muted">{version ? `v${version.replace(/^v/, '')}` : '—'}</span>
       </p>
     </div>
   )

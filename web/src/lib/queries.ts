@@ -4,6 +4,7 @@
 // Dashboard/Models/Playground/Logs tanpa duplikasi definisi.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { api } from './api'
+import { fetchLogWindow } from './providerStats'
 
 export type UsageRange = '24h' | '7d' | '30d'
 
@@ -117,6 +118,39 @@ export const logsQueryOptions = () =>
     queryKey: ['logs', 100, 0],
     queryFn: () => api.logs(100, 0, true),
     staleTime: 15_000,
+  })
+
+export interface LogStatsParams {
+  /** Rentang relatif; start dihitung saat query dijalankan, bukan saat render. */
+  range?: UsageRange | 'all'
+  start?: string
+  end?: string
+  provider?: string
+  model?: string
+}
+
+/**
+ * Statistik request dari ledger server. Key sengaja hanya berisi parameter
+ * stabil (range enum), bukan timestamp start: key yang berubah tiap render
+ * membuat React Query tak pernah men-dedupe dan menembak endpoint terus.
+ */
+export const logStatsQueryOptions = (params: LogStatsParams = {}) =>
+  queryOptions({
+    queryKey: ['log-stats', params],
+    queryFn: () => api.logStats({ ...params, start: params.start ?? usageRangeStart(params.range ?? 'all') }),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  })
+
+/**
+ * Jendela log ringkasan (tanpa body) untuk statistik provider. Terpisah dari
+ * logsQueryOptions yang memuat 100 log terbaru lengkap dengan request/response.
+ */
+export const logWindowQueryOptions = () =>
+  queryOptions({
+    queryKey: ['logs-window', 1000],
+    queryFn: fetchLogWindow,
+    staleTime: 30_000,
   })
 
 export const logDetailQueryOptions = (id: string | null) =>

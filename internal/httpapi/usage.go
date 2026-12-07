@@ -202,6 +202,18 @@ func OpenUsageStore(path string) (*UsageStore, error) {
 			return nil, fmt.Errorf("migrating request log table: %w", err)
 		}
 	}
+	if _, err := db.Exec(requestStatsSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating request stats table: %w", err)
+	}
+	// Backfill once for databases created before request_stats existed. The
+	// uncorrelated NOT EXISTS makes restarts a no-op after the first row lands.
+	if _, err := db.Exec(`INSERT INTO request_stats (ts, provider, model, status, duration_ms)
+		SELECT ts, provider, model, status, duration_ms FROM request_logs
+		WHERE NOT EXISTS (SELECT 1 FROM request_stats)`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("backfilling request stats: %w", err)
+	}
 	if _, err := db.Exec(compressionSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("creating compression table: %w", err)
@@ -217,6 +229,24 @@ func OpenUsageStore(path string) (*UsageStore, error) {
 	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS request_logs_ts ON request_logs(ts)"); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("creating request log index: %w", err)
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS request_stats_ts ON request_stats(ts)"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating request stats index: %w", err)
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS request_stats_provider_ts ON request_stats(provider, ts)"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating request stats provider index: %w", err)
+	}
+	// p95 sorts by duration over the whole (never-pruned) ledger; without an
+	// index SQLite builds a temp B-tree on every stats request.
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS request_stats_duration ON request_stats(duration_ms)"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating request stats duration index: %w", err)
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS request_stats_provider_duration ON request_stats(provider, duration_ms)"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating request stats provider duration index: %w", err)
 	}
 	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS compression_ts ON compression(ts)"); err != nil {
 		db.Close()
@@ -427,13 +457,23 @@ func (s *UsageStore) commitBatch(batch []ledgerOp, lastPrune *time.Time) error {
 	return tx.Commit()
 }
 
-// writeOne is the synchronous fallback used when the queue is full.
+// writeOne is the synchronous fallback used when the queue is full. The log
+// path keeps its own transaction so request_logs and request_stats still land
+// together: a failed stats insert must not leave a detail-only row behind.
 func (s *UsageStore) writeOne(op ledgerOp) error {
 	switch {
 	case op.usage != nil:
 		return insertUsage(s.db, op.usage)
 	case op.log != nil:
-		return insertRequestLog(s.db, op.log)
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		if err := insertRequestLog(tx, op.log); err != nil {
+			tx.Rollback()
+			return err
+		}
+		return tx.Commit()
 	case op.compression != nil:
 		return insertCompression(s.db, op.compression)
 	}

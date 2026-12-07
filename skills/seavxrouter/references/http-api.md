@@ -28,6 +28,7 @@ token cap. Inference requests from an exhausted key return
 | `GET` | `/v1/usage` | Usage totals and groups. Filters: `provider`, `model`, `user`, `start`, `end`, `group_by`. Master only. |
 | `GET` | `/v1/compression` | Cumulative tool-output compression statistics. Master only. |
 | `GET` | `/v1/logging` | Recent request logs with response bodies, token usage, and the serving account. Master only. |
+| `GET` | `/v1/logging/stats` | Aggregate success rate, average latency, and p95 over every recorded request. Filters: `provider`, `model`, `start`, `end`. Master only. |
 | `GET` | `/v1/logging/stream` | SSE stream of finished requests. Master only. |
 | `GET` | `/v1/logging/{id}` | One request log. Master only. |
 | `POST` | `/v1/keys` | Mint a tenant key. Master only. |

@@ -1,13 +1,42 @@
-import { useId, useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { ArrowLeft, Check, ChevronRight, Copy, ExternalLink, Info, RefreshCw, Search } from 'lucide-react'
+import {
+  createColumnHelper,
+  flexRender,
+  getCoreRowModel,
+  getFilteredRowModel,
+  getPaginationRowModel,
+  getSortedRowModel,
+  useReactTable,
+  type PaginationState,
+  type RowSelectionState,
+  type SortingState,
+} from '@tanstack/react-table'
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
+  ChevronRight,
+  Copy,
+  Eye,
+  EyeOff,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+} from 'lucide-react'
 import { useSSE } from '../hooks/useSSE'
 import { useDelayedBusy } from '../hooks/useDelayedBusy'
 import { useDelayedFlag } from '../hooks/useDelayedFlag'
-import { normalizeList, type LogEntry, type UsageGroup } from '../lib/api'
+import { api, normalizeList, type LogEntry, type UsageGroup } from '../lib/api'
 import {
+  adminModelsQueryOptions,
   adminProvidersQueryOptions,
+  logStatsQueryOptions,
   logsQueryOptions,
   modelsQueryOptions,
   quotaQueryOptions,
@@ -23,20 +52,24 @@ import {
   accountsForRow,
   buildProviderRows,
   formatProviderName,
+  mergeCatalogModels,
   providerModels,
   type AccountStats,
   type ProviderHealth,
+  type ProviderModelRow,
 } from '../lib/providers'
-import { AccountList, AccountStatsStrip } from '../components/accounts'
+import { AccountStatsStrip, AccountTable } from '../components/accounts'
+import { AddModelDialog } from '../components/AddModelDialog'
 import { ProviderAvatar } from '../components/ProviderAvatar'
 import { LineChart, type ChartPoint } from '../components/LineChart'
 import {
   AnimatedNumber,
+  Badge,
   Card,
   EmptyState,
   ErrorBox,
-  KeyValueSkeleton,
   Skeleton,
+  btnPrimary,
   fmtCompact,
   fmtCostLocal,
   fmtDuration,
@@ -61,8 +94,15 @@ const RANGES: { value: RangeChoice; label: string; days: number }[] = [
 
 const AUTO_RANGE: UsageRange = '7d'
 
-const MODEL_PAGE = 12
+/** Jumlah hari untuk tiap rentang, dipakai menggambar titik grafik. */
+const AUTO_DAYS: Record<UsageRange, number> = { '24h': 1, '7d': 7, '30d': 30 }
+
 const RECENT_LIMIT = 15
+
+/** Filter visibilitas tabel Models. */
+type VisibilityFilter = 'all' | 'visible' | 'hidden'
+
+const modelColumnHelper = createColumnHelper<ProviderModelRow>()
 
 const DOT_TONE: Record<ProviderHealth, string> = {
   operational: 'bg-success',
@@ -143,94 +183,6 @@ function dailyPoints(
   return out
 }
 
-/** Tombol salin kecil dengan umpan balik centang selama 1,2 dtk. */
-function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <button
-      type="button"
-      aria-label={`Salin ${label}`}
-      title={copied ? 'Tersalin' : `Salin ${label}`}
-      onClick={() => {
-        void navigator.clipboard?.writeText(value).then(() => {
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1200)
-        })
-      }}
-      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-faint transition-colors hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-    >
-      {copied ? (
-        <Check size={12} aria-hidden="true" className="text-success" />
-      ) : (
-        <Copy size={12} aria-hidden="true" />
-      )}
-    </button>
-  )
-}
-
-/**
- * Catatan asal data Configuration. Ditampilkan lewat ikon info di judul kartu
- * (hover/fokus), bukan paragraf yang memakan ruang di bawah daftar.
- */
-const CONFIG_NOTE =
-  'Nilai di sini dibaca langsung dari server dan tidak dapat diubah dari panel. ' +
-  'Base URL kosong berarti provider bawaan memakai transport internal, bukan endpoint HTTP.'
-
-/** Tombol ikon info dengan tooltip teks; terlihat lewat hover atau fokus keyboard. */
-function InfoHint({ label, text }: { label: string; text: string }) {
-  const id = useId()
-  return (
-    <span className="group relative inline-flex">
-      <button
-        type="button"
-        aria-label={label}
-        aria-describedby={id}
-        className="inline-flex h-5 w-5 items-center justify-center rounded-full text-faint transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-      >
-        <Info size={13} aria-hidden="true" />
-      </button>
-      <span
-        id={id}
-        role="tooltip"
-        className="pointer-events-none absolute top-full right-0 z-20 mt-1.5 hidden w-64 rounded-lg border border-border bg-surface px-2.5 py-2 text-left text-[11.5px] leading-4 text-muted shadow-lg group-hover:block group-focus-within:block"
-      >
-        {text}
-      </span>
-    </span>
-  )
-}
-
-/** Satu baris label–nilai untuk Configuration. Nilai di kiri (yang dibaca
- * pertama), label kecil di kanan. Baris kosong tidak dirender pemanggil. */
-function DefRow({
-  label,
-  value,
-  mono = false,
-  copy,
-}: {
-  label: string
-  value: React.ReactNode
-  mono?: boolean
-  copy?: string
-}) {
-  const text =
-    typeof value === 'string' ? value : copy ?? (typeof value === 'number' ? String(value) : '')
-  return (
-    <div className="flex min-h-[34px] flex-row-reverse items-center justify-between gap-4 border-b border-border py-2 last:border-0">
-      <dt className="shrink-0 text-[11.5px] text-muted">{label}</dt>
-      <dd className="flex min-w-0 items-center gap-1">
-        <span
-          className={`truncate text-[12.5px] text-ink ${mono ? 'font-mono text-[11.5px]' : ''}`}
-          title={text || undefined}
-        >
-          {value}
-        </span>
-        {copy && <CopyButton value={copy} label={label.toLowerCase()} />}
-      </dd>
-    </div>
-  )
-}
-
 interface OverviewMetric {
   label: string
   value: number | undefined
@@ -271,7 +223,14 @@ export function ProviderDetailPage() {
   const adminQ = useQuery(adminProvidersQueryOptions())
   const quotaQ = useQuery(quotaQueryOptions())
   const modelsQ = useQuery(modelsQueryOptions())
+  // Katalog admin membawa model tersembunyi beserta statusnya; katalog publik
+  // (/v1/models) sudah menyaring yang hidden, jadi keduanya digabung untuk
+  // tabel Models supaya model hidden tetap bisa ditampilkan kembali.
+  const adminModelsQ = useQuery(adminModelsQueryOptions())
   const logsQ = useQuery(logsQueryOptions())
+  // Statistik header dari ledger lengkap server: semua request provider ini,
+  // bukan hanya 100 log terbaru atau 1000 baris yang tersimpan.
+  const statsQ = useQuery(logStatsQueryOptions({ provider: name }))
 
   const [rangeChoice, setRangeChoice] = useState<RangeChoice>('auto')
   // Data tanpa batas awal (usageAllTimeQueryOptions) dipakai untuk memilih
@@ -286,25 +245,85 @@ export function ProviderDetailPage() {
     return undefined
   }, [allTimeQ.data])
 
-  const range = useMemo(
-    () => (rangeChoice === 'auto' ? autoRangeFor(allTimeQ.data?.data ?? []) : rangeChoice),
-    [rangeChoice, allTimeQ.data],
-  )
+  // Rentang 'auto' baru bisa dihitung setelah riwayat pemakaian datang. Sampai
+  // itu undefined, sehingga tidak ada query '7d' yang ikut ditembak lalu
+  // diganti '30d' sesaat kemudian.
+  const range = useMemo<UsageRange | 'all' | undefined>(() => {
+    if (rangeChoice !== 'auto') return rangeChoice
+    return allTimeQ.data ? autoRangeFor(allTimeQ.data.data ?? []) : undefined
+  }, [rangeChoice, allTimeQ.data])
 
   // Rentang efektif: saat 'auto', pilih rentang nyata dari pemakaian terakhir
   // provider supaya kartu tidak menampilkan "0" yang membingungkan. Data tanpa
   // batas awal (usageAllTimeQueryOptions) dipakai untuk keputusan itu dan tab
   // "Semua". Query detail memakai rentang efektif, bukan 'auto'.
-  const effectiveRange: UsageRange | 'all' = rangeChoice === 'auto' ? range : rangeChoice
-  const detailUsageQ = useQuery(usageByProviderQueryOptions(effectiveRange))
-  const detailDailyQ = useQuery(usageDailyQueryOptions(name, effectiveRange))
+  const effectiveRange: UsageRange | 'all' | undefined = rangeChoice === 'auto' ? range : rangeChoice
+  const detailUsageQ = useQuery({
+    ...usageByProviderQueryOptions(effectiveRange ?? AUTO_RANGE),
+    enabled: effectiveRange !== undefined,
+  })
+  const detailDailyQ = useQuery({
+    ...usageDailyQueryOptions(name, effectiveRange ?? AUTO_RANGE),
+    enabled: effectiveRange !== undefined && name !== '',
+  })
 
   // Skeleton baru tampil setelah 120ms; data dari cache lokal biasanya sudah
   // ada sebelum itu, jadi pengguna tidak melihat kedipan placeholder.
   const skeletonVisible = useDelayedFlag(120)
 
   const [modelSearch, setModelSearch] = useState('')
-  const [modelLimit, setModelLimit] = useState(MODEL_PAGE)
+  const [visibilityFilter, setVisibilityFilter] = useState<VisibilityFilter>('all')
+  const [modelSorting, setModelSorting] = useState<SortingState>([{ id: 'id', desc: false }])
+  const [modelPagination, setModelPagination] = useState<PaginationState>({
+    pageIndex: 0,
+    pageSize: 25,
+  })
+  const [modelMsg, setModelMsg] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
+  const [addModelOpen, setAddModelOpen] = useState(false)
+  // Pilihan baris tabel Models (key = ID model) untuk aksi massal
+  // sembunyikan/tampilkan. Bertahan lintas halaman, direset saat pencarian,
+  // filter, atau provider berganti supaya tidak ada pilihan tak terlihat.
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+  const [bulkBusy, setBulkBusy] = useState<{ done: number; total: number } | null>(null)
+  // Dock aksi massal tetap ter-mount sesaat setelah pilihan kosong supaya
+  // animasi keluarnya sempat berjalan; snapshot menahan angka terakhir
+  // selama animasi itu, bukan langsung berubah jadi 0.
+  const [dockMounted, setDockMounted] = useState(false)
+  const [dockExiting, setDockExiting] = useState(false)
+  const [dockSnapshot, setDockSnapshot] = useState({ count: 0, visible: 0, hidden: 0 })
+
+  // Ganti provider: tabel Models mulai lagi dari halaman dan filter awal.
+  useEffect(() => {
+    setModelSearch('')
+    setVisibilityFilter('all')
+    setModelSorting([{ id: 'id', desc: false }])
+    setModelPagination((p) => ({ ...p, pageIndex: 0 }))
+    setModelMsg(null)
+    setRowSelection({})
+  }, [name])
+
+  // Sembunyikan/tampilkan model via /v1/admin/models (pola yang sama dengan
+  // halaman Settings). Setelah berhasil, katalog publik ikut disegarkan
+  // supaya jumlah model di header dan /v1/models langsung konsisten.
+  const toggleModel = useMutation({
+    mutationFn: ({ id, hidden }: { id: string; hidden: boolean }) =>
+      api.setModelVisibility(id, hidden),
+    onSuccess: (_d, v) => {
+      setModelMsg({
+        tone: 'success',
+        text: `Model "${v.id}" ${v.hidden ? 'disembunyikan dari katalog publik.' : 'ditampilkan kembali di katalog publik.'}`,
+      })
+      void qc.invalidateQueries({ queryKey: ['admin-models'] })
+      void qc.invalidateQueries({ queryKey: ['models'] })
+      void qc.invalidateQueries({ queryKey: ['admin-providers'] })
+    },
+    onError: (e, v) =>
+      setModelMsg({
+        tone: 'error',
+        text: `Gagal ${v.hidden ? 'menyembunyikan' : 'menampilkan'} model "${v.id}": ${(e as Error).message}`,
+      }),
+  })
+  const pendingModelId = toggleModel.isPending ? toggleModel.variables?.id : undefined
 
   const providers = useMemo(() => {
     const admin = adminQ.data ? normalizeList(adminQ.data) : []
@@ -313,14 +332,204 @@ export function ProviderDetailPage() {
 
   const provider = providers.find((p) => p.name === name)
 
-  const models = useMemo(
+  // Model publik saja (yang sekarang bisa dipakai); jadi dasar hitungan
+  // "Available models" di header, bukan daftar gabungan di bawah.
+  const publicModels = useMemo(
     () => (modelsQ.data ? providerModels(modelsQ.data.data, name) : []),
     [modelsQ.data, name],
   )
+  // Daftar tabel Models: gabungan katalog publik + admin, jadi model hidden
+  // tetap muncul dengan statusnya dan bisa ditampilkan kembali. Filter
+  // milik provider tetap lewat providerModels (prefix / owned_by).
+  const models = useMemo(
+    () =>
+      providerModels(
+        mergeCatalogModels(
+          modelsQ.data?.data ?? [],
+          adminModelsQ.data ? normalizeList(adminModelsQ.data) : [],
+        ),
+        name,
+      ),
+    [modelsQ.data, adminModelsQ.data, name],
+  )
+  const hiddenModelCount = useMemo(() => models.filter((m) => m.hidden).length, [models])
+  // Angka model yang bisa dipercaya: hitungan dari /v1/admin/providers, atau
+  // katalog /v1/models bila sudah termuat. Selama keduanya belum ada, sel
+  // metrik menampilkan kerangka — bukan "0" yang sesaat kemudian melompat ke 6.
+  const modelCount = provider?.models ?? (modelsQ.data ? publicModels.length : undefined)
+  const modelsPending = modelCount === undefined && modelsQ.isPending
   const filteredModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase()
-    return q ? models.filter((m) => m.id.toLowerCase().includes(q)) : models
-  }, [models, modelSearch])
+    return models.filter((m) => {
+      if (visibilityFilter === 'visible' && m.hidden) return false
+      if (visibilityFilter === 'hidden' && !m.hidden) return false
+      return !q || m.id.toLowerCase().includes(q)
+    })
+  }, [models, modelSearch, visibilityFilter])
+
+  const selectedModels = useMemo(
+    () => models.filter((m) => rowSelection[m.id]),
+    [models, rowSelection],
+  )
+  const selectedVisibleCount = selectedModels.filter((m) => !m.hidden).length
+  const selectedHiddenCount = selectedModels.length - selectedVisibleCount
+
+  const dockShown = selectedModels.length > 0
+  useEffect(() => {
+    if (dockShown) {
+      setDockMounted(true)
+      setDockExiting(false)
+      setDockSnapshot({
+        count: selectedModels.length,
+        visible: selectedVisibleCount,
+        hidden: selectedHiddenCount,
+      })
+      return
+    }
+    if (!dockMounted) return
+    setDockExiting(true)
+    const t = setTimeout(() => {
+      setDockMounted(false)
+      setDockExiting(false)
+    }, 170)
+    return () => clearTimeout(t)
+  }, [
+    dockShown,
+    dockMounted,
+    selectedModels.length,
+    selectedVisibleCount,
+    selectedHiddenCount,
+  ])
+  const dockCount = dockShown ? selectedModels.length : dockSnapshot.count
+  const dockVisibleCount = dockShown ? selectedVisibleCount : dockSnapshot.visible
+  const dockHiddenCount = dockShown ? selectedHiddenCount : dockSnapshot.hidden
+
+  // Aksi massal visibilitas untuk baris terpilih, satu per satu dalam urutan
+  // tabel supaya kegagalan satu model tidak membatalkan sisanya.
+  const bulkToggle = async (hide: boolean) => {
+    const targets = selectedModels.filter((m) => m.hidden !== hide)
+    if (targets.length === 0 || bulkBusy) return
+    setBulkBusy({ done: 0, total: targets.length })
+    let ok = 0
+    const failed: string[] = []
+    for (const m of targets) {
+      try {
+        await api.setModelVisibility(m.id, hide)
+        ok++
+      } catch {
+        failed.push(m.id)
+      }
+      setBulkBusy({ done: ok + failed.length, total: targets.length })
+    }
+    setBulkBusy(null)
+    setRowSelection({})
+    void qc.invalidateQueries({ queryKey: ['admin-models'] })
+    void qc.invalidateQueries({ queryKey: ['models'] })
+    void qc.invalidateQueries({ queryKey: ['admin-providers'] })
+    setModelMsg(
+      failed.length > 0
+        ? {
+            tone: 'error',
+            text: `${fmtNum(ok)} model ${hide ? 'disembunyikan' : 'ditampilkan kembali'}; gagal: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ` (+${fmtNum(failed.length - 3)} lainnya)` : ''}.`,
+          }
+        : {
+            tone: 'success',
+            text: `${fmtNum(ok)} model ${hide ? 'disembunyikan dari katalog publik' : 'ditampilkan kembali di katalog publik'}.`,
+          },
+    )
+  }
+
+  const modelColumns = useMemo(
+    () => [
+      modelColumnHelper.display({
+        id: 'select',
+        header: ({ table }) => (
+          <input
+            type="checkbox"
+            aria-label="Pilih semua model"
+            className="svx-checkbox"
+            checked={table.getIsAllRowsSelected()}
+            ref={(el) => {
+              if (el) {
+                el.indeterminate =
+                  table.getIsSomeRowsSelected() && !table.getIsAllRowsSelected()
+              }
+            }}
+            onChange={(e) => table.toggleAllRowsSelected(e.target.checked)}
+          />
+        ),
+        cell: ({ row }) => (
+          <input
+            type="checkbox"
+            aria-label={`Pilih model ${row.original.id}`}
+            className="svx-checkbox"
+            checked={row.getIsSelected()}
+            disabled={!row.getCanSelect()}
+            onChange={(e) => row.toggleSelected(e.target.checked)}
+          />
+        ),
+      }),
+      modelColumnHelper.accessor('id', {
+        header: 'Model',
+        cell: (info) => {
+          const row = info.row.original
+          const isDefault = provider?.defaultModel === row.id
+          return (
+            <span className="flex min-w-0 items-center gap-2">
+              <CopyModelButton id={row.id} hidden={row.hidden} />
+              {isDefault && <Badge tone="accent">Default</Badge>}
+              {row.custom && <Badge tone="neutral">Custom</Badge>}
+            </span>
+          )
+        },
+      }),
+      modelColumnHelper.accessor('hidden', {
+        id: 'status',
+        header: 'Status',
+        cell: (info) =>
+          info.getValue() ? (
+            <Badge tone="warning">Tersembunyi</Badge>
+          ) : (
+            <Badge tone="success">Tampil</Badge>
+          ),
+      }),
+      modelColumnHelper.display({
+        id: 'actions',
+        header: () => <span className="sr-only">Aksi</span>,
+        cell: (info) => {
+          const row = info.row.original
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              <ModelVisibilityButton
+                model={row}
+                pending={pendingModelId === row.id}
+                disabled={adminModelsQ.isError}
+                onToggle={() =>
+                  toggleModel.mutate({ id: row.id, hidden: !row.hidden })
+                }
+              />
+            </div>
+          )
+        },
+      }),
+    ],
+    // toggleModel.mutate stabil dari react-query, jadi tidak perlu di dep.
+    [provider, pendingModelId, adminModelsQ.isError],
+  )
+
+  const modelTable = useReactTable({
+    data: filteredModels,
+    columns: modelColumns,
+    getRowId: (row) => row.id,
+    state: { sorting: modelSorting, pagination: modelPagination, rowSelection },
+    onSortingChange: setModelSorting,
+    onPaginationChange: setModelPagination,
+    onRowSelectionChange: setRowSelection,
+    getCoreRowModel: getCoreRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+  })
 
   // Log operator ini: snapshot 100 log terakhir + live-tail SSE, dinomori
   // ulang tanpa duplikasi. Hanya log milik provider ini yang dipakai.
@@ -334,13 +543,32 @@ export function ProviderDetailPage() {
     enabled: !logsQ.isPending && !logsQ.isError,
     limit: 100,
   })
-  const logs = useMemo(() => {
+  // Log live yang belum tercermin di snapshot/jendela (request baru selesai).
+  const liveOnly = useMemo(() => {
     const seen = new Set<string>()
-    return [...live.messages, ...snapshot]
+    return live.messages
       .filter((l) => l.provider === name)
       .filter((l) => (seen.has(l.id) ? false : (seen.add(l.id), true)))
+  }, [live.messages, name])
+  const logs = useMemo(() => {
+    const seen = new Set<string>()
+    return [...liveOnly, ...snapshot]
+      .filter((l) => (seen.has(l.id) ? false : (seen.add(l.id), true)))
       .slice(0, 100)
-  }, [live.messages, snapshot, name])
+  }, [liveOnly, snapshot])
+
+  // Request baru selesai: segarkan statistik header dari ledger server,
+  // di-throttle agar stream deras tidak membanjiri backend.
+  const lastLiveId = live.messages[0]?.id
+  const seenLiveId = useRef<string | undefined>(undefined)
+  const lastStatsRefresh = useRef(0)
+  useEffect(() => {
+    if (!lastLiveId || lastLiveId === seenLiveId.current) return
+    seenLiveId.current = lastLiveId
+    if (Date.now() - lastStatsRefresh.current < 1500) return
+    lastStatsRefresh.current = Date.now()
+    void qc.invalidateQueries({ queryKey: ['log-stats'] })
+  }, [lastLiveId, qc])
 
   const usageRow = useMemo(
     () => (detailUsageQ.data?.data ?? []).find((r) => r.key === name),
@@ -373,22 +601,33 @@ export function ProviderDetailPage() {
   const accounts = useMemo(() => (provider ? accountsForRow(provider) : []), [provider])
   const stats = useMemo(() => accountStats(accounts), [accounts])
 
-  const successful = logs.filter((l) => l.status >= 200 && l.status < 300).length
-  const clientErrors = logs.filter((l) => l.status >= 400 && l.status < 500).length
-  const serverErrors = logs.filter((l) => l.status >= 500).length
-  const successRate = logs.length > 0 ? (successful / logs.length) * 100 : undefined
-  const avgLatency =
-    logs.length > 0
-      ? Math.round(logs.reduce((sum, l) => sum + (l.duration_ms || 0), 0) / logs.length)
-      : undefined
-  const p95Latency = useMemo(() => {
-    if (logs.length === 0) return undefined
-    const sorted = logs.map((l) => l.duration_ms || 0).sort((a, b) => a - b)
-    return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]
-  }, [logs])
-  const errorCount = logs.length - successful
+  const requestStats = statsQ.data?.data
+  const logTotal = requestStats?.requests ?? 0
+  const successful = requestStats?.successful ?? 0
+  const clientErrors = requestStats?.client_errors ?? 0
+  const serverErrors = requestStats?.server_errors ?? 0
+  const successRate = logTotal > 0 ? requestStats?.success_rate : undefined
+  const avgLatency = logTotal > 0 ? requestStats?.avg_duration_ms : undefined
+  const p95Latency = logTotal > 0 ? requestStats?.p95_duration_ms : undefined
+  const errorCount = logTotal - successful
+  const logStatsUnavailable = statsQ.isError
+  // Ledger stats log (sumber success rate/latency) hanya mencatat request
+  // sejak fitur ini aktif — riwayat pemakaian lama hanya ada di tabel usage,
+  // tanpa status/durasi per request. Bedakan dua kasus kosong ini supaya
+  // "—" tidak terbaca sebagai "provider belum pernah dipakai".
+  const hasUsageHistory = (allTimeRow?.requests ?? 0) > 0 || (activeRow?.requests ?? 0) > 0
+  const emptyLogHint = hasUsageHistory
+    ? 'Riwayat lama di luar ledger log'
+    : 'Belum ada log'
+  const emptyLogTitle = hasUsageHistory
+    ? 'Stats log hanya mencakup request sejak ledger aktif; riwayat lama tidak punya status/durasi per request'
+    : 'Belum ada log'
 
-  const rangeDays = RANGES.find((r) => r.value === range)?.days ?? 7
+  const rangeDays =
+    RANGES.find((r) => r.value === range)?.days ??
+    AUTO_DAYS[range === undefined || range === 'all' ? AUTO_RANGE : range]
+  // Saat 'auto' belum ditentukan, placeholderData dari query animasi belum ada:
+  // pakai data harian apa pun dari cache agar grafik tidak berkedip kosong.
   const usageDays = detailDailyQ.data?.data ?? []
   // Titik harian: untuk "Semua", tampilkan N hari terakhir yang memuat data
   // (dibatasi 30) supaya sumbu-X tetap terbaca walau riwayat bertahun-tahun.
@@ -406,9 +645,21 @@ export function ProviderDetailPage() {
     [dailySlice, rangeDays],
   )
   const hasDailyData = requestPoints.some((p) => p.value !== null && p.value > 0)
+  // Saat ganti rentang, placeholderData dari rentang sebelumnya dipakai supaya
+  // grafik tetap tergambar. Kerangka hanya muncul bila memang belum ada data
+  // sama sekali, jadi tab tidak berkedip kosong lalu terisi.
+  const dailyLoading = detailDailyQ.isPending && !detailDailyQ.data
 
   const refreshing =
-    adminQ.isFetching || quotaQ.isFetching || modelsQ.isFetching || logsQ.isFetching || detailUsageQ.isFetching || detailDailyQ.isFetching || allTimeQ.isFetching
+    adminQ.isFetching ||
+    quotaQ.isFetching ||
+    modelsQ.isFetching ||
+    adminModelsQ.isFetching ||
+    logsQ.isFetching ||
+    statsQ.isFetching ||
+    detailUsageQ.isFetching ||
+    detailDailyQ.isFetching ||
+    allTimeQ.isFetching
   // Muat ulang manual menampilkan kerangka lagi (ditahan 120ms agar refetch
   // cepat tidak berkedip). Refetch latar seperti ganti rentang atau fokus
   // jendela tidak memakai kerangka, supaya data lama tetap tampil.
@@ -421,7 +672,9 @@ export function ProviderDetailPage() {
       adminQ.refetch(),
       quotaQ.refetch(),
       modelsQ.refetch(),
+      adminModelsQ.refetch(),
       logsQ.refetch(),
+      statsQ.refetch(),
       detailUsageQ.refetch(),
       detailDailyQ.refetch(),
       allTimeQ.refetch(),
@@ -478,17 +731,30 @@ export function ProviderDetailPage() {
   }
 
   const health = provider.health
-  const shownModels = filteredModels.slice(0, modelLimit)
   const recent = logs.slice(0, RECENT_LIMIT)
+
+  // Pagination tabel Models (posisi dari state TanStack Table).
+  const modelPageIndex = modelTable.getState().pagination.pageIndex
+  const modelPageSize = modelTable.getState().pagination.pageSize
+  const modelTotal = modelTable.getFilteredRowModel().rows.length
+  const modelFirst = modelTotal === 0 ? 0 : modelPageIndex * modelPageSize + 1
+  const modelLast = Math.min(modelTotal, (modelPageIndex + 1) * modelPageSize)
+  const modelsLoading = modelsQ.isPending && adminModelsQ.isPending
+  const modelsUnavailable = models.length === 0 && modelsQ.isError && adminModelsQ.isError
 
   // Hint untuk kartu metrik: menyebut rentang yang dipakai, dan bila pemakaian
   // terakhir di luar rentang itu, beri tahu tanggalnya — supaya "0" tidak
   // terbaca sebagai "provider tidak pernah dipakai".
-  const rangeLabel = rangeChoice === 'all' ? 'semua waktu' : RANGES.find((r) => r.value === range)?.label
+  const rangeLabel =
+    rangeChoice === 'all'
+      ? 'semua waktu'
+      : (RANGES.find((r) => r.value === range)?.label ?? 'terakhir')
   const outsideRange =
     rangeChoice !== 'all' &&
     lastUsageDay !== undefined &&
-    daysAgo(lastUsageDay) > (RANGES.find((r) => r.value === range)?.days ?? 7)
+    daysAgo(lastUsageDay) >
+      (RANGES.find((r) => r.value === range)?.days ??
+        AUTO_DAYS[range === undefined || range === 'all' ? AUTO_RANGE : range])
   const emptyHint = outsideRange
     ? `Terakhir dipakai ${fmtDayKey(lastUsageDay as string)}`
     : rangeChoice === 'all'
@@ -496,42 +762,65 @@ export function ProviderDetailPage() {
         ? 'Seluruh riwayat'
         : 'Belum ada pemakaian tercatat'
       : `Rentang ${rangeLabel}`
-  const usageState = activeUsageQ.isPending ? 'pending' : activeUsageQ.isError ? 'unavailable' : 'ready'
+  // Rentang sedang dimuat ulang: placeholderData menampilkan angka rentang
+  // sebelumnya, jadi beri penanda agar angka itu tidak dikira milik rentang
+  // baru. Kerangka penuh hanya dipakai bila memang belum ada data sama sekali.
+  const switching = detailUsageQ.isPlaceholderData
+  const waiting = switching || detailDailyQ.isPlaceholderData
+  const usageState = detailDailyQ.isPending && !detailDailyQ.data
+    ? 'pending'
+    : activeUsageQ.isError
+      ? 'unavailable'
+      : 'ready'
 
   const metrics: OverviewMetric[] = [
     {
       label: 'Total requests',
       value: activeRow?.requests,
       format: (n) => fmtNum(n),
-      hint: emptyHint,
+      hint: switching ? 'Memuat rentang ini…' : emptyHint,
       state: usageState,
     },
     {
       label: 'Total tokens',
       value: activeRow?.total_tokens,
       format: (n) => fmtCompact(n),
-      hint: activeRow
-        ? `${fmtCompact(activeRow.prompt_tokens)} input · ${fmtCompact(activeRow.completion_tokens)} output`
-        : emptyHint,
+      hint: switching
+        ? 'Memuat rentang ini…'
+        : activeRow
+          ? `${fmtCompact(activeRow.prompt_tokens)} input · ${fmtCompact(activeRow.completion_tokens)} output`
+          : emptyHint,
       state: usageState,
     },
     {
       label: 'Total cost',
       value: activeRow?.cost_usd,
       format: (n) => fmtUsd(n),
-      hint: activeRow ? `≈ ${fmtCostLocal(activeRow.cost_usd)}` : emptyHint,
+      hint: switching
+        ? 'Memuat rentang ini…'
+        : activeRow
+          ? `≈ ${fmtCostLocal(activeRow.cost_usd)}`
+          : emptyHint,
       state: usageState,
     },
     {
       label: 'Available models',
-      value: provider.modelsError ? undefined : (provider.models ?? models.length),
+      value: provider.modelsError ? undefined : modelCount,
       format: (n) => fmtNum(n),
-      hint: provider.modelsError
+      hint: provider.modelsError || (modelsQ.isError && modelCount === undefined)
         ? 'Katalog gagal dimuat'
-        : models.length > 0
-          ? `${fmtNum(models.length)} tampil di panel`
-          : 'Katalog belum dimuat',
-      state: provider.modelsError ? 'unavailable' : 'ready',
+        : modelsPending
+          ? 'Memuat katalog…'
+          : models.length > 0
+            ? `${fmtNum(publicModels.length)} tampil${hiddenModelCount > 0 ? ` · ${fmtNum(hiddenModelCount)} tersembunyi` : ''}`
+            : 'Katalog belum dimuat',
+      state: provider.modelsError
+        ? 'unavailable'
+        : modelsPending
+          ? 'pending'
+          : modelCount === undefined
+            ? 'unavailable'
+            : 'ready',
     },
   ]
 
@@ -569,12 +858,24 @@ export function ProviderDetailPage() {
               value={
                 successRate !== undefined ? fmtPercent(successRate) : '—'
               }
-              title={logs.length > 0 ? `${successful}/${logs.length} log terakhir` : 'Belum ada log'}
+              title={
+                logStatsUnavailable
+                  ? 'Statistik tidak tersedia'
+                  : logTotal > 0
+                    ? `${successful}/${logTotal} log tercatat`
+                    : emptyLogTitle
+              }
             />
             <MetaItem
               label="P95 latency"
               value={p95Latency !== undefined ? fmtDuration(p95Latency) : '—'}
-              title={logs.length > 0 ? 'Dari 100 log terakhir' : 'Belum ada log'}
+              title={
+                logStatsUnavailable
+                  ? 'Statistik tidak tersedia'
+                  : logTotal > 0
+                    ? 'Dari semua log tercatat'
+                    : emptyLogTitle
+              }
             />
           </dl>
         </div>
@@ -609,24 +910,28 @@ export function ProviderDetailPage() {
             aria-label="Rentang waktu pemakaian"
           >
             {RANGES.map((r) => {
+              // Tab yang sedang tampil (termasuk pilihan otomatis) tidak punya
+              // aksi: mengkliknya tidak boleh diam-diam mengubah mode.
               const isActive = rangeChoice === r.value
               const isAuto = rangeChoice === 'auto' && range === r.value
+              const current = isActive || isAuto
               return (
                 <button
                   key={r.value}
-                  onClick={() => setRangeChoice(isActive ? 'auto' : r.value)}
-                  aria-pressed={isAuto || isActive}
+                  onClick={() => {
+                    if (current) return
+                    setRangeChoice(r.value)
+                  }}
+                  aria-pressed={current}
                   title={
                     isAuto
                       ? 'Rentang otomatis: dipilih dari pemakaian terakhir provider ini'
-                      : undefined
+                      : isActive
+                        ? `Klik untuk kembali ke rentang otomatis`
+                        : undefined
                   }
                   className={`h-7 rounded-md px-2 text-[12px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none ${
-                    isActive
-                      ? 'bg-surface-2 text-ink'
-                      : isAuto
-                        ? 'bg-surface-2/60 text-ink'
-                        : 'text-muted hover:text-ink'
+                    current ? 'bg-surface-2 text-ink' : 'text-muted hover:text-ink'
                   }`}
                 >
                   {r.label}
@@ -644,7 +949,14 @@ export function ProviderDetailPage() {
           </p>
         )}
 
-        <div className="grid gap-5 lg:grid-cols-2">
+        {/* Saat ganti rentang, grafik tetap tampil (angka lama) dengan opasitas
+            turun sampai data baru tiba — bukan berkedip kosong lalu terisi. */}
+        <div
+          className={`grid gap-5 transition-opacity duration-150 lg:grid-cols-2 ${
+            waiting ? 'opacity-50' : 'opacity-100'
+          }`}
+          aria-busy={waiting}
+        >
           <figure className="min-w-0">
             <figcaption className="mb-2 flex items-baseline justify-between gap-2">
               <span className="text-[12px] font-medium text-ink">Request</span>
@@ -652,7 +964,7 @@ export function ProviderDetailPage() {
                 {activeRow ? `${fmtNum(activeRow.requests)} total` : '—'}
               </span>
             </figcaption>
-            {detailDailyQ.isPending ? (
+            {dailyLoading ? (
               <ChartPlaceholder />
             ) : detailDailyQ.isError ? (
               <ChartError error={detailDailyQ.error} onRetry={() => detailDailyQ.refetch()} />
@@ -674,7 +986,7 @@ export function ProviderDetailPage() {
                 {activeRow ? `${fmtCompact(activeRow.total_tokens)} total` : '—'}
               </span>
             </figcaption>
-            {detailDailyQ.isPending ? (
+            {dailyLoading ? (
               <ChartPlaceholder />
             ) : detailDailyQ.isError ? (
               <ChartError error={detailDailyQ.error} onRetry={() => detailDailyQ.refetch()} />
@@ -690,19 +1002,25 @@ export function ProviderDetailPage() {
           </figure>
         </div>
 
-        {!detailDailyQ.isPending && !detailDailyQ.isError && hasDailyData && (
+        {!dailyLoading && !waiting && !detailDailyQ.isError && hasDailyData && (
           <p className="mt-2 text-[11px] text-faint">
             Satu titik per hari, dihitung dari tabel usage. Hari tanpa pemakaian dibiarkan
             kosong, bukan nol.
           </p>
         )}
 
-        {/* Kesehatan request dari 100 log terakhir. */}
+        {/* Kesehatan request dari semua log tercatat. */}
         <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border pt-3.5 sm:grid-cols-4">
           <SmallMetric
             label="Success rate"
             value={successRate !== undefined ? fmtPercent(successRate) : '—'}
-            hint={logs.length > 0 ? `${successful}/${logs.length} log` : 'Belum ada log'}
+            hint={
+              logStatsUnavailable
+                ? 'Tidak tersedia'
+                : logTotal > 0
+                  ? `${successful}/${logTotal} log tercatat`
+                  : emptyLogHint
+            }
             tone={
               successRate === undefined
                 ? undefined
@@ -715,112 +1033,96 @@ export function ProviderDetailPage() {
           />
           <SmallMetric
             label="Errors"
-            value={logs.length > 0 ? fmtNum(errorCount) : '—'}
+            value={logTotal > 0 ? fmtNum(errorCount) : '—'}
             hint={
-              logs.length > 0
-                ? `${fmtNum(clientErrors)} 4xx · ${fmtNum(serverErrors)} 5xx`
-                : 'Belum ada log'
+              logStatsUnavailable
+                ? 'Tidak tersedia'
+                : logTotal > 0
+                  ? `${fmtNum(clientErrors)} 4xx · ${fmtNum(serverErrors)} 5xx`
+                  : emptyLogHint
             }
             tone={serverErrors > 0 ? 'danger' : clientErrors > 0 ? 'warning' : undefined}
           />
           <SmallMetric
             label="Latency rata-rata"
             value={avgLatency !== undefined ? fmtDuration(avgLatency) : '—'}
-            hint="100 log terakhir"
+            hint={
+              logStatsUnavailable
+                ? 'Tidak tersedia'
+                : logTotal > 0
+                  ? 'Dari semua log tercatat'
+                  : emptyLogHint
+            }
           />
           <SmallMetric
             label="Latency p95"
             value={p95Latency !== undefined ? fmtDuration(p95Latency) : '—'}
-            hint="100 log terakhir"
+            hint={
+              logStatsUnavailable
+                ? 'Tidak tersedia'
+                : logTotal > 0
+                  ? 'Dari semua log tercatat'
+                  : emptyLogHint
+            }
           />
         </div>
       </Card>
 
-      {/* D + E. Di layar lebar kedua kartu berdampingan dengan tinggi mengikuti
-          isinya masing-masing (items-start) — Configuration memang lebih pendek
-          dan tidak diisi ruang kosong buatan. Di bawah xl keduanya menumpuk.
-          D = Konfigurasi: hanya bidang yang belum tampil di header (Auth dan
-          Source ada di header provider, jumlah model di kartu Models, jumlah
-          akun di strip Account health). Nilai read-only tetap di plot tanpa
-          input palsu; asal datanya dijelaskan lewat ikon info di judul. */}
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)]">
-        <Card
-          title="Configuration"
-          actions={<InfoHint label="Cara Configuration dibaca" text={CONFIG_NOTE} />}
-        >
-          <dl>
-            <DefRow label="Name" value={provider.name} mono copy={provider.name} />
-            <DefRow
-              label="Base URL"
-              value={
-                provider.baseUrl ? (
-                  <a
-                    href={provider.baseUrl}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="inline-flex min-w-0 items-center gap-1 font-mono text-[11.5px] text-accent hover:underline"
-                  >
-                    <span className="truncate">{provider.baseUrl}</span>
-                    <ExternalLink size={10} aria-hidden="true" className="shrink-0" />
-                  </a>
-                ) : (
-                  <span
-                    className="text-muted"
-                    title="Provider bawaan memakai transport internal, bukan endpoint HTTP."
-                  >
-                    Tidak ada (transport internal)
-                  </span>
-                )
-              }
-              copy={provider.baseUrl}
-            />
-            <DefRow
-              label="Default model"
-              value={provider.defaultModel || '—'}
-              mono
-              copy={provider.defaultModel}
-            />
-          </dl>
-          {provider.modelsError && (
-            <p className="mt-2.5 rounded-md bg-danger-soft px-2.5 py-1.5 text-[12px] text-danger">
-              Katalog model: {provider.modelsError}
-            </p>
-          )}
-        </Card>
+      {/* D. Account health: strip ringkasan + tabel akun (satu baris per
+          akun, detail lengkap di baris expand), selebar halaman supaya
+          identitas dan bar kuota punya ruang penuh. Bidang konfigurasi
+          (nama, base URL, model default) tidak ditampilkan lagi di sini:
+          nama sudah ada di header, model default bertanda di tabel Models,
+          dan tidak ada satu pun nilainya yang bisa diubah dari panel. */}
+      <Card title="Account health" bodyClassName="!px-0 !py-0">
+        {(quotaQ.isPending || accounts.length > 0) && (
+          <AccountStatsStrip stats={stats} pending={quotaQ.isPending} />
+        )}
+        <AccountTable accounts={accounts} pending={quotaQ.isPending} />
+      </Card>
 
-        {/* E. Account health: strip ringkasan + daftar akun. Sisa tinggi
-            dibiarkan putih (kartu sejajar dengan Configuration), bukan diisi
-            pad, supaya dua kolom tidak terlihat seperti kartu bersaing. */}
-        <Card title="Account health" bodyClassName="!px-0 !py-0">
-          {(quotaQ.isPending || accounts.length > 0) && (
-            <AccountStatsStrip stats={stats} pending={quotaQ.isPending} />
-          )}
-          <div className="px-4 py-3.5">
-            <AccountList accounts={accounts} pending={quotaQ.isPending} />
-          </div>
-        </Card>
-      </div>
-
-      {/* F. Models */}
+      {/* E. Models: tabel katalog gabungan (publik + admin) dengan aksi
+          salin dan sembunyikan/tampilkan per baris. */}
       <Card
         title="Models"
         subtitle={
-          modelsQ.isPending
+          modelsLoading
             ? 'Memuat katalog…'
-            : modelSearch
+            : modelSearch || visibilityFilter !== 'all'
               ? `${fmtNum(filteredModels.length)} dari ${fmtNum(models.length)} model`
-              : `${fmtNum(models.length)} model untuk provider ini`
+              : `${fmtNum(models.length)} model untuk provider ini${
+                  hiddenModelCount > 0 ? ` · ${fmtNum(hiddenModelCount)} tersembunyi` : ''
+                }`
+        }
+        actions={
+          <button
+            type="button"
+            onClick={() => setAddModelOpen(true)}
+            className={btnPrimary}
+          >
+            <Plus size={14} aria-hidden="true" />
+            Add Custom Model
+          </button>
         }
         bodyClassName="!px-0 !py-0"
       >
-        {modelsQ.isPending ? (
+        {modelsLoading ? (
           <div className="px-4 py-3">
             <Skeleton className="h-8 w-full max-w-sm rounded-lg" />
-            <ModelChipSkeleton rows={8} />
+            <TableRowsSkeleton
+              rows={8}
+              cols={[{ w: 14 }, { w: '38%' }, { w: 72 }, { w: 120, right: true }]}
+            />
           </div>
-        ) : modelsQ.isError ? (
+        ) : modelsUnavailable ? (
           <div className="px-4 py-3">
-            <ErrorBox error={modelsQ.error} onRetry={() => modelsQ.refetch()} />
+            <ErrorBox
+              error={modelsQ.error}
+              onRetry={() => {
+                void modelsQ.refetch()
+                void adminModelsQ.refetch()
+              }}
+            />
           </div>
         ) : models.length === 0 ? (
           <div className="px-4 py-3">
@@ -828,8 +1130,8 @@ export function ProviderDetailPage() {
           </div>
         ) : (
           <>
-            <div className="border-b border-border px-4 py-2.5">
-              <div className="relative max-w-sm">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5">
+              <div className="relative w-full max-w-sm flex-1">
                 <Search
                   size={13}
                   aria-hidden="true"
@@ -839,64 +1141,271 @@ export function ProviderDetailPage() {
                   value={modelSearch}
                   onChange={(e) => {
                     setModelSearch(e.target.value)
-                    setModelLimit(MODEL_PAGE)
+                    setModelPagination((p) => ({ ...p, pageIndex: 0 }))
+                    setRowSelection({})
                   }}
                   placeholder="Cari model…"
                   aria-label="Cari model provider ini"
                   className={`${inputCls} pl-7`}
                 />
               </div>
-            </div>
-            {filteredModels.length === 0 ? (
-              <p className="px-4 py-6 text-center text-[12px] text-muted">
-                Tidak ada model yang cocok dengan “{modelSearch}”.
-              </p>
-            ) : (
-              <ul className="flex flex-wrap gap-1.5 px-4 py-3">
-                {shownModels.map((m) => {
-                  const isDefault = provider.defaultModel === m.id
-                  const bare = m.id.startsWith(`${provider.name}/`)
-                    ? m.id.slice(provider.name.length + 1)
-                    : m.id
+              <div
+                className="flex items-center gap-0.5"
+                role="group"
+                aria-label="Filter visibilitas model"
+              >
+                {(
+                  [
+                    { value: 'all', label: 'Semua', count: models.length },
+                    {
+                      value: 'visible',
+                      label: 'Tampil',
+                      count: models.length - hiddenModelCount,
+                    },
+                    { value: 'hidden', label: 'Tersembunyi', count: hiddenModelCount },
+                  ] as { value: VisibilityFilter; label: string; count: number }[]
+                ).map((f) => {
+                  const active = visibilityFilter === f.value
                   return (
-                    <li key={m.id}>
-                      <ModelChip
-                        id={m.id}
-                        label={bare}
-                        owner={m.owned_by || provider.name}
-                        isDefault={isDefault}
-                      />
-                    </li>
+                    <button
+                      key={f.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setVisibilityFilter(f.value)
+                        setModelPagination((p) => ({ ...p, pageIndex: 0 }))
+                        setRowSelection({})
+                      }}
+                      className={`h-7 rounded-md px-2 text-[12px] font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none ${
+                        active ? 'bg-surface-2 text-ink' : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      {f.label}{' '}
+                      <span className="tabular-nums text-faint">{fmtNum(f.count)}</span>
+                    </button>
                   )
                 })}
-              </ul>
-            )}
-            {filteredModels.length > modelLimit && (
-              <div className="border-t border-border px-4 py-2.5">
+              </div>
+            </div>
+
+            {adminModelsQ.isError && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-warning-soft px-4 py-2 text-[12px] text-warning">
+                <span>
+                  Status tersembunyi tidak tersedia dari server — hanya katalog publik yang
+                  tampil, dan aksi sembunyikan/tampilkan dinonaktifkan.
+                </span>
                 <button
                   type="button"
-                  onClick={() => setModelLimit((n) => n + MODEL_PAGE)}
-                  className="text-[12px] font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                  onClick={() => void adminModelsQ.refetch()}
+                  className="font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                 >
-                  Tampilkan {fmtNum(Math.min(MODEL_PAGE, filteredModels.length - modelLimit))}{' '}
-                  model lagi
+                  Coba lagi
                 </button>
-                <span className="ml-2 text-[11px] text-faint tabular-nums">
-                  {fmtNum(modelLimit)} dari {fmtNum(filteredModels.length)}
-                </span>
               </div>
+            )}
+            {modelMsg && (
+              <p
+                role="status"
+                className={`border-b border-border px-4 py-2 text-[12px] ${
+                  modelMsg.tone === 'error'
+                    ? 'bg-danger-soft text-danger'
+                    : 'bg-success-soft text-success'
+                }`}
+              >
+                {modelMsg.text}
+              </p>
+            )}
+
+            {dockMounted && (
+              <div
+                role="status"
+                className={`fixed bottom-4 left-1/2 z-30 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl border border-border/70 bg-surface/85 px-2 py-1.5 text-[12px] shadow-lg backdrop-blur sm:rounded-full ${
+                  dockExiting ? 'svx-dock-out pointer-events-none' : 'svx-dock-in'
+                }`}
+              >
+                <span className="px-1.5 font-medium whitespace-nowrap text-muted tabular-nums">
+                  {fmtNum(dockCount)} <span className="hidden sm:inline">model </span>terpilih
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void bulkToggle(true)}
+                  disabled={dockVisibleCount === 0 || bulkBusy !== null}
+                  aria-label={`Sembunyikan ${fmtNum(dockVisibleCount)} model terpilih`}
+                  title={`Sembunyikan (${fmtNum(dockVisibleCount)})`}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium whitespace-nowrap text-ink transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-40"
+                >
+                  <EyeOff size={12} aria-hidden="true" />
+                  <span className="hidden sm:inline">
+                    Sembunyikan ({fmtNum(dockVisibleCount)})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void bulkToggle(false)}
+                  disabled={dockHiddenCount === 0 || bulkBusy !== null}
+                  aria-label={`Tampilkan ${fmtNum(dockHiddenCount)} model terpilih`}
+                  title={`Tampilkan (${fmtNum(dockHiddenCount)})`}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium whitespace-nowrap text-accent transition-colors hover:bg-accent-soft focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-40"
+                >
+                  <Eye size={12} aria-hidden="true" />
+                  <span className="hidden sm:inline">
+                    Tampilkan ({fmtNum(dockHiddenCount)})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRowSelection({})}
+                  disabled={bulkBusy !== null}
+                  className="inline-flex h-7 items-center rounded-full px-2.5 text-faint transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-40"
+                >
+                  Batal
+                </button>
+                {bulkBusy && (
+                  <span className="inline-flex items-center gap-1.5 text-muted tabular-nums">
+                    <Loader2 size={12} aria-hidden="true" className="animate-spin" />
+                    Memproses {fmtNum(bulkBusy.done)}/{fmtNum(bulkBusy.total)}…
+                  </span>
+                )}
+              </div>
+            )}
+
+            {filteredModels.length === 0 ? (
+              <p className="px-4 py-6 text-center text-[12px] text-muted">
+                {modelSearch
+                  ? `Tidak ada model yang cocok dengan “${modelSearch}”.`
+                  : visibilityFilter === 'hidden'
+                    ? 'Tidak ada model tersembunyi untuk provider ini.'
+                    : 'Tidak ada model yang tampil untuk provider ini.'}
+              </p>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[560px] text-left">
+                    <thead>
+                      <tr className="border-b border-border text-[11px] text-faint">
+                        {modelTable.getHeaderGroups()[0].headers.map((h) => (
+                          <th
+                            key={h.id}
+                            scope="col"
+                            className="px-4 py-1.5 font-medium whitespace-nowrap"
+                          >
+                            {h.isPlaceholder ? null : h.column.getCanSort() ? (
+                              <button
+                                type="button"
+                                onClick={h.column.getToggleSortingHandler()}
+                                className="inline-flex items-center gap-1 rounded hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                              >
+                                {flexRender(h.column.columnDef.header, h.getContext())}
+                                {h.column.getIsSorted() === 'asc' ? (
+                                  <ArrowUp size={11} aria-hidden="true" />
+                                ) : h.column.getIsSorted() === 'desc' ? (
+                                  <ArrowDown size={11} aria-hidden="true" />
+                                ) : (
+                                  <ArrowUpDown size={11} aria-hidden="true" className="opacity-50" />
+                                )}
+                              </button>
+                            ) : (
+                              flexRender(h.column.columnDef.header, h.getContext())
+                            )}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {modelTable.getRowModel().rows.map((row) => (
+                        <tr
+                          key={row.id}
+                          className={
+                            row.getIsSelected()
+                              ? 'bg-accent-soft/50 hover:bg-accent-soft/70'
+                              : 'hover:bg-surface-2/60'
+                          }
+                        >
+                          {row.getVisibleCells().map((cell) => (
+                            <td
+                              key={cell.id}
+                              className="px-4 py-1.5 align-middle"
+                            >
+                              {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2 text-[12px] text-muted">
+                  <span className="tabular-nums">
+                    {modelFirst}–{modelLast} dari {fmtNum(modelTotal)} model
+                  </span>
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => modelTable.previousPage()}
+                      disabled={!modelTable.getCanPreviousPage()}
+                      aria-label="Halaman model sebelumnya"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50"
+                    >
+                      <ArrowLeft size={13} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => modelTable.nextPage()}
+                      disabled={!modelTable.getCanNextPage()}
+                      aria-label="Halaman model berikutnya"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50"
+                    >
+                      <ArrowRight size={13} aria-hidden="true" />
+                    </button>
+                    <select
+                      value={modelPageSize}
+                      onChange={(e) => modelTable.setPageSize(Number(e.target.value))}
+                      aria-label="Baris model per halaman"
+                      className="svx-select h-7 rounded-md border border-border bg-surface pl-2 text-[12px] text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/15"
+                    >
+                      {[10, 25, 50].map((s) => (
+                        <option key={s} value={s}>
+                          {s} / halaman
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </>
             )}
           </>
         )}
       </Card>
 
-      {/* G. Recent requests */}
+      <AddModelDialog
+        open={addModelOpen}
+        providerName={provider.name}
+        onClose={() => setAddModelOpen(false)}
+        onAdded={(fullId) => {
+          void qc.invalidateQueries({ queryKey: ['admin-models'] })
+          void qc.invalidateQueries({ queryKey: ['models'] })
+          void qc.invalidateQueries({ queryKey: ['admin-providers'] })
+          setModelSearch('')
+          setVisibilityFilter('all')
+          setModelPagination((p) => ({ ...p, pageIndex: 0 }))
+          setRowSelection({})
+          setModelMsg({
+            tone: 'success',
+            text: `Model custom "${fullId}" ditambahkan ke katalog provider ini.`,
+          })
+        }}
+      />
+
+      {/* F. Recent requests */}
       <Card
         title="Recent requests"
         subtitle={
           logsQ.isPending
             ? 'Memuat log…'
-            : `${fmtNum(logs.length)} request tercatat untuk provider ini`
+            : logs.length > 0
+              ? `${fmtNum(logs.length)} request terbaru untuk provider ini`
+              : 'Belum ada request tercatat untuk provider ini'
         }
         actions={
           <Link
@@ -1019,79 +1528,102 @@ interface SkeletonCol {
 }
 
 /**
- * Chip model: satu tag mono yang seluruhnya bisa diklik untuk menyalin ID
- * model. Model default ditandai titik kecil, bukan label, supaya chip tetap
- * rapat.
+ * Nama model itu sendiri adalah tombol salinnya: arahkan kursor ke nama lalu
+ * klik untuk menyalin ID penuh. Ikon copy hanya muncul saat hover/fokus
+ * (dan berubah jadi centang sesaat setelah tersalin) supaya kolom Aksi hanya
+ * berisi aksi visibilitas. Tooltip membawa ID penuh, sekaligus tetap berguna
+ * untuk nama yang terpotong truncate.
  */
-function ModelChip({
-  id,
-  label,
-  owner,
-  isDefault,
-}: {
-  id: string
-  label: string
-  owner: string
-  isDefault: boolean
-}) {
+function CopyModelButton({ id, hidden }: { id: string; hidden: boolean }) {
   const [copied, setCopied] = useState(false)
   return (
     <button
       type="button"
-      title={copied ? 'Tersalin' : `${id} · salin`}
-      aria-label={`Salin model ${id}${isDefault ? ' (default)' : ''}`}
+      title={copied ? 'Tersalin' : `${id} · klik untuk menyalin`}
+      aria-label={`Salin model ${id}`}
       onClick={() => {
         void navigator.clipboard?.writeText(id).then(() => {
           setCopied(true)
           setTimeout(() => setCopied(false), 1200)
         })
       }}
-      className={`inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[11.5px] transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none ${
-        isDefault
-          ? 'border-accent/40 bg-accent-soft text-accent hover:border-accent'
-          : 'border-border bg-surface-2/60 text-ink hover:border-border-strong hover:bg-surface-2'
-      }`}
+      className="group inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded text-left focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
     >
-      {isDefault && (
-        <span aria-hidden="true" className="h-1 w-1 shrink-0 rounded-full bg-accent" />
-      )}
-      <span className="truncate">{label}</span>
-      <span className="shrink-0 text-faint">
-        {copied ? (
-          <Check size={11} aria-hidden="true" className="text-success" />
-        ) : (
-          <Copy size={11} aria-hidden="true" />
-        )}
+      <span
+        className={`truncate font-mono text-[12px] transition-colors group-hover:text-accent ${
+          hidden ? 'text-faint' : 'text-ink'
+        }`}
+      >
+        {id}
       </span>
-      <span className="sr-only">{owner}</span>
+      <span
+        aria-hidden="true"
+        className={`shrink-0 transition-opacity ${
+          copied
+            ? 'text-success opacity-100'
+            : 'text-faint opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+        }`}
+      >
+        {copied ? <Check size={11} /> : <Copy size={11} />}
+      </span>
     </button>
   )
 }
 
 /**
- * Placeholder chip Models. Lebar chip bervariasi mengikuti panjang nama, jadi
- * barisnya diisi chip dengan lebar berselang-seling supaya tinggi kartu mirip
- * hasil akhirnya.
+ * Aksi visibilitas satu baris: sembunyikan model tampil, atau tampilkan
+ * kembali model tersembunyi. Ditulis sebagai kelas penuh (bukan btnGhost/
+ * btnPrimary dari ui.tsx) supaya tombolnya pas untuk baris tabel h-7 tanpa
+ * menimpa utility tinggi/padding dari luar.
  */
-function ModelChipSkeleton({ rows }: { rows: number }) {
-  const widths = [72, 108, 88, 132, 96, 120, 80, 104]
+function ModelVisibilityButton({
+  model,
+  pending,
+  disabled,
+  onToggle,
+}: {
+  model: ProviderModelRow
+  pending: boolean
+  disabled: boolean
+  onToggle: () => void
+}) {
+  const hidden = model.hidden
   return (
-    <ul className="mt-3 flex flex-wrap gap-1.5" aria-hidden="true">
-      {Array.from({ length: rows }).map((_, i) => (
-        <li key={i}>
-          <Skeleton
-            className="h-[25px] rounded-md"
-            style={{ width: widths[i % widths.length] }}
-          />
-        </li>
-      ))}
-    </ul>
+    <button
+      type="button"
+      onClick={onToggle}
+      disabled={disabled || pending}
+      title={
+        disabled
+          ? 'Katalog admin tidak tersedia dari server'
+          : hidden
+            ? 'Tampilkan kembali di katalog publik'
+            : 'Sembunyikan dari katalog publik'
+      }
+      aria-label={`${hidden ? 'Tampilkan' : 'Sembunyikan'} model ${model.id}`}
+      className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2 text-[12px] font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50 ${
+        hidden
+          ? 'bg-accent text-white hover:bg-accent-hover'
+          : 'border border-border bg-surface text-ink hover:bg-surface-2'
+      }`}
+    >
+      {pending ? (
+        <Loader2 size={13} aria-hidden="true" className="animate-spin" />
+      ) : hidden ? (
+        <Eye size={13} aria-hidden="true" />
+      ) : (
+        <EyeOff size={13} aria-hidden="true" />
+      )}
+      <span className="hidden sm:inline">
+        {pending ? 'Memproses…' : hidden ? 'Tampilkan' : 'Sembunyikan'}
+      </span>
+    </button>
   )
 }
 
 /**
  * Placeholder tabel Models/Recent requests. Kolomnya mengikuti tabel asli
- * (ID mono, owner, tombol salin) dan barisnya berbagi tinggi `py-1.5` +
+ * dan barisnya berbagi tinggi `py-1.5` +
  * `border-t`, jadi posisi kartu di bawahnya tidak bergeser saat data tiba.
  */
 function TableRowsSkeleton({ rows, cols }: { rows: number; cols: SkeletonCol[] }) {
@@ -1115,7 +1647,7 @@ function TableRowsSkeleton({ rows, cols }: { rows: number; cols: SkeletonCol[] }
 /**
  * Kerangka halaman saat data provider belum tersedia. Susunannya meniru layout
  * asli baris per baris (toolbar, header, strip metrik, grafik dua kolom,
- * Configuration + Account health, Models, Recent requests) dengan tinggi tiap
+ * Account health, Models, Recent requests) dengan tinggi tiap
  * blok disamakan, jadi tidak ada lonjakan layout saat data menggantikannya.
  * `toolbar` dimatikan saat muat ulang, karena toolbar asli tetap dirender.
  */
@@ -1206,20 +1738,13 @@ function ProviderDetailSkeleton({
         </div>
       </Card>
 
-      {/* D + E. Configuration dan Account health berdampingan. */}
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)]">
-        <Card title="Configuration" bodyClassName="flex flex-1 flex-col">
-          <KeyValueSkeleton rows={4} />
-        </Card>
-        <Card title="Account health" bodyClassName="!px-0 !py-0">
-          <AccountStatsStrip stats={EMPTY_STATS} pending />
-          <div className="px-4 py-3">
-            <AccountList accounts={[]} pending />
-          </div>
-        </Card>
-      </div>
+      {/* D. Account health. */}
+      <Card title="Account health" bodyClassName="!px-0 !py-0">
+        <AccountStatsStrip stats={EMPTY_STATS} pending />
+        <AccountTable accounts={[]} pending />
+      </Card>
 
-      {/* F. Models. */}
+      {/* E. Models. */}
       <Card
         title="Models"
         subtitle="Memuat katalog…"
@@ -1228,11 +1753,14 @@ function ProviderDetailSkeleton({
       >
         <div className="px-4 pt-3">
           <Skeleton className="h-8 w-full max-w-sm rounded-lg" />
-          <ModelChipSkeleton rows={8} />
+          <TableRowsSkeleton
+            rows={8}
+            cols={[{ w: 14 }, { w: '38%' }, { w: 72 }, { w: 120, right: true }]}
+          />
         </div>
       </Card>
 
-      {/* G. Recent requests: enam kolom seperti tabel asli (waktu, model,
+      {/* F. Recent requests: enam kolom seperti tabel asli (waktu, model,
           status, latency, token, ID). Kolom sekunder disembunyikan di layar
           sempit persis seperti tabelnya. */}
       <Card title="Recent requests" subtitle="Memuat log…" bodyClassName="!px-0 !py-0">
@@ -1257,6 +1785,7 @@ const EMPTY_STATS: AccountStats = {
   total: 0,
   ready: 0,
   limited: 0,
+  unusable: 0,
   maxUsedPercent: undefined,
   hottestWindow: '',
   earliestReset: undefined,

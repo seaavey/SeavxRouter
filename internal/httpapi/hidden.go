@@ -259,3 +259,20 @@ func (h *hiddenBackend) Providers() []multi.ProviderEntry {
 	}
 	return nil
 }
+
+// AddCustomModel delegates custom-model registration to the wrapped backend
+// (multi.MultiBackend), keeping the method reachable through this wrapper.
+func (h *hiddenBackend) AddCustomModel(id string) (bool, error) {
+	if a, ok := h.BackendAPI.(customModelAdder); ok {
+		return a.AddCustomModel(id)
+	}
+	return false, errors.New("custom models are not configured on this server")
+}
+
+// CustomModelIDs delegates the custom-model listing likewise.
+func (h *hiddenBackend) CustomModelIDs() []string {
+	if a, ok := h.BackendAPI.(customModelAdder); ok {
+		return a.CustomModelIDs()
+	}
+	return nil
+}
