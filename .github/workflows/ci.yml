@@ -41,6 +41,41 @@ jobs:
       - name: Test
         run: go test -race ./...
 
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Test
+        run: bun run test
+
+      - name: Build embedded admin panel
+        run: bun run build
+
+      # The built SPA is committed because webui embeds it with go:embed.
+      # Fail when web/src changed without the matching dist rebuild.
+      - name: Verify embedded dist is committed
+        working-directory: .
+        run: |
+          if [ -n "$(git status --porcelain -- internal/webui/web/dist)" ]; then
+            echo "internal/webui/web/dist is out of date. Run 'make web' and commit the result." >&2
+            git status --porcelain -- internal/webui/web/dist >&2
+            exit 1
+          fi
+
   cross-build:
     runs-on: ubuntu-latest
     strategy:
