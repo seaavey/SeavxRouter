@@ -423,8 +423,9 @@ func TestAdminModels(t *testing.T) {
 	var list struct {
 		Object string `json:"object"`
 		Data   []struct {
-			ID     string `json:"id"`
-			Hidden bool   `json:"hidden"`
+			ID      string `json:"id"`
+			Hidden  bool   `json:"hidden"`
+			OwnedBy string `json:"owned_by"`
 		} `json:"data"`
 		Hidden []string `json:"hidden"`
 	}
@@ -476,6 +477,9 @@ func TestAdminModels(t *testing.T) {
 	for _, m := range list.Data {
 		if m.ID == "runcrate/m" && !m.Hidden {
 			t.Fatalf("model runcrate/m must be hidden in list")
+		}
+		if m.ID == "runcrate/m" && m.OwnedBy != "runcrate" {
+			t.Fatalf("hidden model runcrate/m owned_by = %q, want runcrate", m.OwnedBy)
 		}
 	}
 	for _, body := range []string{

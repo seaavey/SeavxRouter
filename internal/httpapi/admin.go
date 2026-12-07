@@ -15,6 +15,7 @@ import (
 
 	"seavxrouter/internal/auth"
 	"seavxrouter/internal/backend"
+	"seavxrouter/internal/completions"
 	"seavxrouter/internal/multi"
 	"seavxrouter/internal/providers/upstream"
 	"seavxrouter/internal/version"
@@ -424,6 +425,26 @@ type adminModel struct {
 	// Custom marks IDs from the custom-model registry rather than upstream
 	// discovery.
 	Custom bool `json:"custom,omitempty"`
+	// OwnedBy attributes the model to its provider. It is the only signal
+	// for bare IDs (antigravity/codex serve unprefixed models), so hidden
+	// entries that exist only in the blocklist need it to stay attributable
+	// to their provider in the admin UI.
+	OwnedBy string `json:"owned_by,omitempty"`
+}
+
+// adminOwnedBy reports which provider serves a model ID for the admin
+// catalog: the backend's own attribution first, then the ID prefix, then
+// the antigravity fallback for bare IDs no backend claims.
+func (s *Server) adminOwnedBy(ctx context.Context, id string) string {
+	if pn, ok := s.backend.(completions.ProviderNamer); ok {
+		if name := pn.Provider(ctx, id); name != "" {
+			return name
+		}
+	}
+	if name, _, ok := strings.Cut(id, "/"); ok && name != "" {
+		return name
+	}
+	return "antigravity"
 }
 
 // handleAdminModels lists the model catalog with hidden status, plus the raw
@@ -472,7 +493,7 @@ func (s *Server) adminModelList(ctx context.Context) ([]adminModel, []string, st
 	} else {
 		for _, m := range models {
 			seen[m.ID] = true
-			data = append(data, adminModel{ID: m.ID, Name: m.Name, Hidden: s.hidden.Hidden(m.ID), Custom: customSet[m.ID]})
+			data = append(data, adminModel{ID: m.ID, Name: m.Name, Hidden: s.hidden.Hidden(m.ID), Custom: customSet[m.ID], OwnedBy: s.adminOwnedBy(ctx, m.ID)})
 		}
 	}
 	blocklisted := make(map[string]bool, len(ids))
@@ -481,13 +502,13 @@ func (s *Server) adminModelList(ctx context.Context) ([]adminModel, []string, st
 		if strings.HasSuffix(id, "/") || seen[id] {
 			continue
 		}
-		data = append(data, adminModel{ID: id, Hidden: true, Custom: customSet[id]})
+		data = append(data, adminModel{ID: id, Hidden: true, Custom: customSet[id], OwnedBy: s.adminOwnedBy(ctx, id)})
 	}
 	// Registered custom models whose provider failed to load (or that are
 	// otherwise absent above) still belong in the operator list.
 	for id := range customSet {
 		if !seen[id] && !blocklisted[id] {
-			data = append(data, adminModel{ID: id, Custom: true})
+			data = append(data, adminModel{ID: id, Custom: true, OwnedBy: s.adminOwnedBy(ctx, id)})
 		}
 	}
 	sort.Slice(data, func(i, j int) bool { return data[i].ID < data[j].ID })

@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useSSE } from "@/hooks/useSSE";
 import { type LogEntry } from "@/lib/api";
+import mergeLogEntries from "@/lib/logs";
 import {
   adminStatusQueryOptions,
   compressionQueryOptions,
@@ -106,9 +107,14 @@ export default function DashboardPage() {
     },
     [],
   );
-  const logs = [...live.messages, ...snapshot]
-    .filter((l, i, arr) => arr.findIndex((x) => x.id === l.id) === i)
-    .slice(0, 100);
+  // Memoized: RecentRequestsCard feeds this to useReactTable, whose core
+  // row model auto-resets pagination (setState) whenever the data array
+  // identity changes. A fresh array on every render therefore loops:
+  // render -> auto-reset -> setState -> render -> ...
+  const logs = useMemo(
+    () => mergeLogEntries(live.messages, snapshot).slice(0, 100),
+    [live.messages, snapshot],
+  );
 
   return (
     <div className="space-y-4">

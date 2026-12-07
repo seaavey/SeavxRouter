@@ -1,4 +1,5 @@
 import type { Table } from "@tanstack/react-table";
+import cn from "@/lib/cn";
 import {
   DataTableHead,
   DataTableRow,
@@ -26,7 +27,14 @@ const CELL_CLASS = (id: string) => {
 };
 
 /** Tabel katalog model + footer pagination. */
-export default function ModelsTable({ table }: { table: Table<ProviderModelRow> }) {
+export default function ModelsTable({
+  table,
+  pendingIds,
+}: {
+  table: Table<ProviderModelRow>;
+  /** Rows whose visibility toggle is in flight: dimmed while it applies. */
+  pendingIds?: ReadonlySet<string>;
+}) {
   return (
     <>
       <div className="overflow-x-auto">
@@ -43,11 +51,12 @@ export default function ModelsTable({ table }: { table: Table<ProviderModelRow> 
               <DataTableRow
                 key={row.id}
                 row={row}
-                className={
+                className={cn(
                   row.getIsSelected()
                     ? "bg-accent-soft/50 hover:bg-accent-soft/70"
-                    : "hover:bg-surface-2/60"
-                }
+                    : "hover:bg-surface-2/60",
+                  pendingIds?.has(row.id) && "opacity-60",
+                )}
                 cellClassName={CELL_CLASS}
               />
             ))}

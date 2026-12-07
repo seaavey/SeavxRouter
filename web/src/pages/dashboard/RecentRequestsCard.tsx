@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   getCoreRowModel,
@@ -102,7 +103,10 @@ export default function RecentRequestsCard({
   onRetry: () => void;
 }) {
   const go = useNavigate();
-  const recent = logs.slice(0, 10);
+  // Memoized for the same reason DashboardPage memoizes `logs`: useReactTable
+  // auto-resets pagination via setState when the data identity changes, so a
+  // per-render slice loops forever (render -> auto-reset -> render -> ...).
+  const recent = useMemo(() => logs.slice(0, 10), [logs]);
   const table = useReactTable({
     data: recent,
     columns: COLUMNS,

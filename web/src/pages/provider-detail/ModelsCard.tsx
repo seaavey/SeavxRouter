@@ -14,6 +14,7 @@ import {
 import { Plus } from "lucide-react";
 import { api } from "@/lib/api";
 import type { ProviderModelRow } from "@/lib/providers";
+import useSonner from "@/hooks/useSonner";
 import { AddModelDialog } from "@/components/dialogs";
 import {
   Badge,
@@ -79,10 +80,7 @@ export default function ModelsCard({
     pageIndex: 0,
     pageSize: 25,
   });
-  const [modelMsg, setModelMsg] = useState<{
-    tone: "success" | "error";
-    text: string;
-  } | null>(null);
+  const { toast } = useSonner();
   const [addModelOpen, setAddModelOpen] = useState(false);
   // Pilihan baris tabel Models (key = ID model) untuk aksi massal
   // sembunyikan/tampilkan. Bertahan lintas halaman, direset saat pencarian,
@@ -106,31 +104,69 @@ export default function ModelsCard({
   // Sembunyikan/tampilkan model via /v1/admin/models (pola yang sama dengan
   // halaman Settings). Setelah berhasil, katalog publik ikut disegarkan
   // supaya jumlah model di header dan /v1/models langsung konsisten.
+  // Rows toggled successfully stay in their pending look (settling) until
+  // the refetched catalog actually carries the new hidden flag.
+  const [settling, setSettling] = useState<Record<string, boolean>>({});
   const toggleModel = useMutation({
     mutationFn: ({ id, hidden }: { id: string; hidden: boolean }) =>
       api.setModelVisibility(id, hidden),
     onSuccess: (_d, v) => {
-      setModelMsg({
-        tone: "success",
-        text: `Model "${v.id}" ${
-          v.hidden
+      toast.success(
+        <>
+          Model <strong>{v.id}</strong>{" "}
+          {v.hidden
             ? "disembunyikan dari katalog publik."
-            : "ditampilkan kembali di katalog publik."
-        }`,
-      });
+            : "ditampilkan kembali di katalog publik."}
+        </>,
+      );
       invalidateCatalog(qc);
     },
-    onError: (e, v) =>
-      setModelMsg({
-        tone: "error",
-        text: `Gagal ${v.hidden ? "menyembunyikan" : "menampilkan"} model "${
-          v.id
-        }": ${(e as Error).message}`,
-      }),
+    onError: (e, v) => {
+      setSettling((prev) => {
+        if (!(v.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[v.id];
+        return next;
+      });
+      toast.error(
+        <>
+          Gagal {v.hidden ? "menyembunyikan" : "menampilkan"} model{" "}
+          <strong>{v.id}</strong>: {(e as Error).message}
+        </>,
+      );
+    },
   });
   const pendingModelId = toggleModel.isPending
     ? toggleModel.variables?.id
     : undefined;
+
+  // The mutation settles long before the invalidated catalog refetch
+  // lands (~1s for /v1/models), so tying the skeleton to the mutation
+  // alone flashes skeleton -> old badge -> new badge. Keep the row in
+  // its pending look until its hidden flag reaches the toggled target.
+  const isRowPending = (row: ProviderModelRow) =>
+    pendingModelId === row.id ||
+    (settling[row.id] !== undefined && settling[row.id] !== row.hidden);
+
+  useEffect(() => {
+    setSettling((prev) => {
+      const entries = Object.entries(prev).filter(([id, hidden]) => {
+        const row = models.find((m) => m.id === id);
+        return !row || row.hidden !== hidden;
+      });
+      return entries.length === Object.keys(prev).length
+        ? prev
+        : Object.fromEntries(entries);
+    });
+  }, [models]);
+
+  // Safety net: never leave a row on skeleton forever if the refetch
+  // keeps serving the old catalog (e.g. its query errored).
+  useEffect(() => {
+    if (Object.keys(settling).length === 0) return;
+    const t = setTimeout(() => setSettling({}), 15_000);
+    return () => clearTimeout(t);
+  }, [settling]);
 
   const filteredModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
@@ -214,40 +250,48 @@ export default function ModelsCard({
     if (targets.length === 0 || bulkBusy) return;
     setBulkBusy({ done: 0, total: targets.length });
     let ok = 0;
+    const okIds: string[] = [];
     const failed: string[] = [];
     for (const m of targets) {
       try {
         await api.setModelVisibility(m.id, hide);
         ok++;
+        okIds.push(m.id);
       } catch {
         failed.push(m.id);
       }
       setBulkBusy({ done: ok + failed.length, total: targets.length });
     }
     setBulkBusy(null);
+    if (okIds.length > 0) {
+      setSettling((prev) => ({
+        ...prev,
+        ...Object.fromEntries(okIds.map((id) => [id, hide])),
+      }));
+    }
     setRowSelection({});
     invalidateCatalog(qc);
-    setModelMsg(
-      failed.length > 0
-        ? {
-            tone: "error",
-            text: `${fmtNum(ok)} model ${
-              hide ? "disembunyikan" : "ditampilkan kembali"
-            }; gagal: ${failed.slice(0, 3).join(", ")}${
-              failed.length > 3
-                ? ` (+${fmtNum(failed.length - 3)} lainnya)`
-                : ""
-            }.`,
-          }
-        : {
-            tone: "success",
-            text: `${fmtNum(ok)} model ${
-              hide
-                ? "disembunyikan dari katalog publik"
-                : "ditampilkan kembali di katalog publik"
-            }.`,
-          },
-    );
+    if (failed.length > 0) {
+      toast.error(
+        <>
+          {`${fmtNum(ok)} model ${
+            hide ? "disembunyikan" : "ditampilkan kembali"
+          }; gagal: `}
+          <strong>{failed.slice(0, 3).join(", ")}</strong>
+          {failed.length > 3
+            ? ` (+${fmtNum(failed.length - 3)} lainnya).`
+            : "."}
+        </>,
+      );
+    } else {
+      toast.success(
+        `${fmtNum(ok)} model ${
+          hide
+            ? "disembunyikan dari katalog publik"
+            : "ditampilkan kembali di katalog publik"
+        }.`,
+      );
+    }
   };
 
   const modelColumns = useMemo(
@@ -291,6 +335,9 @@ export default function ModelsCard({
         id: "status",
         header: "Status",
         cell: (info) => {
+          if (isRowPending(info.row.original)) {
+            return <Skeleton className="h-5 w-[72px] rounded-md" />;
+          }
           const tone = info.getValue() ? "warning" : "success";
           return (
             <Badge tone={tone}>
@@ -309,11 +356,15 @@ export default function ModelsCard({
             <div className="flex items-center justify-end gap-1.5">
               <ModelVisibilityButton
                 model={row}
-                pending={pendingModelId === row.id}
+                pending={isRowPending(row)}
                 disabled={adminError}
-                onToggle={() =>
-                  toggleModel.mutate({ id: row.id, hidden: !row.hidden })
-                }
+                onToggle={() => {
+                  setSettling((prev) => ({
+                    ...prev,
+                    [row.id]: !row.hidden,
+                  }));
+                  toggleModel.mutate({ id: row.id, hidden: !row.hidden });
+                }}
               />
             </div>
           );
@@ -321,7 +372,7 @@ export default function ModelsCard({
       }),
     ],
     // toggleModel.mutate stabil dari react-query, jadi tidak perlu di dep.
-    [defaultModel, pendingModelId, adminError],
+    [defaultModel, pendingModelId, settling, adminError],
   );
 
   const modelTable = useReactTable({
@@ -379,8 +430,9 @@ export default function ModelsCard({
           <ErrorBox error={loadError} onRetry={onRetry} />
         </div>
       ) : models.length === 0 ? (
-        <div className="px-4 py-3">
+        <div className="px-4 py-8">
           <EmptyState
+            className="mx-auto max-w-xl py-16"
             title="Tidak ada model"
             hint="Katalog provider ini kosong atau gagal dimuat."
           />
@@ -475,19 +527,6 @@ export default function ModelsCard({
               </button>
             </div>
           )}
-          {modelMsg && (
-            <p
-              role="status"
-              className={`border-b border-border px-4 py-2 text-[12px] ${
-                modelMsg.tone === "error"
-                  ? "bg-danger-soft text-danger"
-                  : "bg-success-soft text-success"
-              }`}
-            >
-              {modelMsg.text}
-            </p>
-          )}
-
           <BulkVisibilityDock
             mounted={dockMounted}
             exiting={dockExiting}
@@ -501,8 +540,9 @@ export default function ModelsCard({
           />
 
           {filteredModels.length === 0 ? (
-            <div className="px-4 py-3">
+            <div className="px-4 py-8">
               <EmptyState
+                className="mx-auto max-w-xl py-16"
                 title={
                   modelSearch.trim()
                     ? `Tidak ada model yang cocok dengan “${modelSearch.trim()}”`
@@ -523,7 +563,10 @@ export default function ModelsCard({
               />
             </div>
           ) : (
-            <ModelsTable table={modelTable} />
+            <ModelsTable
+              table={modelTable}
+              pendingIds={new Set(models.filter(isRowPending).map((m) => m.id))}
+            />
           )}
         </>
       )}
@@ -538,10 +581,12 @@ export default function ModelsCard({
           setVisibilityFilter("all");
           setModelPagination((p) => ({ ...p, pageIndex: 0 }));
           setRowSelection({});
-          setModelMsg({
-            tone: "success",
-            text: `Model custom "${fullId}" ditambahkan ke katalog provider ini.`,
-          });
+          toast.success(
+            <>
+              Model custom <strong>{fullId}</strong> ditambahkan ke katalog
+              provider ini.
+            </>,
+          );
         }}
       />
     </Card>

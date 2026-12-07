@@ -227,11 +227,39 @@ export interface LogEntry {
   response?: unknown
   request_bytes?: number
   response_bytes?: number
+  /** Baris ini masih punya body lengkap di tabel detail (retensi body). */
+  has_body?: boolean
 }
 export interface LogsResponse {
   object: string
   data: LogEntry[]
   total?: number
+  providers?: string[]
+}
+export interface LogBucket {
+  start: string
+  total: number
+  successful: number
+  client_errors: number
+  server_errors: number
+  other: number
+  total_tokens: number
+  avg_duration_ms: number
+}
+export interface LogBucketsResponse {
+  object: string
+  data: LogBucket[]
+}
+export interface LogHistoryParams {
+  limit?: number
+  offset?: number
+  provider?: string
+  model?: string
+  status?: string
+  q?: string
+  start?: string
+  end?: string
+  sort?: string
 }
 export interface LogStats {
   requests: number
@@ -346,6 +374,22 @@ export const api = {
     }
     const qs = q.toString()
     return apiFetch<LogStatsResponse>(`/v1/logging/stats${qs ? `?${qs}` : ''}`)
+  },
+  logHistory: (params: LogHistoryParams = {}) => {
+    const q = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== '') q.set(k, String(v))
+    }
+    const qs = q.toString()
+    return apiFetch<LogsResponse>(`/v1/logging/history${qs ? `?${qs}` : ''}`)
+  },
+  logBuckets: (params: { provider?: string; status?: string; q?: string; range?: string } = {}) => {
+    const q = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== '') q.set(k, String(v))
+    }
+    const qs = q.toString()
+    return apiFetch<LogBucketsResponse>(`/v1/logging/buckets${qs ? `?${qs}` : ''}`)
   },
   log: (id: string) => apiFetch<LogEntry>(`/v1/logging/${encodeURIComponent(id)}`),
   chat: (body: Record<string, unknown>) =>

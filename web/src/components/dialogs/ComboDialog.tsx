@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { api, type ModelItem } from "@/lib/api";
@@ -26,7 +26,7 @@ export default function ComboDialog({
   initial: { name: string; models: string[] } | null;
   models: ModelItem[];
   onClose: () => void;
-  onSaved: (message: string, oldName?: string) => void;
+  onSaved: (message: ReactNode, oldName?: string) => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
   const [members, setMembers] = useState<string[]>(initial?.models ?? []);
@@ -42,9 +42,10 @@ export default function ComboDialog({
         : api.createCombo(v.name, v.models),
     onSuccess: (_d, v) => {
       onSaved(
-        initial
-          ? `Combo "${v.name}" diperbarui.`
-          : `Combo "${v.name}" disimpan.`,
+        <>
+          Combo <strong>{v.name}</strong>{" "}
+          {initial ? "diperbarui." : "disimpan."}
+        </>,
         initial?.name,
       );
       onClose();

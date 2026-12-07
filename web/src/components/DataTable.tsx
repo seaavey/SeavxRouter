@@ -128,12 +128,19 @@ export function DataTableEmptyRow({
 export function TablePagination<T>({
   table,
   unit,
+  total: totalOverride,
   pageSizeOptions = [10, 25, 50],
   labels,
   compact = false,
   className,
 }: {
   table: Table<T>;
+  /**
+   * Total baris dari server untuk pagination manual (`manualPagination`),
+   * ketika row model tabel hanya memuat halaman berjalan. Defaultnya
+   * dihitung dari filtered row model seperti biasa.
+   */
+  total?: number;
   /** Satuan pada teks "1–10 dari 42 provider". */
   unit: string;
   pageSizeOptions?: number[];
@@ -142,7 +149,7 @@ export function TablePagination<T>({
   className?: string;
 }) {
   const { pageIndex, pageSize } = table.getState().pagination;
-  const total = table.getFilteredRowModel().rows.length;
+  const total = totalOverride ?? table.getFilteredRowModel().rows.length;
   const first = total === 0 ? 0 : pageIndex * pageSize + 1;
   const last = Math.min(total, (pageIndex + 1) * pageSize);
 

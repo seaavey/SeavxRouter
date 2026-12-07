@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ApiError, api } from '@/lib/api'
-import cn from '@/lib/cn'
 import { Button, Input, Label, ResponsiveDialog } from '@/components/ui'
+import useSonner from '@/hooks/useSonner'
 
 /**
  * Dialog tambah model custom untuk satu provider: ID yang dimasukkan adalah
@@ -23,8 +23,8 @@ export default function AddModelDialog({
   const [modelId, setModelId] = useState('')
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [serverError, setServerError] = useState<string | null>(null)
   const [resultId, setResultId] = useState<string | null>(null)
+  const { toast } = useSonner()
   const abortRef = useRef<AbortController | null>(null)
   const modelIdFieldId = useId()
 
@@ -34,7 +34,6 @@ export default function AddModelDialog({
       setModelId('')
       setTouched(false)
       setBusy(false)
-      setServerError(null)
       setResultId(null)
       return
     }
@@ -55,7 +54,6 @@ export default function AddModelDialog({
     e.preventDefault()
     if (busy) return
     setTouched(true)
-    setServerError(null)
     if (error) return
 
     setBusy(true)
@@ -64,7 +62,7 @@ export default function AddModelDialog({
       setResultId(res.id || fullId)
       onAdded?.(res.id || fullId)
     } catch (err) {
-      setServerError(
+      toast.error(
         err instanceof ApiError ? err.message : 'Gagal menambahkan model custom.',
       )
     } finally {
@@ -121,18 +119,6 @@ export default function AddModelDialog({
         </div>
       ) : (
         <form id="add-model-form" onSubmit={submit} noValidate className="space-y-3">
-          {serverError && (
-            <div
-              role="alert"
-              className={cn(
-                'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-danger/30 bg-surface px-2.5 text-[13px] font-medium text-danger transition-colors hover:bg-danger-soft disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-2 focus-visible:ring-offset-bg',
-                'h-auto w-full justify-start py-2 text-left whitespace-normal',
-              )}
-            >
-              <span>{serverError}</span>
-            </div>
-          )}
-
           <div>
             <span className="mb-1 block text-[12px] font-medium text-ink">Provider</span>
             <p className="rounded-lg border border-border bg-surface-2/60 px-2.5 py-1.5 font-mono text-[13px] text-ink">

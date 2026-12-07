@@ -13,6 +13,7 @@ import LogsPage from './pages/logs/LogsPage'
 import SettingsPage from './pages/settings/SettingsPage'
 import { probeQueryOptions, type UsageRange } from './lib/queries'
 import type { ApiError } from './lib/api'
+import { parseLogsSearch, type LogsSearch } from './pages/logs/logFilters'
 
 const RANGES: UsageRange[] = ['24h', '7d', '30d']
 
@@ -78,9 +79,13 @@ export const comboRoute = createRoute({
   path: '/combo',
   component: ComboPage,
 })
+// Filter tabel log hidup di search param (?q=&provider=&status=&range=)
+// supaya bisa dibagikan lewat URL dan tidak hilang saat refresh.
 export const logsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/logs',
+  validateSearch: (search: Record<string, unknown>): LogsSearch =>
+    parseLogsSearch(search),
   component: LogsPage,
 })
 // Detail satu log bisa dibuka lewat URL (/admin/logs/<id>) supaya link dari
@@ -88,6 +93,8 @@ export const logsRoute = createRoute({
 export const logDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/logs/$id',
+  validateSearch: (search: Record<string, unknown>): LogsSearch =>
+    parseLogsSearch(search),
   component: LogsPage,
 })
 export const settingsRoute = createRoute({

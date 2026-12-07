@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ApiError, apiFetch } from '@/lib/api'
-import cn from '@/lib/cn'
 import { Button, Input, Label, ResponsiveDialog } from '@/components/ui'
+import useSonner from '@/hooks/useSonner'
 
 export interface CustomProviderInput {
   name: string
@@ -58,8 +58,8 @@ export function AddProviderDialog({
   const [value, setValue] = useState<CustomProviderInput>(EMPTY)
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [serverError, setServerError] = useState<string | null>(null)
   const [result, setResult] = useState<CustomProviderResult | null>(null)
+  const { toast } = useSonner()
   const abortRef = useRef<AbortController | null>(null)
   const nameId = useId()
   const urlId = useId()
@@ -72,7 +72,6 @@ export function AddProviderDialog({
       setValue(EMPTY)
       setTouched(false)
       setBusy(false)
-      setServerError(null)
       setResult(null)
       return
     }
@@ -86,7 +85,6 @@ export function AddProviderDialog({
     e.preventDefault()
     if (busy) return
     setTouched(true)
-    setServerError(null)
     if (hasErrors) return
 
     setBusy(true)
@@ -107,7 +105,7 @@ export function AddProviderDialog({
       onAdded?.(res)
     } catch (err) {
       if (ctrl.signal.aborted) return
-      setServerError(
+      toast.error(
         err instanceof ApiError ? err.message : 'Something went wrong while verifying the API key.',
       )
     } finally {
@@ -166,17 +164,6 @@ export function AddProviderDialog({
         <ProviderResult result={result} />
       ) : (
         <form id="add-provider-form" onSubmit={submit} noValidate className="space-y-3">
-          {serverError && (
-            <div
-              role="alert"
-              className={cn(
-                'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-danger/30 bg-surface px-2.5 text-[13px] font-medium text-danger transition-colors hover:bg-danger-soft disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-2 focus-visible:ring-offset-bg',
-                'h-auto w-full justify-start py-2 text-left whitespace-normal',
-              )}
-            >
-              <span>{serverError}</span>
-            </div>
-          )}
         <div>
           <Label htmlFor={nameId}>Provider name</Label>
           <Input

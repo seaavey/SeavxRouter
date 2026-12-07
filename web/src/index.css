@@ -37,6 +37,8 @@
   --animate-drawer-in: drawer-in 240ms cubic-bezier(0.16, 1, 0.3, 1);
   --animate-dock-in: dock-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
   --animate-dock-out: dock-out 160ms ease-in forwards;
+  /* Bucket chart Logs yang baru masuk tumbuh dari baseline. */
+  --animate-chart-bar-in: chart-bar-in 450ms cubic-bezier(0.22, 1, 0.36, 1);
 
   @keyframes overlay-in {
     from {
@@ -85,6 +87,30 @@
       opacity: 0;
       transform: translateY(8px) scale(0.97);
     }
+  }
+  @keyframes chart-bar-in {
+    from {
+      opacity: 0;
+      transform: scaleY(0);
+    }
+    to {
+      opacity: 1;
+      transform: scaleY(1);
+    }
+  }
+}
+
+/* Geometri rect chart Logs bertransisi saat data baru masuk, supaya bar
+ * bergerak halus ke ukuran terbarunya alih-alih melompat. */
+.log-chart-rect {
+  transition:
+    height 600ms cubic-bezier(0.22, 1, 0.36, 1),
+    y 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .log-chart-rect {
+    transition: none;
   }
 }
 

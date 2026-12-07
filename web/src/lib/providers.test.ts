@@ -280,6 +280,16 @@ describe('mergeCatalogModels', () => {
     ])
   })
 
+  it('keeps a hidden bare-id model attributable to its provider via admin owned_by', () => {
+    const merged = mergeCatalogModels([], [
+      { id: 'gemini-x', hidden: true, owned_by: 'antigravity' },
+    ])
+    expect(providerModels(merged, 'antigravity')).toEqual([
+      { id: 'gemini-x', owned_by: 'antigravity', hidden: true, custom: false },
+    ])
+    expect(providerModels(merged, 'codex')).toEqual([])
+  })
+
   it('flag custom dari katalog admin diteruskan ke baris', () => {
     expect(
       mergeCatalogModels([], [{ id: 'openai/model-custom', hidden: false, custom: true }]),

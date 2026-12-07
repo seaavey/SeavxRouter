@@ -337,10 +337,11 @@ export interface ProviderModelRow extends ModelItemLike {
  * backend) dengan katalog admin (/v1/admin/models — termasuk yang hidden,
  * lengkap dengan statusnya) menjadi satu daftar per id, untuk tabel Models
  * di halaman detail provider. Status `hidden` dari katalog admin yang
- * menang; `owned_by` diambil dari katalog publik bila ada, karena katalog
- * admin hanya mengirim id + name + hidden. Entri blocklist yang tidak ada
- * di katalog publik tetap ikut sebagai baris tersembunyi, supaya operator
- * bisa menampilkannya kembali dari tabel yang sama.
+ * menang; `owned_by` dari katalog admin menang bila tersedia — untuk model
+ * bare-id (mis. antigravity) yang hanya ada di katalog admin saat hidden,
+ * itu satu-satunya sinyal pemiliknya, selain itu dari katalog publik. Entri
+ * blocklist yang tidak ada di katalog publik tetap ikut sebagai baris
+ * tersembunyi, supaya operator bisa menampilkannya kembali dari tabel yang sama.
  */
 export function mergeCatalogModels(
   visible: ModelItemLike[],

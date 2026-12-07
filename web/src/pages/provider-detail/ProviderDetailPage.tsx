@@ -5,6 +5,7 @@ import { useSSE } from "@/hooks/useSSE";
 import useDelayedBusy from "@/hooks/useDelayedBusy";
 import useDelayedFlag from "@/hooks/useDelayedFlag";
 import { normalizeList, type LogEntry, type UsageGroup } from "@/lib/api";
+import mergeLogEntries from "@/lib/logs";
 import {
   adminModelsQueryOptions,
   adminProvidersQueryOptions,
@@ -159,19 +160,16 @@ export default function ProviderDetailPage() {
     enabled: !logsQ.isPending && !logsQ.isError,
     limit: 100,
   });
-  // Log live yang belum tercermin di snapshot/jendela (request baru selesai).
-  const liveOnly = useMemo(() => {
-    const seen = new Set<string>();
-    return live.messages
-      .filter((l) => l.provider === name)
-      .filter((l) => (seen.has(l.id) ? false : (seen.add(l.id), true)));
-  }, [live.messages, name]);
-  const logs = useMemo(() => {
-    const seen = new Set<string>();
-    return [...liveOnly, ...snapshot]
-      .filter((l) => (seen.has(l.id) ? false : (seen.add(l.id), true)))
-      .slice(0, 100);
-  }, [liveOnly, snapshot]);
+  // Log live milik provider ini yang belum tercermin di snapshot/jendela
+  // (request baru selesai), digabung tanpa duplikasi id.
+  const logs = useMemo(
+    () =>
+      mergeLogEntries(
+        live.messages.filter((l) => l.provider === name),
+        snapshot,
+      ).slice(0, 100),
+    [live.messages, name, snapshot],
+  );
 
   // Request baru selesai: segarkan statistik header dari ledger server,
   // di-throttle agar stream deras tidak membanjiri backend.

@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type TenantKey } from "@/lib/api";
+import useSonner from "@/hooks/useSonner";
 import {
   Badge,
   Button,
@@ -39,7 +40,7 @@ export default function TenantKeysCard({
   const [keyName, setKeyName] = useState("");
   const [keyBudget, setKeyBudget] = useState("");
   const [newKeyPlain, setNewKeyPlain] = useState<string | null>(null);
-  const [keyMsg, setKeyMsg] = useState<string | null>(null);
+  const { toast } = useSonner();
   // Dialog konfirmasi untuk aksi destruktif (bukan window.confirm).
   const [pendingDelete, setPendingDelete] = useState<{
     id: number;
@@ -52,17 +53,29 @@ export default function TenantKeysCard({
       setNewKeyPlain(d.key);
       setKeyName("");
       setKeyBudget("");
-      setKeyMsg(
-        `Key "${d.name}" dibuat — salin sekarang, plaintext hanya tampil sekali.`,
+      toast.success(
+        <>
+          Key <strong>{d.name}</strong> dibuat — salin sekarang, plaintext
+          hanya tampil sekali.
+        </>,
       );
       void qc.invalidateQueries({ queryKey: ["keys"] });
     },
-    onError: (e) => setKeyMsg(`Gagal membuat key: ${(e as Error).message}`),
+    onError: (e) =>
+      toast.error(`Gagal membuat key: ${(e as Error).message}`),
   });
   const deleteKey = useMutation({
-    mutationFn: (id: number) => api.deleteKey(id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["keys"] }),
-    onError: (e) => setKeyMsg(`Gagal me-revoke key: ${(e as Error).message}`),
+    mutationFn: ({ id }: { id: number; name: string }) => api.deleteKey(id),
+    onSuccess: (_d, v) => {
+      toast.success(
+        <>
+          Key <strong>{v.name}</strong> direvoke.
+        </>,
+      );
+      void qc.invalidateQueries({ queryKey: ["keys"] });
+    },
+    onError: (e) =>
+      toast.error(`Gagal me-revoke key: ${(e as Error).message}`),
   });
 
   return (
@@ -174,7 +187,6 @@ export default function TenantKeysCard({
               {createKey.isPending ? "Membuat…" : "Buat key"}
             </Button>
           </form>
-          {keyMsg && <p className="mt-2 text-sm text-muted">{keyMsg}</p>}
         </>
       )}
 
@@ -193,7 +205,7 @@ export default function TenantKeysCard({
               variant="dangerSolid"
               disabled={deleteKey.isPending}
               onClick={() => {
-                if (pendingDelete) deleteKey.mutate(pendingDelete.id);
+                if (pendingDelete) deleteKey.mutate(pendingDelete);
                 setPendingDelete(null);
               }}
             >

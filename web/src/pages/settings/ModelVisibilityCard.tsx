@@ -1,6 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type AdminModel } from "@/lib/api";
+import cn from "@/lib/cn";
+import useSonner from "@/hooks/useSonner";
 import {
   Badge,
   Button,
@@ -27,21 +30,58 @@ export default function ModelVisibilityCard({
 }) {
   const qc = useQueryClient();
   const [modelSearch, setModelSearch] = useState("");
-  const [modelMsg, setModelMsg] = useState<string | null>(null);
+  const { toast } = useSonner();
 
+  // Rows stay in their pending look until the refetched catalog carries
+  // the new hidden flag, so the badge never flashes back to the old value.
+  const [settling, setSettling] = useState<Record<string, boolean>>({});
   const toggleModel = useMutation({
     mutationFn: ({ id, hidden }: { id: string; hidden: boolean }) =>
       api.setModelVisibility(id, hidden),
     onSuccess: (_d, v) => {
-      setModelMsg(
-        `Model "${v.id}" ${v.hidden ? "disembunyikan" : "ditampilkan kembali"}.`,
+      toast.success(
+        <>
+          Model <strong>{v.id}</strong>{" "}
+          {v.hidden ? "disembunyikan" : "ditampilkan kembali"}.
+        </>,
       );
       void qc.invalidateQueries({ queryKey: ["admin-models"] });
       void qc.invalidateQueries({ queryKey: ["models"] });
     },
-    onError: (e) =>
-      setModelMsg(`Gagal mengubah visibilitas model: ${(e as Error).message}`),
+    onError: (e, v) => {
+      setSettling((prev) => {
+        if (!(v.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[v.id];
+        return next;
+      });
+      toast.error(`Gagal mengubah visibilitas model: ${(e as Error).message}`);
+    },
   });
+  const pendingModelId = toggleModel.isPending
+    ? toggleModel.variables?.id
+    : undefined;
+  const isRowPending = (m: AdminModel) =>
+    pendingModelId === m.id ||
+    (settling[m.id] !== undefined && settling[m.id] !== (m.hidden ?? false));
+
+  useEffect(() => {
+    setSettling((prev) => {
+      const entries = Object.entries(prev).filter(([id, hidden]) => {
+        const row = models.find((m) => m.id === id);
+        return !row || (row.hidden ?? false) !== hidden;
+      });
+      return entries.length === Object.keys(prev).length
+        ? prev
+        : Object.fromEntries(entries);
+    });
+  }, [models]);
+
+  useEffect(() => {
+    if (Object.keys(settling).length === 0) return;
+    const t = setTimeout(() => setSettling({}), 15_000);
+    return () => clearTimeout(t);
+  }, [settling]);
 
   const matching = models.filter((m) =>
     m.id.toLowerCase().includes(modelSearch.toLowerCase()),
@@ -82,12 +122,17 @@ export default function ModelVisibilityCard({
             {matching.map((m) => (
               <li
                 key={m.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg px-3 py-2.5"
+                className={cn(
+                  "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg px-3 py-2.5",
+                  isRowPending(m) && "opacity-60",
+                )}
               >
                 <div className="min-w-0">
                   <p className="font-mono text-[12.5px] break-all">{m.id}</p>
                   <p className="mt-0.5 text-[11.5px] text-muted">
-                    {m.hidden ? (
+                    {isRowPending(m) ? (
+                      <Skeleton className="inline-block h-5 w-16 rounded-md align-middle" />
+                    ) : m.hidden ? (
                       <Badge tone="warning">tersembunyi</Badge>
                     ) : (
                       <Badge tone="success">tampil</Badge>
@@ -99,12 +144,25 @@ export default function ModelVisibilityCard({
                 </div>
                 <Button
                   variant={m.hidden ? "primary" : "ghost"}
-                  onClick={() =>
-                    toggleModel.mutate({ id: m.id, hidden: !m.hidden })
-                  }
-                  disabled={toggleModel.isPending}
+                  onClick={() => {
+                    setSettling((prev) => ({
+                      ...prev,
+                      [m.id]: !m.hidden,
+                    }));
+                    toggleModel.mutate({ id: m.id, hidden: !m.hidden });
+                  }}
+                  disabled={toggleModel.isPending || isRowPending(m)}
                 >
-                  {m.hidden ? "Tampilkan" : "Sembunyikan"}
+                  {isRowPending(m) ? (
+                    <>
+                      <Loader2 size={13} aria-hidden="true" className="animate-spin" />
+                      Memproses…
+                    </>
+                  ) : m.hidden ? (
+                    "Tampilkan"
+                  ) : (
+                    "Sembunyikan"
+                  )}
                 </Button>
               </li>
             ))}
@@ -114,7 +172,6 @@ export default function ModelVisibilityCard({
               Tidak ada model yang cocok dengan pencarian.
             </p>
           )}
-          {modelMsg && <p className="mt-3 text-sm text-muted">{modelMsg}</p>}
         </>
       )}
     </Card>

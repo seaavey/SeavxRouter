@@ -1,49 +1,83 @@
-import { RefreshCw } from "lucide-react";
-import { Button, SearchInput, Select, fmtNum } from "@/components/ui";
+import { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
+import { Button, SearchInput, Select } from "@/components/ui";
+import type {
+  LogRangeFilter,
+  LogStatusFilter,
+  LogsSearch,
+} from "./logFilters";
 
-export type LogStatusFilter = "all" | "2xx" | "4xx" | "5xx";
-export type LogRangeFilter = "all" | "1h" | "24h" | "7d";
+interface LogsFiltersProps {
+  q: string;
+  providerFilter: string;
+  statusFilter: LogStatusFilter;
+  rangeFilter: LogRangeFilter;
+  providers: string[];
+  hasFilters: boolean;
+  onFiltersChange: (patch: Partial<LogsSearch>) => void;
+  onResetFilters: () => void;
+}
 
 /** Toolbar Logs: pencarian, filter provider/status/rentang, dan refresh. */
-export function LogsFilters({
-  globalFilter,
-  onGlobalFilterChange,
-  providers,
+export default function LogsFilters({
+  q,
   providerFilter,
-  onProviderFilterChange,
   statusFilter,
-  onStatusFilterChange,
   rangeFilter,
-  onRangeFilterChange,
-  onRefresh,
-  total,
-  liveCount,
-}: {
-  globalFilter: string;
-  onGlobalFilterChange: (value: string) => void;
-  providers: string[];
-  providerFilter: string;
-  onProviderFilterChange: (value: string) => void;
-  statusFilter: LogStatusFilter;
-  onStatusFilterChange: (value: LogStatusFilter) => void;
-  rangeFilter: LogRangeFilter;
-  onRangeFilterChange: (value: LogRangeFilter) => void;
-  onRefresh: () => void;
-  total: number;
-  liveCount: number;
-}) {
+  providers,
+  hasFilters,
+  onFiltersChange,
+  onResetFilters,
+}: LogsFiltersProps) {
+  // Draft lokal untuk ketikan: URL search params baru diperbarui setelah
+  // jeda singkat, supaya tiap keystroke tidak menulis URL dan me-render
+  // ulang tabel dari router.
+  const [draftQ, setDraftQ] = useState(q);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+
+  useEffect(() => {
+    setDraftQ(q);
+  }, [q]);
+
+  useEffect(
+    () => () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    },
+    [],
+  );
+
+  const handleQChange = (value: string) => {
+    setDraftQ(value);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      onFiltersChange({ q: value === "" ? undefined : value });
+    }, 300);
+  };
+
+  const handleReset = () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    setDraftQ("");
+    onResetFilters();
+  };
+
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
       <SearchInput
-        value={globalFilter}
-        onChange={onGlobalFilterChange}
+        value={draftQ}
+        onChange={handleQChange}
         placeholder="Cari request ID, model, user…"
         ariaLabel="Cari log"
         className="w-64 max-w-full"
       />
       <Select
         value={providerFilter}
-        onChange={(e) => onProviderFilterChange(e.target.value)}
+        onChange={(e) =>
+          onFiltersChange({
+            provider: e.target.value === "all" ? undefined : e.target.value,
+          })
+        }
         aria-label="Filter provider"
       >
         <option value="all">Semua provider</option>
@@ -55,7 +89,11 @@ export function LogsFilters({
       </Select>
       <Select
         value={statusFilter}
-        onChange={(e) => onStatusFilterChange(e.target.value as LogStatusFilter)}
+        onChange={(e) =>
+          onFiltersChange({
+            status: e.target.value as LogStatusFilter,
+          })
+        }
         aria-label="Filter status"
       >
         <option value="all">Semua status</option>
@@ -65,7 +103,11 @@ export function LogsFilters({
       </Select>
       <Select
         value={rangeFilter}
-        onChange={(e) => onRangeFilterChange(e.target.value as LogRangeFilter)}
+        onChange={(e) =>
+          onFiltersChange({
+            range: e.target.value as LogRangeFilter,
+          })
+        }
         aria-label="Filter rentang waktu"
       >
         <option value="all">Semua waktu</option>
@@ -73,13 +115,12 @@ export function LogsFilters({
         <option value="24h">24 jam terakhir</option>
         <option value="7d">7 hari terakhir</option>
       </Select>
-      <Button variant="ghost" className="ml-auto" onClick={onRefresh}>
-        <RefreshCw size={13} aria-hidden="true" />
-        Refresh
-      </Button>
-      <span className="text-[12px] text-muted">
-        {fmtNum(total)} entri{liveCount > 0 && ` · ${liveCount} live`}
-      </span>
+      {hasFilters && (
+        <Button variant="ghost" size="sm" onClick={handleReset}>
+          <X size={13} aria-hidden="true" />
+          Reset filter
+        </Button>
+      )}
     </div>
   );
 }

@@ -5,6 +5,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ThemeProvider } from '@/contexts/ThemeProvider'
+import { SonnerProvider } from '@/contexts/SonnerProvider'
 import SettingsPage from './SettingsPage'
 
 const keyRow = {
@@ -38,7 +40,11 @@ describe('Settings — aksi revoke key', () => {
     try {
       render(
         <QueryClientProvider client={queryClient}>
-          <SettingsPage />
+          <ThemeProvider>
+            <SonnerProvider>
+              <SettingsPage />
+            </SonnerProvider>
+          </ThemeProvider>
         </QueryClientProvider>,
       )
       await screen.findByText('tim-backend')

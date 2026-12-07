@@ -693,3 +693,253 @@ func TestQueryLogStatsTwoRequests(t *testing.T) {
 		t.Fatalf("stats = %+v", stats)
 	}
 }
+
+func TestQueryLogHistory(t *testing.T) {
+	store, err := OpenUsageStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+
+	entries := []RequestLog{
+		{ID: "a", TS: "2026-12-07T10:00:00Z", Endpoint: "chat", Provider: "codex", Model: "m1", User: "alice", Status: 200, DurationMS: 100, Response: "hello", Usage: backend.Usage{TotalTokens: 42}},
+		{ID: "b", TS: "2026-12-07T11:00:00Z", Provider: "codex", Model: "m1", Status: 500, DurationMS: 300},
+		{ID: "c", TS: "2026-12-06T10:00:00Z", Provider: "opencode", Model: "m2", Status: 404, DurationMS: 200},
+	}
+	for _, e := range entries {
+		if err := store.RecordLog(e); err != nil {
+			t.Fatalf("RecordLog: %v", err)
+		}
+	}
+
+	// Page 1 of 2 (newest first): total still counts every matching row.
+	page, total, providers, err := store.QueryLogHistory(LogHistoryFilter{}, "timestamp:desc", 2, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 3 || len(page) != 2 || page[0].ID != "b" || page[1].ID != "a" {
+		t.Fatalf("page = %+v total=%d", page, total)
+	}
+	if len(providers) != 2 || providers[0] != "codex" || providers[1] != "opencode" {
+		t.Fatalf("providers = %v", providers)
+	}
+	if !page[1].HasBody || page[1].TotalTokens != 42 || page[1].User != "alice" || page[1].ResponseBytes != 5 {
+		t.Fatalf("page[1] = %+v", page[1])
+	}
+
+	filtered, total, _, err := store.QueryLogHistory(LogHistoryFilter{Provider: "codex", Status: "5xx"}, "timestamp:desc", 25, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(filtered) != 1 || filtered[0].ID != "b" {
+		t.Fatalf("filtered = %+v total=%d", filtered, total)
+	}
+
+	matched, total, _, err := store.QueryLogHistory(LogHistoryFilter{Query: "alice"}, "timestamp:desc", 25, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(matched) != 1 || matched[0].ID != "a" {
+		t.Fatalf("query matched = %+v total=%d", matched, total)
+	}
+
+	// Once the body row is pruned from request_logs, the history row stays
+	// but reports no body.
+	if _, err := store.db.Exec("DELETE FROM request_logs WHERE id = 'a'"); err != nil {
+		t.Fatal(err)
+	}
+	matched, _, _, err = store.QueryLogHistory(LogHistoryFilter{Query: "alice"}, "timestamp:desc", 25, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matched) != 1 || matched[0].HasBody {
+		t.Fatalf("after prune matched = %+v", matched)
+	}
+}
+
+func TestQueryLogBuckets(t *testing.T) {
+	store, err := OpenUsageStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+
+	for _, e := range []RequestLog{
+		{ID: "a", TS: "2026-12-07T01:00:00Z", Status: 200, DurationMS: 100, Usage: backend.Usage{TotalTokens: 100}},
+		{ID: "b", TS: "2026-12-07T01:30:00Z", Status: 500, DurationMS: 300, Usage: backend.Usage{TotalTokens: 50}},
+		{ID: "c", TS: "2026-12-07T23:00:00Z", Status: 404, DurationMS: 200},
+	} {
+		if err := store.RecordLog(e); err != nil {
+			t.Fatalf("RecordLog: %v", err)
+		}
+	}
+
+	start := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
+	buckets, err := store.QueryLogBuckets(LogHistoryFilter{Start: &start, End: &end})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(buckets) != 24 {
+		t.Fatalf("buckets = %d, want 24", len(buckets))
+	}
+	if buckets[1].Total != 2 || buckets[1].Successful != 1 || buckets[1].ServerErrors != 1 || buckets[1].AvgDurationMS != 200 || buckets[1].TotalTokens != 150 {
+		t.Fatalf("buckets[1] = %+v", buckets[1])
+	}
+	if buckets[23].Total != 1 || buckets[23].ClientErrors != 1 {
+		t.Fatalf("buckets[23] = %+v", buckets[23])
+	}
+
+	// Without a window the span derives from the oldest/newest rows.
+	buckets, err = store.QueryLogBuckets(LogHistoryFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := 0
+	for _, b := range buckets {
+		sum += b.Total
+	}
+	if sum != 3 {
+		t.Fatalf("all-range bucket sum = %d, want 3 (%+v)", sum, buckets)
+	}
+}
+
+func TestLogHistoryAndBucketsHandlers(t *testing.T) {
+	s, _ := newLoggingServer(t, &chatStub{})
+	if err := s.usage.RecordLog(RequestLog{
+		ID: "a", TS: "2026-12-07T10:00:00Z", Provider: "codex", Status: 200, DurationMS: 120,
+		Usage: backend.Usage{TotalTokens: 7},
+	}); err != nil {
+		t.Fatalf("RecordLog: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/history?provider=codex", nil))
+	if w.Code != 200 {
+		t.Fatalf("history code %d body %s", w.Code, w.Body.String())
+	}
+	var got struct {
+		Object    string           `json:"object"`
+		Data      []map[string]any `json:"data"`
+		Total     int              `json:"total"`
+		Providers []string         `json:"providers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Object != "logging.history" || got.Total != 1 || len(got.Data) != 1 ||
+		len(got.Providers) != 1 || got.Providers[0] != "codex" {
+		t.Fatalf("history = %s", w.Body.String())
+	}
+	if got.Data[0]["has_body"] != true {
+		t.Fatalf("history row has_body = %v, want true", got.Data[0]["has_body"])
+	}
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/history?status=bogus", nil))
+	if w.Code != 400 {
+		t.Fatalf("invalid status code %d body %s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/buckets?range=all", nil))
+	if w.Code != 200 {
+		t.Fatalf("buckets code %d body %s", w.Code, w.Body.String())
+	}
+	var bucketsGot struct {
+		Object string      `json:"object"`
+		Data   []LogBucket `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &bucketsGot); err != nil {
+		t.Fatal(err)
+	}
+	if bucketsGot.Object != "logging.buckets" || len(bucketsGot.Data) == 0 {
+		t.Fatalf("buckets = %s", w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/buckets?range=bogus", nil))
+	if w.Code != 400 {
+		t.Fatalf("invalid range code %d body %s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleLogExpiredBody(t *testing.T) {
+	s, _ := newLoggingServer(t, &chatStub{})
+	if err := s.usage.RecordLog(RequestLog{
+		ID: "a", TS: "2026-12-07T10:00:00Z", Provider: "codex", Status: 200, DurationMS: 120,
+	}); err != nil {
+		t.Fatalf("RecordLog: %v", err)
+	}
+
+	// Detail resolves while the body row exists.
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/a", nil))
+	if w.Code != 200 {
+		t.Fatalf("detail code %d body %s", w.Code, w.Body.String())
+	}
+
+	// Simulate retention pruning the body row: history still knows the ID.
+	if _, err := s.usage.db.Exec("DELETE FROM request_logs WHERE id = 'a'"); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/a", nil))
+	if w.Code != http.StatusGone {
+		t.Fatalf("expired detail code %d body %s, want 410", w.Code, w.Body.String())
+	}
+
+	// A never-recorded ID is still a plain 404.
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/nope", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unknown detail code %d body %s, want 404", w.Code, w.Body.String())
+	}
+}
+
+func TestBackfillStatsMetadata(t *testing.T) {
+	store, err := OpenUsageStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+
+	// "a" has a unique tuple; "b"/"c" are identical duplicates.
+	for _, e := range []RequestLog{
+		{ID: "a", TS: "2026-12-07T10:00:00Z", Provider: "codex", Model: "m1", User: "alice", Status: 200, DurationMS: 100, Usage: backend.Usage{TotalTokens: 42}},
+		{ID: "b", TS: "2026-12-07T11:00:00Z", Provider: "codex", Model: "m1", Status: 200, DurationMS: 100},
+		{ID: "c", TS: "2026-12-07T11:00:00Z", Provider: "codex", Model: "m1", Status: 200, DurationMS: 100},
+	} {
+		if err := store.RecordLog(e); err != nil {
+			t.Fatalf("RecordLog: %v", err)
+		}
+	}
+	if err := store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate rows recorded before the metadata columns existed.
+	if _, err := store.db.Exec("UPDATE request_stats SET id = '', endpoint = '', account = '', user = '', stream = 0, prompt_tokens = 0, completion_tokens = 0, thinking_tokens = 0, cached_tokens = 0, total_tokens = 0, request_bytes = 0, response_bytes = 0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := backfillStatsMetadata(store.db); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, _, _, err := store.QueryLogHistory(LogHistoryFilter{Query: "alice"}, "timestamp:desc", 25, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ID != "a" || !rows[0].HasBody || rows[0].TotalTokens != 42 {
+		t.Fatalf("backfilled row = %+v", rows)
+	}
+
+	// Ambiguous duplicates are left untouched instead of guessing a body.
+	var assigned int
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM request_stats WHERE ts = '2026-12-07T11:00:00Z' AND id <> ''").Scan(&assigned); err != nil {
+		t.Fatal(err)
+	}
+	if assigned != 0 {
+		t.Fatalf("ambiguous rows assigned = %d, want 0", assigned)
+	}
+}

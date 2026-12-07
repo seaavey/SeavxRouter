@@ -153,6 +153,41 @@ export const logWindowQueryOptions = () =>
     staleTime: 30_000,
   })
 
+export interface LogHistoryQueryParams {
+  limit: number
+  offset: number
+  provider?: string
+  status?: string
+  q?: string
+  start?: string
+  sort?: string
+}
+
+/** Satu halaman history lengkap dari ledger stats (pagination server). */
+export const logHistoryQueryOptions = (params: LogHistoryQueryParams) =>
+  queryOptions({
+    queryKey: ['log-history', params],
+    queryFn: () => api.logHistory(params),
+    placeholderData: keepPreviousData,
+    staleTime: 15_000,
+  })
+
+export interface LogBucketsQueryParams {
+  provider?: string
+  status?: string
+  q?: string
+  range: string
+}
+
+/** Agregasi bucket waktu untuk chart tren dari seluruh history terfilter. */
+export const logBucketsQueryOptions = (params: LogBucketsQueryParams) =>
+  queryOptions({
+    queryKey: ['log-buckets', params],
+    queryFn: () => api.logBuckets(params),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  })
+
 export const logDetailQueryOptions = (id: string | null) =>
   queryOptions({
     queryKey: ['log', id],

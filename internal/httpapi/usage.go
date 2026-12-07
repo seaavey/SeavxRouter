@@ -206,6 +206,27 @@ func OpenUsageStore(path string) (*UsageStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating request stats table: %w", err)
 	}
+	// Databases whose stats table predates the history columns: add them so
+	// the full-history list can serve metadata for every recorded request.
+	for _, mig := range []struct{ column, addSQL string }{
+		{"id", "ALTER TABLE request_stats ADD COLUMN id TEXT NOT NULL DEFAULT ''"},
+		{"endpoint", "ALTER TABLE request_stats ADD COLUMN endpoint TEXT NOT NULL DEFAULT ''"},
+		{"account", "ALTER TABLE request_stats ADD COLUMN account TEXT NOT NULL DEFAULT ''"},
+		{"user", "ALTER TABLE request_stats ADD COLUMN user TEXT NOT NULL DEFAULT ''"},
+		{"stream", "ALTER TABLE request_stats ADD COLUMN stream INTEGER NOT NULL DEFAULT 0"},
+		{"prompt_tokens", "ALTER TABLE request_stats ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0"},
+		{"completion_tokens", "ALTER TABLE request_stats ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0"},
+		{"thinking_tokens", "ALTER TABLE request_stats ADD COLUMN thinking_tokens INTEGER NOT NULL DEFAULT 0"},
+		{"cached_tokens", "ALTER TABLE request_stats ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0"},
+		{"total_tokens", "ALTER TABLE request_stats ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0"},
+		{"request_bytes", "ALTER TABLE request_stats ADD COLUMN request_bytes INTEGER NOT NULL DEFAULT 0"},
+		{"response_bytes", "ALTER TABLE request_stats ADD COLUMN response_bytes INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := ensureColumn(db, "request_stats", mig.column, mig.addSQL); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("migrating request stats table: %w", err)
+		}
+	}
 	// Backfill once for databases created before request_stats existed. The
 	// uncorrelated NOT EXISTS makes restarts a no-op after the first row lands.
 	if _, err := db.Exec(`INSERT INTO request_stats (ts, provider, model, status, duration_ms)
@@ -213,6 +234,12 @@ func OpenUsageStore(path string) (*UsageStore, error) {
 		WHERE NOT EXISTS (SELECT 1 FROM request_stats)`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("backfilling request stats: %w", err)
+	}
+	// Fill metadata columns on rows recorded before they existed, matching
+	// against the bodies retained in request_logs (unambiguous matches only).
+	if err := backfillStatsMetadata(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("backfilling request stats metadata: %w", err)
 	}
 	if _, err := db.Exec(compressionSchema); err != nil {
 		db.Close()

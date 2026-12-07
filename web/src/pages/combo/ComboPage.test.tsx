@@ -48,9 +48,11 @@ describe('ComboPage feedback', () => {
       fireEvent.click(screen.getByLabelText('Turunkan prioritas a/one'))
       fireEvent.click(screen.getByText('Simpan urutan'))
 
-      expect(
-        await screen.findByText('Urutan prioritas "coding" disimpan.'),
-      ).toBeTruthy()
+      await vi.waitFor(() => {
+        expect(
+          document.querySelector('[data-sonner-toast]')?.textContent,
+        ).toContain('Urutan prioritas coding disimpan.')
+      })
       expect(
         calls.some(
           (c) =>

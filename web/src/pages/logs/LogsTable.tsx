@@ -6,16 +6,20 @@ import {
   TablePagination,
 } from "@/components/DataTable";
 import type { LogEntry } from "@/lib/api";
+import cn from "@/lib/cn";
 
 /** Tabel log: header bisa diurutkan, baris membuka detail, footer pagination. */
 export default function LogsTable({
   table,
   columnCount,
+  total,
   onRowClick,
 }: {
   table: Table<LogEntry>;
   columnCount: number;
-  onRowClick: (id: string) => void;
+  /** Total baris dari server (pagination manual). */
+  total: number;
+  onRowClick: (entry: LogEntry) => void;
 }) {
   return (
     <>
@@ -23,24 +27,40 @@ export default function LogsTable({
         <table className="w-full text-[13px]">
           <DataTableHead table={table} sortable="always" />
           <tbody>
-            {table.getRowModel().rows.map((row) => (
-              <DataTableRow
-                key={row.id}
-                row={row}
-                className="cursor-pointer border-b border-border last:border-0 hover:bg-surface-2/40 focus-visible:bg-surface-2 focus-visible:outline-none"
-                tabIndex={0}
-                onClick={() => onRowClick(row.original.id)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onRowClick(row.original.id);
+            {table.getRowModel().rows.map((row) => {
+              const entry = row.original;
+              // History entries whose bodies were pruned have no detail to
+              // open; keep them readable but not clickable.
+              const clickable = entry.has_body ?? false;
+              return (
+                <DataTableRow
+                  key={row.id}
+                  row={row}
+                  title={
+                    clickable
+                      ? undefined
+                      : "Body request sudah tidak tersedia (di luar retensi)"
                   }
-                }}
-              />
-            ))}
+                  className={cn(
+                    "border-b border-border last:border-0",
+                    clickable &&
+                      "cursor-pointer hover:bg-surface-2/40 focus-visible:bg-surface-2 focus-visible:outline-none",
+                  )}
+                  tabIndex={clickable ? 0 : -1}
+                  onClick={clickable ? () => onRowClick(entry) : undefined}
+                  onKeyDown={(e) => {
+                    if (!clickable) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onRowClick(entry);
+                    }
+                  }}
+                />
+              );
+            })}
             {table.getRowModel().rows.length === 0 && (
               <DataTableEmptyRow colSpan={columnCount}>
-                Tidak ada entri yang cocok dengan filter.
+                Tidak ada entri pada halaman ini.
               </DataTableEmptyRow>
             )}
           </tbody>
@@ -50,6 +70,7 @@ export default function LogsTable({
       <TablePagination
         table={table}
         unit="entri"
+        total={total}
         pageSizeOptions={[10, 25, 50, 100]}
       />
     </>

@@ -103,7 +103,11 @@ export default function ComboPage() {
       // the just-saved order, and the dirty flag clears on its own once
       // the draft matches the fresh server data.
       void qc.invalidateQueries({ queryKey: ["admin-combos"] });
-      toast.success(`Urutan prioritas "${v.name}" disimpan.`);
+      toast.success(
+        <>
+          Urutan prioritas <strong>{v.name}</strong> disimpan.
+        </>,
+      );
     },
     onError: (e) =>
       toast.error(`Gagal menyimpan urutan: ${(e as Error).message}`),
@@ -120,7 +124,11 @@ export default function ComboPage() {
         return next;
       });
       void qc.invalidateQueries({ queryKey: ["admin-combos"] });
-      toast.success(`Combo "${name}" dihapus.`);
+      toast.success(
+        <>
+          Combo <strong>{name}</strong> dihapus.
+        </>,
+      );
     },
     onError: (e) =>
       toast.error(`Gagal menghapus combo: ${(e as Error).message}`),

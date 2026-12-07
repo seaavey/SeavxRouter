@@ -1,42 +1,52 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
   useReactTable,
   type PaginationState,
   type SortingState,
 } from "@tanstack/react-table";
-import { useNavigate, useParams } from "@tanstack/react-router";
-import { streamSSE, type LogEntry } from "@/lib/api";
-import { logDetailQueryOptions, logsQueryOptions } from "@/lib/queries";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import type { LogEntry } from "@/lib/api";
 import {
-  EmptyState,
-  ErrorBox,
-  PageHeader,
-} from "@/components/ui";
+  logBucketsQueryOptions,
+  logHistoryQueryOptions,
+  logStatsQueryOptions,
+  type LogBucketsQueryParams,
+  type LogHistoryQueryParams,
+  type LogStatsParams,
+} from "@/lib/queries";
+import { Button, EmptyState, ErrorBox, PageHeader } from "@/components/ui";
 import TableSkeleton from "@/components/skeletons/shared/TableSkeleton";
-import useLogColumns from "./Columns";
-import { LogsFilters, type LogRangeFilter, type LogStatusFilter } from "./LogsFilters";
+import createLogColumns from "./LogsColumns";
+import LogsChart from "./LogsChart";
+import LogsFilters from "./LogsFilters";
+import LogsStatsStrip from "./LogsStatsStrip";
 import LogsTable from "./LogsTable";
+import {
+  LOG_RANGE_MS,
+  withLogsSearchPatch,
+  type LogsSearch,
+} from "./logFilters";
 import { LogDetailDialog } from "@/components/dialogs";
 
-const RANGE_MS: Record<Exclude<LogRangeFilter, "all">, number> = {
-  "1h": 60 * 60_000,
-  "24h": 24 * 60 * 60_000,
-  "7d": 7 * 24 * 60 * 60_000,
-};
+// Kolom Logs statis (tidak bergantung pada state halaman).
+const columns = createLogColumns();
 
 export default function LogsPage() {
-  const [live, setLive] = useState(false);
-  const [liveLogs, setLiveLogs] = useState<LogEntry[]>([]);
-  const [liveError, setLiveError] = useState<string | null>(null);
-  const [globalFilter, setGlobalFilter] = useState("");
-  const [providerFilter, setProviderFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState<LogStatusFilter>("all");
-  const [rangeFilter, setRangeFilter] = useState<LogRangeFilter>("all");
+  // Filter hidup di search params URL supaya bisa di-share dan tidak hilang
+  // saat refresh/back/forward. `strict: false` karena komponen yang sama
+  // melayani /logs dan /logs/$id.
+  const search = useSearch({ strict: false }) as LogsSearch;
+  const params = useParams({ strict: false }) as { id?: string };
+  const routeId = params.id;
+  const navigate = useNavigate();
+
+  const q = search.q ?? "";
+  const providerFilter = search.provider ?? "all";
+  const statusFilter = search.status ?? "all";
+  const rangeFilter = search.range ?? "all";
+
   const [sorting, setSorting] = useState<SortingState>([
     { id: "timestamp", desc: true },
   ]);
@@ -44,199 +54,192 @@ export default function LogsPage() {
     pageIndex: 0,
     pageSize: 25,
   });
-  const [selected, setSelected] = useState<LogEntry | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
 
-  // URL /logs/<id> membuka detail langsung. `strict: false` agar halaman yang
-  // sama juga jalan di /logs (tanpa param).
-  const params = useParams({ strict: false }) as { id?: string };
-  const routeId = params.id;
-  const navigate = useNavigate();
-
-  // Sinkronkan modal <-> URL: buka dari :id, dan saat modal ditutup buang id
-  // dari URL supaya refresh tidak membuka modal lagi.
-  useEffect(() => {
-    if (!routeId) return;
-    setSelected((prev) =>
-      prev?.id === routeId ? prev : ({ id: routeId } as LogEntry),
-    );
-  }, [routeId]);
-
-  const closeDetail = useCallback(() => {
-    setSelected(null);
-    if (routeId) void navigate({ to: "/logs", replace: true });
-  }, [navigate, routeId]);
-
-  const logsQ = useQuery({
-    ...logsQueryOptions(),
-    refetchInterval: live ? false : 30_000,
-  });
-  const detailQ = useQuery({
-    ...logDetailQueryOptions(selected?.id ?? null),
-    enabled: !!selected && selected.request === undefined,
-  });
-
-  const baseLogs = useMemo(() => logsQ.data?.data ?? [], [logsQ.data]);
-
-  const providers = useMemo(
-    () => [...new Set(baseLogs.map((l) => l.provider).filter(Boolean))].sort(),
-    [baseLogs],
+  const updateFilters = useCallback(
+    (patch: Partial<LogsSearch>) => {
+      setPagination((p) => ({ ...p, pageIndex: 0 }));
+      const next = withLogsSearchPatch(search, patch);
+      void (routeId
+        ? navigate({
+            to: "/logs/$id",
+            params: { id: routeId },
+            search: next,
+            replace: true,
+          })
+        : navigate({ to: "/logs", search: next, replace: true }));
+    },
+    [navigate, routeId, search],
   );
 
-  const rows = useMemo(() => {
-    const seen = new Set<string>();
-    const merged = [...liveLogs, ...baseLogs].filter((l) => {
-      if (seen.has(l.id)) return false;
-      seen.add(l.id);
-      return true;
+  const resetFilters = useCallback(() => {
+    updateFilters({
+      q: undefined,
+      provider: undefined,
+      status: undefined,
+      range: undefined,
     });
-    const cutoff =
-      rangeFilter === "all" ? undefined : Date.now() - RANGE_MS[rangeFilter];
-    return merged.filter((l) => {
-      if (providerFilter !== "all" && l.provider !== providerFilter) return false;
-      if (statusFilter === "2xx" && !(l.status >= 200 && l.status < 300))
-        return false;
-      if (statusFilter === "4xx" && !(l.status >= 400 && l.status < 500))
-        return false;
-      if (statusFilter === "5xx" && !(l.status >= 500)) return false;
-      if (cutoff !== undefined) {
-        const t = new Date(l.timestamp).getTime();
-        if (Number.isNaN(t) || t < cutoff) return false;
-      }
-      return true;
-    });
-  }, [liveLogs, baseLogs, providerFilter, statusFilter, rangeFilter]);
+  }, [updateFilters]);
 
-  const columns = useLogColumns();
+  const hasFilters =
+    q !== "" ||
+    providerFilter !== "all" ||
+    statusFilter !== "all" ||
+    rangeFilter !== "all";
+
+  // History lengkap dari ledger stats server: satu halaman per query,
+  // difilter dan diurutkan di server. Body detail hanya tersedia untuk
+  // baris yang masih dalam retensi (has_body), sisanya tetap tampil sebagai
+  // metadata.
+  const historyParams = useMemo<LogHistoryQueryParams>(() => {
+    const sort = sorting[0];
+    return {
+      limit: pagination.pageSize,
+      offset: pagination.pageIndex * pagination.pageSize,
+      provider: providerFilter !== "all" ? providerFilter : undefined,
+      status: statusFilter !== "all" ? statusFilter : undefined,
+      q: q === "" ? undefined : q,
+      start:
+        rangeFilter !== "all"
+          ? new Date(Date.now() - LOG_RANGE_MS[rangeFilter]).toISOString()
+          : undefined,
+      sort: sort ? `${sort.id}:${sort.desc ? "desc" : "asc"}` : undefined,
+    };
+  }, [pagination, providerFilter, statusFilter, q, rangeFilter, sorting]);
+
+  const historyQ = useQuery({
+    ...logHistoryQueryOptions(historyParams),
+    refetchInterval: 30_000,
+  });
+  const rows = historyQ.data?.data ?? [];
+  const total = historyQ.data?.total ?? 0;
+  const providers = historyQ.data?.providers ?? [];
+
+  // Chart tren mengagregasi seluruh history terfilter di server.
+  const bucketsParams = useMemo<LogBucketsQueryParams>(
+    () => ({
+      provider: providerFilter !== "all" ? providerFilter : undefined,
+      status: statusFilter !== "all" ? statusFilter : undefined,
+      q: q === "" ? undefined : q,
+      range: rangeFilter,
+    }),
+    [providerFilter, statusFilter, q, rangeFilter],
+  );
+  const bucketsQ = useQuery(logBucketsQueryOptions(bucketsParams));
+  const buckets = bucketsQ.data?.data ?? [];
+
+  // Statistik strip mengikuti provider + rentang aktif dari ledger server.
+  const statsParams = useMemo<LogStatsParams>(() => {
+    const provider =
+      providerFilter !== "all" ? providerFilter : undefined;
+    if (rangeFilter === "1h") {
+      return {
+        provider,
+        start: new Date(Date.now() - LOG_RANGE_MS["1h"]).toISOString(),
+      };
+    }
+    return { provider, range: rangeFilter };
+  }, [providerFilter, rangeFilter]);
+  const statsQ = useQuery({
+    ...logStatsQueryOptions(statsParams),
+    refetchInterval: 30_000,
+  });
 
   const table = useReactTable({
     data: rows,
     columns,
-    getRowId: (row) => row.id,
-    state: { globalFilter, sorting, pagination },
-    onGlobalFilterChange: setGlobalFilter,
-    onSortingChange: setSorting,
+    // Id kosong pada baris history lama (sebelum metadata dicatat) tidak
+    // boleh bentrok; gabungkan dengan indeks baris supaya unik per halaman.
+    getRowId: (row, index) => row.id || `${index}`,
+    state: { sorting, pagination },
+    onSortingChange: (updater) => {
+      setSorting(updater);
+      setPagination((p) => ({ ...p, pageIndex: 0 }));
+    },
     onPaginationChange: setPagination,
+    manualPagination: true,
+    manualSorting: true,
+    pageCount: Math.max(0, Math.ceil(total / pagination.pageSize)),
     getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
   });
 
-  const toggleLive = useCallback(() => {
-    if (live) {
-      abortRef.current?.abort();
-      setLive(false);
-      return;
-    }
-    setLiveError(null);
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    setLive(true);
-    void streamSSE(
-      "/v1/logging/stream?include=all",
-      (event, data) => {
-        if (event !== "log") return;
-        try {
-          const entry = JSON.parse(data) as LogEntry;
-          setLiveLogs((prev) => [entry, ...prev].slice(0, 100));
-        } catch {
-          // Event non-JSON diabaikan.
-        }
-      },
-      ctrl.signal,
-    ).catch((e: Error) => {
-      if (e.name !== "AbortError") {
-        setLiveError(e.message);
-        setLive(false);
-      }
-    });
-  }, [live]);
+  const openDetail = useCallback(
+    (entry: LogEntry) => {
+      if (!entry.id) return;
+      void navigate({ to: "/logs/$id", params: { id: entry.id }, search });
+    },
+    [navigate, search],
+  );
 
-  useEffect(() => () => abortRef.current?.abort(), []);
-
-  const detail = detailQ.data ?? selected;
-  const total = table.getFilteredRowModel().rows.length;
+  const closeDetail = useCallback(() => {
+    void navigate({ to: "/logs", search, replace: true });
+  }, [navigate, search]);
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Logs"
-        description="100 permintaan terakhir (retensi 1000). Klik baris untuk melihat detail."
-        actions={
-          <button
-            onClick={toggleLive}
-            aria-pressed={live}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg focus-visible:outline-none ${
-              live
-                ? "border border-danger/30 bg-danger-soft text-danger"
-                : "bg-accent text-white hover:bg-accent-hover"
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                live ? "bg-danger" : "bg-white/80"
-              }`}
-              aria-hidden="true"
-            />
-            {live ? "Matikan live" : "Live (SSE)"}
-          </button>
-        }
+        description="Seluruh riwayat request di ledger server. Klik baris untuk detail bila body masih tersedia."
       />
 
-      {liveError && (
-        <div className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-[12.5px] text-danger">
-          Stream live gagal: {liveError}
-        </div>
-      )}
-
       <div className="overflow-hidden rounded-xl border border-border bg-surface">
+        <LogsStatsStrip
+          stats={statsQ.data?.data}
+          pending={statsQ.isPending}
+          error={statsQ.isError}
+          onRetry={() => void statsQ.refetch()}
+        />
         <LogsFilters
-          globalFilter={globalFilter}
-          onGlobalFilterChange={setGlobalFilter}
-          providers={providers}
+          q={q}
           providerFilter={providerFilter}
-          onProviderFilterChange={setProviderFilter}
           statusFilter={statusFilter}
-          onStatusFilterChange={setStatusFilter}
           rangeFilter={rangeFilter}
-          onRangeFilterChange={setRangeFilter}
-          onRefresh={() => logsQ.refetch()}
-          total={total}
-          liveCount={liveLogs.length}
+          providers={providers}
+          hasFilters={hasFilters}
+          onFiltersChange={updateFilters}
+          onResetFilters={resetFilters}
         />
 
-        {logsQ.isPending ? (
+        {total > 0 && buckets.length > 0 && <LogsChart buckets={buckets} />}
+
+        {historyQ.isPending ? (
           <TableSkeleton rows={10} cols={7} />
-        ) : logsQ.isError ? (
+        ) : historyQ.isError ? (
           <div className="p-4">
-            <ErrorBox error={logsQ.error} onRetry={() => logsQ.refetch()} />
-          </div>
-        ) : rows.length === 0 ? (
-          <div className="p-4">
-            <EmptyState
-              title="Belum ada log"
-              hint="Kirim request ke API, atau longgarkan filter provider/status/waktu."
+            <ErrorBox
+              error={historyQ.error}
+              onRetry={() => void historyQ.refetch()}
             />
+          </div>
+        ) : total === 0 ? (
+          <div className="p-4">
+            {hasFilters ? (
+              <EmptyState
+                title="Tidak ada log yang cocok dengan filter"
+                hint="Longgarkan atau reset filter provider/status/waktu untuk melihat entri lain."
+                action={
+                  <Button variant="ghost" size="sm" onClick={resetFilters}>
+                    Reset filter
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                title="Belum ada log"
+                hint="Kirim request ke API, atau longgarkan filter provider/status/waktu."
+              />
+            )}
           </div>
         ) : (
           <LogsTable
             table={table}
             columnCount={columns.length}
-            onRowClick={(id) =>
-              void navigate({ to: "/logs/$id", params: { id } })
-            }
+            total={total}
+            onRowClick={openDetail}
           />
         )}
       </div>
 
-      {selected && detail && (
-        <LogDetailDialog
-          detail={detail}
-          loading={detailQ.isPending}
-          onClose={closeDetail}
-        />
-      )}
+      {routeId && <LogDetailDialog logId={routeId} onClose={closeDetail} />}
     </div>
   );
 }

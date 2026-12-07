@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import type { LogEntry } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import type { ApiError, LogEntry } from "@/lib/api";
 import {
   Badge,
   Button,
+  ErrorBox,
   ResponsiveDialog,
   Spinner,
   fmtBytes,
@@ -11,6 +13,8 @@ import {
   fmtTime,
   statusTone,
 } from "@/components/ui";
+import { logDetailQueryOptions } from "@/lib/queries";
+import cn from "@/lib/cn";
 
 const SENSITIVE_KEY =
   /^(authorization|proxy-authorization|api[-_]?key|apikey|x-api-key|access[-_]?token|refresh[-_]?token|secret|password)$/i;
@@ -40,21 +44,31 @@ function prettyPayload(value: unknown): string {
   return JSON.stringify(redact(value), null, 2);
 }
 
-/** Dialog detail satu request: metadata ringkas + payload request/response. */
+/**
+ * Dialog detail satu request: metadata ringkas + payload request/response.
+ * Detail diambil sendiri berdasarkan `logId` supaya daftar log tidak perlu
+ * memuat body request/response untuk semua baris.
+ */
 export default function LogDetailDialog({
-  detail,
-  loading,
+  logId,
   onClose,
 }: {
-  detail: LogEntry;
-  loading: boolean;
+  logId: string;
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   // Reset status salin setiap kali dialog detail berganti.
   useEffect(() => {
     setCopied(false);
-  }, [detail.id]);
+  }, [logId]);
+
+  const detailQ = useQuery(logDetailQueryOptions(logId));
+  const detail = detailQ.data;
+  const errorStatus = (detailQ.error as ApiError | undefined)?.status;
+  // 410 = barisnya ada di history tapi body sudah ke-prune; 404 = ID tidak
+  // dikenal server. Keduanya bukan kegagalan fitur, jadi jangan tampilkan
+  // ErrorBox generiknya.
+  const unavailable = errorStatus === 404 || errorStatus === 410;
 
   return (
     <ResponsiveDialog
@@ -68,6 +82,67 @@ export default function LogDetailDialog({
         </Button>
       }
     >
+      {!detail ? (
+        detailQ.isError ? (
+          <div className="pb-3">
+            <h2
+              id="log-detail-title"
+              className="pb-3 text-[13px] font-semibold text-ink"
+            >
+              Detail log
+            </h2>
+            {unavailable ? (
+              <div className="rounded-lg border border-border bg-bg px-3 py-2.5 text-[13px]">
+                <p className="font-medium text-ink">Detail tidak tersedia</p>
+                <p className="mt-1 text-muted">
+                  {errorStatus === 410
+                    ? "Body request ini sudah tidak disimpan lagi karena berada di luar retensi 1000 request terbaru. Metadata baris ini tetap tersedia di daftar history."
+                    : "Log dengan ID ini tidak ditemukan di server. Mungkin body-nya sudah melewati masa retensi."}
+                </p>
+              </div>
+            ) : (
+              <ErrorBox
+                error={detailQ.error}
+                onRetry={() => void detailQ.refetch()}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="pb-3">
+            <h2
+              id="log-detail-title"
+              className="text-[13px] font-semibold text-ink"
+            >
+              Detail log
+            </h2>
+            <Spinner label="Memuat detail request…" />
+          </div>
+        )
+      ) : (
+        <LogDetailContent
+          detail={detail}
+          copied={copied}
+          onCopy={() => {
+            void navigator.clipboard?.writeText(detail.id);
+            setCopied(true);
+          }}
+        />
+      )}
+    </ResponsiveDialog>
+  );
+}
+
+function LogDetailContent({
+  detail,
+  copied,
+  onCopy,
+}: {
+  detail: LogEntry;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  return (
+    <>
       <div className="flex items-start justify-between gap-3 pb-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -78,10 +153,7 @@ export default function LogDetailDialog({
               {detail.id}
             </h2>
             <button
-              onClick={() => {
-                void navigator.clipboard?.writeText(detail.id);
-                setCopied(true);
-              }}
+              onClick={onCopy}
               className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
             >
               {copied ? "Tersalin" : "Salin"}
@@ -114,12 +186,10 @@ export default function LogDetailDialog({
           />
         </dl>
 
-        {loading && <Spinner label="Memuat detail request…" />}
-
         <Payload title="Request" body={prettyPayload(detail.request)} />
         <Payload title="Response" body={prettyPayload(detail.response)} />
       </div>
-    </ResponsiveDialog>
+    </>
   );
 }
 
@@ -136,9 +206,10 @@ function Meta({
     <div className="min-w-0">
       <dt className="text-muted">{label}</dt>
       <dd
-        className={`mt-0.5 truncate text-ink ${
-          mono ? "font-mono text-[11.5px]" : ""
-        }`}
+        className={cn(
+          "mt-0.5 truncate text-ink",
+          mono && "font-mono text-[11.5px]",
+        )}
         title={value}
       >
         {value || "—"}
