@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ApiError, apiFetch } from '@/lib/api'
+import { ApiError, apiFetch } from '@/lib/apiClient'
 import { Button, Input, Label, ResponsiveDialog } from '@/components/ui'
 import useSonner from '@/hooks/useSonner'
 

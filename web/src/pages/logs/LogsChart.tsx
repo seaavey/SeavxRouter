@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type MouseEvent } from "react";
-import type { LogBucket } from "@/lib/api";
+import type { LogBucket } from "@/lib/apiTypes";
 import {
   AnimatedNumber,
   fmtClock,

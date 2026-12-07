@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { LogBucket } from "@/lib/api";
+import type { LogBucket } from "@/lib/apiTypes";
 import LogsChart from "./LogsChart";
 
 afterEach(() => {

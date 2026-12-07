@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { FlaskConical, Trash2 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api } from "@/lib/apiEndpoints";
 import useSonner from "@/hooks/useSonner";
 import {
   Button,

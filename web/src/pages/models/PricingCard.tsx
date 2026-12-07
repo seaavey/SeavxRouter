@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import type { PricingEntry } from "@/lib/api";
+import type { PricingEntry } from "@/lib/apiTypes";
 import { PriceOverrideDialog } from "@/components/dialogs";
 import { Button, Card, EmptyState } from "@/components/ui";
 

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ApiError } from "@/lib/api";
+import { ApiError } from "@/lib/apiClient";
 import cn from "@/lib/cn";
 import Button from "./button";
 

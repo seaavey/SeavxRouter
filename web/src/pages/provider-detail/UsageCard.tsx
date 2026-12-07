@@ -1,6 +1,6 @@
 import { Card, fmtCompact, fmtNum, fmtPercent, fmtDuration } from "@/components/ui";
 import { LineChart, type ChartPoint } from "@/components/LineChart";
-import type { UsageGroup } from "@/lib/api";
+import type { UsageGroup } from "@/lib/apiTypes";
 import type { UsageRange } from "@/lib/queries";
 import { RANGES, fmtDayKey, type RangeChoice } from "./ranges";
 import { SmallMetric } from "./Overview";

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api } from "@/lib/apiEndpoints";
 import { compressionQueryOptions } from "@/lib/queries";
 import useSonner from "@/hooks/useSonner";
 import {

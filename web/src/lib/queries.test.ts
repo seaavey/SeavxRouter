@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api } from './api'
+import { api } from './apiEndpoints'
 import { logStatsQueryOptions } from './queries'
 
 describe('logStatsQueryOptions', () => {

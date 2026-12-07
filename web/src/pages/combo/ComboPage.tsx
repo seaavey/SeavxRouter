@@ -1,12 +1,9 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import {
-  api,
-  normalizeComboStats,
-  normalizeCombos,
-  type ApiError,
-} from "@/lib/api";
+import { api } from "@/lib/apiEndpoints"
+import { normalizeComboStats, normalizeCombos } from "@/lib/apiNormalizers"
+import { type ApiError } from "@/lib/apiClient";
 import moveMember from "@/lib/combos";
 import { adminCombosQueryOptions, modelsQueryOptions } from "@/lib/queries";
 import useDelayedFlag from "@/hooks/useDelayedFlag";

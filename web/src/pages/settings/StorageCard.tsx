@@ -1,4 +1,4 @@
-import type { AdminStatus } from "@/lib/api";
+import type { AdminStatus } from "@/lib/apiTypes";
 import { Badge, Card, EmptyState, ErrorBox, fmtBytes, fmtNum } from "@/components/ui";
 import KeyValueSkeleton from "@/components/skeletons/shared/KeyValueSkeleton";
 import { is404 } from "./errors";

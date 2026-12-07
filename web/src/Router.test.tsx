@@ -1,6 +1,7 @@
 // Smoke test rute: app dirender dengan router asli; tanpa server, probe
 // /v1/quota gagal jaringan (status 0) sehingga Layout + Dashboard tetap
-// tampil dengan banner koneksi, bukan LockScreen.
+// tampil dengan banner koneksi, bukan LockScreen. Probe berjalan dulu dan
+// menampilkan layar loading sampai selesai, jadi navigasi ditunggu.
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -30,6 +31,9 @@ describe('router (smoke)', () => {
       </QueryClientProvider>,
     )
 
+    // The probe shows a loading screen until it resolves; wait for the
+    // navigation to appear before asserting on it.
+    await screen.findByRole('link', { name: 'Dashboard' })
     for (const label of ['Dashboard', 'Providers', 'Combo', 'Logs', 'Settings']) {
       expect(screen.getByRole('link', { name: label })).toBeTruthy()
     }

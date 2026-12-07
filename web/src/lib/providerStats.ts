@@ -6,7 +6,8 @@
 // terbaru (default 1000 baris = batas retensi server) memakai endpoint
 // ringkasan — tanpa body request/response — supaya ringan.
 
-import { api, type LogEntry } from './api'
+import { api } from './apiEndpoints'
+import { type LogEntry } from './apiTypes'
 
 /** Batas retensi log di server (`logRetention` di internal/httpapi/logging.go). */
 export const LOG_WINDOW = 1000

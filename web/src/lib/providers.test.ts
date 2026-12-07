@@ -11,7 +11,7 @@ import {
   providerModels,
   sortedAccountsByUsage,
 } from './providers'
-import type { AdminProvider } from './api'
+import type { AdminProvider } from './apiTypes'
 
 describe('formatProviderName', () => {
   it('mengkapitalkan huruf awal tiap kata', () => {

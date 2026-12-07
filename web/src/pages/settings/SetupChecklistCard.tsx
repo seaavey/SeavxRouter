@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Circle } from "lucide-react";
-import type { AdminStatus } from "@/lib/api";
+import type { AdminStatus } from "@/lib/apiTypes";
 import { quotaQueryOptions } from "@/lib/queries";
 import { Card } from "@/components/ui";
 import KeyValueSkeleton from "@/components/skeletons/shared/KeyValueSkeleton";

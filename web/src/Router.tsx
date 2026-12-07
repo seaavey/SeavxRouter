@@ -19,7 +19,7 @@ import UsagePage from './pages/usage/UsagePage'
 import AuditPage from './pages/audit/AuditPage'
 import { probeQueryOptions, type UsageRange } from './lib/queries'
 import useAuth from './hooks/useAuth'
-import type { ApiError } from './lib/api'
+import type { ApiError } from '@/lib/apiClient'
 import { parseLogsSearch, type LogsSearch } from './pages/logs/logFilters'
 
 const RANGES: UsageRange[] = ['24h', '7d', '30d']

@@ -1,4 +1,4 @@
-import type { LogEntry } from "./api";
+import type { LogEntry } from "./apiTypes";
 
 /**
  * Gabungkan dua daftar log menjadi satu tanpa duplikat berdasarkan `id`.

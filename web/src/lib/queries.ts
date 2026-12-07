@@ -3,7 +3,7 @@
 // memakai opsi yang sama, jadi cache ['models'] dipakai bersama
 // Dashboard/Models/Playground/Logs tanpa duplikasi definisi.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
-import { api } from './api'
+import { api } from './apiEndpoints'
 import { fetchLogWindow } from './providerStats'
 
 export type UsageRange = '24h' | '7d' | '30d'

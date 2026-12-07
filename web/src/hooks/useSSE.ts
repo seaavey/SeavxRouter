@@ -15,7 +15,7 @@
 // - `messages` menampung maksimal `limit` item; baru ditaruh di depan
 //   (`prepend`) atau belakang (`append`). `last` selalu pesan terakhir.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, getApiKey, streamSSE } from "@/lib/api";
+import { ApiError, getApiKey, streamSSE } from "@/lib/apiClient";
 
 export type SSEStatus = "idle" | "connecting" | "open" | "retrying" | "error";
 

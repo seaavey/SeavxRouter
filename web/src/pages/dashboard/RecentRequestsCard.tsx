@@ -6,7 +6,7 @@ import {
   useReactTable,
   type ColumnDef,
 } from "@tanstack/react-table";
-import type { LogEntry } from "@/lib/api";
+import type { LogEntry } from "@/lib/apiTypes";
 import {
   Card,
   EmptyState,

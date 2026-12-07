@@ -1,4 +1,4 @@
-import type { CompressionResponse } from "@/lib/api";
+import type { CompressionResponse } from "@/lib/apiTypes";
 import {
   AnimatedNumber,
   Card,

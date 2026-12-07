@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import type { UsageGroup, UsageTotals } from "@/lib/api";
+import type { UsageGroup, UsageTotals } from "@/lib/apiTypes";
 import {
   AnimatedNumber,
   Card,

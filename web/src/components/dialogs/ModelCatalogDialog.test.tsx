@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import ModelCatalogDialog from './ModelCatalogDialog'
-import type { ModelItem } from '@/lib/api'
+import type { ModelItem } from '@/lib/apiTypes'
 
 afterEach(() => cleanup())
 

@@ -17,7 +17,7 @@ import {
 import { ChevronRight, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import cn from "@/lib/cn";
 import { Button, fmtNum } from "@/components/ui";
-import type { ComboMemberStats } from "@/lib/api";
+import type { ComboMemberStats } from "@/lib/apiTypes";
 import SortableMemberRow from "./SortableMemberRow";
 
 // Member models may repeat, so the sortable id embeds the position to

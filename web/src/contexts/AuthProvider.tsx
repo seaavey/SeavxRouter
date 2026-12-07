@@ -15,7 +15,7 @@
 // Router.tsx, which drives the LockScreen on 401/403.
 import { createContext, useCallback, useMemo } from 'react'
 import type { ReactNode } from 'react'
-import { useApiKey } from '@/lib/api'
+import useApiKey from '@/hooks/useApiKey'
 
 export interface AuthContextValue {
   /** Stored credential, or null when logged out. */

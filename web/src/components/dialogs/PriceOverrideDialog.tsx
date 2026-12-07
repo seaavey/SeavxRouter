@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, type PricingEntry } from "@/lib/api";
+import { api } from "@/lib/apiEndpoints"
+import { type PricingEntry } from "@/lib/apiTypes";
 import useSonner from "@/hooks/useSonner";
 import { Button, Input, Label, ResponsiveDialog } from "@/components/ui";
 

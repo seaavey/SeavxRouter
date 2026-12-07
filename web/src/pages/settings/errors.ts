@@ -1,4 +1,4 @@
-import type { ApiError } from "@/lib/api";
+import type { ApiError } from "@/lib/apiClient";
 
 export function is404(e: unknown): boolean {
   return (e as ApiError)?.status === 404;

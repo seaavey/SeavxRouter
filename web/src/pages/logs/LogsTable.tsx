@@ -5,7 +5,7 @@ import {
   DataTableRow,
   TablePagination,
 } from "@/components/DataTable";
-import type { LogEntry } from "@/lib/api";
+import type { LogEntry } from "@/lib/apiTypes";
 import cn from "@/lib/cn";
 
 /** Tabel log: header bisa diurutkan, baris membuka detail, footer pagination. */

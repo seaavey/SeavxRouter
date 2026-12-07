@@ -7,7 +7,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import type { LogEntry } from "@/lib/api";
+import type { LogEntry } from "@/lib/apiTypes";
 import {
   logBucketsQueryOptions,
   logHistoryQueryOptions,
@@ -18,7 +18,7 @@ import {
 } from "@/lib/queries";
 import { Download } from "lucide-react";
 import { Button, EmptyState, ErrorBox, PageHeader } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api } from "@/lib/apiEndpoints";
 import { downloadCsv } from "@/lib/csv";
 import useSonner from "@/hooks/useSonner";
 import TableSkeleton from "@/components/skeletons/shared/TableSkeleton";

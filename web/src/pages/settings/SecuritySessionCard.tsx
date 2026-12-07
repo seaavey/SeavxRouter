@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { KeyRound, LogOut, ShieldCheck, UserRound } from "lucide-react";
-import type { AdminStatus } from "@/lib/api";
+import type { AdminStatus } from "@/lib/apiTypes";
 import useAdmin from "@/hooks/useAdmin";
 import { Badge, Button, Card } from "@/components/ui";
 

@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 import { Play, Square, Trash2 } from "lucide-react";
-import { api, streamSSE, type ApiError } from "@/lib/api";
+import { api } from "@/lib/apiEndpoints"
+import { streamSSE, type ApiError } from "@/lib/apiClient";
 import { adminCombosQueryOptions, modelsQueryOptions } from "@/lib/queries";
 import useSonner from "@/hooks/useSonner";
 import {

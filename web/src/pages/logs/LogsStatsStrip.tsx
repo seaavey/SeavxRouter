@@ -1,4 +1,4 @@
-import type { LogStats } from "@/lib/api";
+import type { LogStats } from "@/lib/apiTypes";
 import { Button, fmtDuration, fmtNum, fmtPercent } from "@/components/ui";
 
 /**

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { AuthProvider } from './AuthProvider'
-import { getApiKey } from '@/lib/api'
+import { getApiKey } from '@/lib/apiClient'
 import useAdmin from '@/hooks/useAdmin'
 import useAuth from '@/hooks/useAuth'
 

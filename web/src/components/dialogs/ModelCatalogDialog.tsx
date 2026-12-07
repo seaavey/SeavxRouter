@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ModelItem } from "@/lib/api";
+import type { ModelItem } from "@/lib/apiTypes";
 import cn from "@/lib/cn";
 import { Button, Checkbox, Input, ResponsiveDialog } from "@/components/ui";
 

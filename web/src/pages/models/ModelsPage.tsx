@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Copy, FlaskConical } from "lucide-react";
-import { api, normalizeList, type AdminModel } from "@/lib/api";
+import { api } from "@/lib/apiEndpoints"
+import { normalizeList } from "@/lib/apiNormalizers"
+import { type AdminModel } from "@/lib/apiTypes";
 import {
   adminModelsQueryOptions,
   adminPricingQueryOptions,

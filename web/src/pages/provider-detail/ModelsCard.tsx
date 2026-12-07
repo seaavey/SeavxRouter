@@ -12,7 +12,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { Plus, Trash2 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api } from "@/lib/apiEndpoints";
 import type { ProviderModelRow } from "@/lib/providers";
 import useSonner from "@/hooks/useSonner";
 import { AddModelDialog } from "@/components/dialogs";

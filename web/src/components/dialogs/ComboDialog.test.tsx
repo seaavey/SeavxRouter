@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from '@/contexts/ThemeProvider'
 import { SonnerProvider } from '@/contexts/SonnerProvider'
 import ComboDialog from './ComboDialog'
-import type { ModelItem } from '@/lib/api'
+import type { ModelItem } from '@/lib/apiTypes'
 
 afterEach(() => cleanup())
 

@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import type { AccountQuota, QuotaWindow } from '@/lib/api'
+import type { AccountQuota, QuotaWindow } from '@/lib/apiTypes'
 import { sortedAccountsByUsage, type AccountStats } from '@/lib/providers'
 import useCollapsible from '@/hooks/useCollapsible'
 import {

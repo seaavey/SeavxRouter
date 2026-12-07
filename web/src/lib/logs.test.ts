@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LogEntry } from "@/lib/api";
+import type { LogEntry } from "@/lib/apiTypes";
 import mergeLogEntries from "./logs";
 
 function log(id: string): LogEntry {

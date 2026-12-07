@@ -1,5 +1,5 @@
 import { createColumnHelper, type ColumnDef } from "@tanstack/react-table";
-import type { LogEntry } from "@/lib/api";
+import type { LogEntry } from "@/lib/apiTypes";
 import { StatusPill, fmtDuration, fmtNum, fmtTime } from "@/components/ui";
 
 const columnHelper = createColumnHelper<LogEntry>();

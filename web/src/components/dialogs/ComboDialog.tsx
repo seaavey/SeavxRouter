@@ -1,7 +1,8 @@
 import { useId, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { api, type ModelItem } from "@/lib/api";
+import { api } from "@/lib/apiEndpoints"
+import { type ModelItem } from "@/lib/apiTypes";
 import ModelPicker from "@/components/ModelPicker";
 import ModelCatalogDialog from "./ModelCatalogDialog";
 import useSonner from "@/hooks/useSonner";

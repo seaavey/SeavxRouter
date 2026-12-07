@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { api, type ApiError, type TenantKey } from "@/lib/api";
+import { api } from "@/lib/apiEndpoints"
+import { type ApiError } from "@/lib/apiClient"
+import { type TenantKey } from "@/lib/apiTypes";
 import { keysQueryOptions, usageByUserMonthQueryOptions } from "@/lib/queries";
 import useSonner from "@/hooks/useSonner";
 import { TenantKeyDialog } from "@/components/dialogs";

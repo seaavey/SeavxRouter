@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { ApiError } from '@/lib/api'
+import { ApiError } from '@/lib/apiClient'
 import { AnimatedNumber, Badge, EmptyState, ErrorBox, Progress, SearchInput, Spinner, StatusPill, fmtBytes, fmtCostLocal, fmtDuration, fmtNum, fmtUsd, statusTone } from './ui'
 
 describe('format helpers', () => {

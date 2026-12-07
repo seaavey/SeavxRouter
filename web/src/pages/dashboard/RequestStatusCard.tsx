@@ -1,4 +1,4 @@
-import type { LogStats } from "@/lib/api";
+import type { LogStats } from "@/lib/apiTypes";
 import {
   Card,
   ErrorBox,

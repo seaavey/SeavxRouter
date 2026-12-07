@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle } from "lucide-react";
-import type { AdminStatus, LogStats, ProviderQuota } from "@/lib/api";
+import type { AdminStatus, LogStats, ProviderQuota } from "@/lib/apiTypes";
 import { fmtNum, fmtPercent } from "@/components/ui";
 import cn from "@/lib/cn";
 

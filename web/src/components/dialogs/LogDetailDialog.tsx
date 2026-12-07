@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { ApiError, LogEntry } from "@/lib/api";
+import type { ApiError } from "@/lib/apiClient"
+import type { LogEntry } from "@/lib/apiTypes";
 import {
   Badge,
   Button,

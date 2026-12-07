@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { AccountQuota } from '@/lib/api'
+import type { AccountQuota } from '@/lib/apiTypes'
 import { AccountTable } from './Accounts'
 
 // Config vitest repo ini tanpa globals/auto-cleanup, jadi bersihkan manual.

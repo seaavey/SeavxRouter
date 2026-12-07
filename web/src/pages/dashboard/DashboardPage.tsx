@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef } from "react";
 import { useSSE } from "@/hooks/useSSE";
-import { type LogEntry } from "@/lib/api";
+import { type LogEntry } from "@/lib/apiTypes";
 import mergeLogEntries from "@/lib/logs";
 import {
   adminStatusQueryOptions,

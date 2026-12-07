@@ -1,8 +1,4 @@
-import type {
-  AdminStatus,
-  LogStats,
-  UsageTotals,
-} from "@/lib/api";
+import type { AdminStatus, LogStats, UsageTotals } from "@/lib/apiTypes";
 import {
   AnimatedNumber,
   ErrorBox,

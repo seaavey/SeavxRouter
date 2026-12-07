@@ -1,4 +1,4 @@
-import type { PricingEntry } from "@/lib/api";
+import type { PricingEntry } from "@/lib/apiTypes";
 
 // Mirrors the Go pricing lookup: strip a known provider prefix, fold dots
 // to dashes, then longest-prefix match wins.

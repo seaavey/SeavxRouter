@@ -4,7 +4,8 @@ import { Link, useParams } from "@tanstack/react-router";
 import { useSSE } from "@/hooks/useSSE";
 import useDelayedBusy from "@/hooks/useDelayedBusy";
 import useDelayedFlag from "@/hooks/useDelayedFlag";
-import { normalizeList, type LogEntry, type UsageGroup } from "@/lib/api";
+import { normalizeList } from "@/lib/apiNormalizers"
+import { type LogEntry, type UsageGroup } from "@/lib/apiTypes";
 import mergeLogEntries from "@/lib/logs";
 import {
   adminModelsQueryOptions,

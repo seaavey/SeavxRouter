@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { LogEntry } from '@/lib/api'
+import type { LogEntry } from '@/lib/apiTypes'
 import { summarizeProviderLogs } from '@/lib/providerStats'
 
 function log(provider: string, status: number, duration: number, id = `${provider}-${status}-${duration}`): LogEntry {

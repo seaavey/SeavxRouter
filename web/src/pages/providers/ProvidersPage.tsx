@@ -9,7 +9,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { Plus } from "lucide-react";
-import { normalizeList } from "@/lib/api";
+import { normalizeList } from "@/lib/apiNormalizers";
 import { adminProvidersQueryOptions, quotaQueryOptions } from "@/lib/queries";
 import { buildProviderRows, type ProviderHealth } from "@/lib/providers";
 import useDelayedFlag from "@/hooks/useDelayedFlag";

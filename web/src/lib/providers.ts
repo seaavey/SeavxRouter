@@ -1,4 +1,4 @@
-import type { AccountQuota, AdminProvider, ProviderQuota } from './api'
+import type { AccountQuota, AdminProvider, ProviderQuota } from './apiTypes'
 
 export type ProviderHealth = 'operational' | 'limited' | 'no_accounts' | 'error' | 'unknown'
 

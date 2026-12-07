@@ -1,4 +1,4 @@
-import type { AdminStatus } from "@/lib/api";
+import type { AdminStatus } from "@/lib/apiTypes";
 import {
   Badge,
   Card,

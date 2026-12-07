@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Copy } from "lucide-react";
-import type { AdminStatus } from "@/lib/api";
+import type { AdminStatus } from "@/lib/apiTypes";
 import useSonner from "@/hooks/useSonner";
 import { Button, Card } from "@/components/ui";
 import cn from "@/lib/cn";
