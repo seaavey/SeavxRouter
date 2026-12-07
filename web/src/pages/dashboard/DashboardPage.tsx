@@ -9,12 +9,14 @@ import {
   compressionQueryOptions,
   logStatsQueryOptions,
   logsQueryOptions,
+  quotaQueryOptions,
   usageByModelQueryOptions,
   usageByProviderQueryOptions,
   usageQueryOptions,
   usageRangeStart,
   type UsageRange,
 } from "@/lib/queries";
+import { HealthAlerts } from "./HealthAlerts";
 import { PageHeader } from "@/components/ui";
 import StatsGrid from "./StatsGrid";
 import UsageByProviderCard from "./UsageByProviderCard";
@@ -43,6 +45,7 @@ export default function DashboardPage() {
   const statsQ = useQuery(logStatsQueryOptions({ range }));
   const stats = statsQ.data?.data;
   const adminQ = useQuery(adminStatusQueryOptions());
+  const quotaQ = useQuery(quotaQueryOptions());
 
   const totals = usageQ.data?.totals;
   // Sebagian upstream melaporkan cache di luar prompt_tokens; total_tokens
@@ -144,6 +147,8 @@ export default function DashboardPage() {
           </div>
         }
       />
+
+      <HealthAlerts quota={quotaQ.data?.data} status={adminQ.data} stats={stats} />
 
       <StatsGrid
         usagePending={usageQ.isPending}

@@ -477,6 +477,15 @@ func main() {
 		httpapi.WithListenAddr(*listen),
 		httpapi.WithCombos(multi.Combos),
 		httpapi.WithAuthStore(auth.AuthStore{Path: *authFile}),
+		httpapi.WithDefaultModel(*defaultModel),
+		httpapi.WithAuthFile(*authFile),
+		httpapi.WithPricingFile(*pricingFile),
+	}
+	if usageStore != nil {
+		serverOpts = append(serverOpts, httpapi.WithUsageDBPath(*usageDB))
+	}
+	if keyStore != nil {
+		serverOpts = append(serverOpts, httpapi.WithKeysDBPath(*keysDB))
 	}
 	if keyStore != nil {
 		serverOpts = append(serverOpts, httpapi.WithKeys(keyStore))

@@ -245,6 +245,10 @@ func OpenUsageStore(path string) (*UsageStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating compression table: %w", err)
 	}
+	if _, err := db.Exec(auditSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating audit table: %w", err)
+	}
 	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts)"); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("creating usage index: %w", err)

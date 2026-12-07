@@ -343,6 +343,7 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		writeKeyStoreError(w, err)
 		return
 	}
+	s.audit("key.create", key.Name, "")
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusCreated)
@@ -405,6 +406,7 @@ func (s *Server) handlePatchKey(w http.ResponseWriter, r *http.Request) {
 		writeKeyStoreError(w, err)
 		return
 	}
+	s.audit("key.update_limits", key.Name, "")
 	writeJSON(w, key)
 }
 
@@ -413,9 +415,11 @@ func (s *Server) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.keys.Revoke(id); err != nil {
+	key, err := s.keys.Revoke(id)
+	if err != nil {
 		writeKeyStoreError(w, err)
 		return
 	}
+	s.audit("key.revoke", key.Name, "")
 	w.WriteHeader(http.StatusNoContent)
 }

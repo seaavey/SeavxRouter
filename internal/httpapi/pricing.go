@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"seavxrouter/internal/backend"
@@ -27,8 +28,57 @@ type Price struct {
 // model families; the models.dev catalog and an optional JSON file merge over
 // them.
 type Pricing struct {
+	mu     sync.RWMutex
 	prices map[string]Price
 	source string
+}
+
+// PricingEntry is one effective price row for the admin panel.
+type PricingEntry struct {
+	Key    string  `json:"key"`
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
+	Cached float64 `json:"cached"`
+}
+
+// Source reports where this price table came from ("default", "models.dev",
+// or the pricing file path).
+func (p *Pricing) Source() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.source
+}
+
+// Entries returns every effective price sorted by key.
+func (p *Pricing) Entries() []PricingEntry {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	out := make([]PricingEntry, 0, len(p.prices))
+	for k, v := range p.prices {
+		out = append(out, PricingEntry{Key: k, Input: v.Input, Output: v.Output, Cached: v.Cached})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// Set installs one override (longest-prefix match still applies at lookup).
+// It is safe while requests are being priced.
+func (p *Pricing) Set(key string, price Price) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.prices == nil {
+		p.prices = map[string]Price{}
+	}
+	p.prices[normalizePriceKey(key)] = price
+	p.mu.Unlock()
 }
 
 // defaultPrices are USD per million tokens; keys match by prefix, longest wins.
@@ -284,7 +334,12 @@ var priceProviderPrefixes = []string{
 }
 
 func (p *Pricing) lookup(model string) (Price, bool) {
-	if p == nil || len(p.prices) == 0 {
+	if p == nil {
+		return Price{}, false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if len(p.prices) == 0 {
 		return Price{}, false
 	}
 	m := normalizePriceKey(stripProviderPrefix(model))

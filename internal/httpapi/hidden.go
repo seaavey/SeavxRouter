@@ -260,6 +260,16 @@ func (h *hiddenBackend) Providers() []multi.ProviderEntry {
 	return nil
 }
 
+// ComboStats delegates combo outcome counters to the wrapped backend.
+func (h *hiddenBackend) ComboStats() []multi.ComboMemberStats {
+	if cs, ok := h.BackendAPI.(interface {
+		ComboStats() []multi.ComboMemberStats
+	}); ok {
+		return cs.ComboStats()
+	}
+	return nil
+}
+
 // AddCustomModel delegates custom-model registration to the wrapped backend
 // (multi.MultiBackend), keeping the method reachable through this wrapper.
 func (h *hiddenBackend) AddCustomModel(id string) (bool, error) {

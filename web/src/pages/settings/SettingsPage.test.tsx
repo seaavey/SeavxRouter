@@ -1,72 +1,92 @@
-// Settings: kunci tenant hanya punya SATU aksi penghapusan, yaitu Revoke
-// (DELETE /v1/keys/{id}). Sebelum perbaikan ada dua tombol — "Revoke" yang
-// memanggil PATCH {"revoked": true} (selalu 400, karena handler PATCH hanya
-// menerima budget_usd/limit_token) dan "Hapus" yang sebenarnya me-revoke.
+// Settings is now a lean system page: grouped server info plus
+// security/session. Model management and tenant keys must NOT come back
+// here (they live on the provider detail page and /keys respectively).
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { RouterProvider } from '@tanstack/react-router'
+import { createAppRouter } from '@/Router'
+import { AuthProvider } from '@/contexts/AuthProvider'
 import { ThemeProvider } from '@/contexts/ThemeProvider'
 import { SonnerProvider } from '@/contexts/SonnerProvider'
-import SettingsPage from './SettingsPage'
 
-const keyRow = {
-  id: 1,
-  name: 'tim-backend',
-  prefix: 'sk-svr-abc',
-  created_at: '2026-12-06T00:00:00Z',
-  revoked_at: null,
-  budget_usd: 0,
-  limit_token: 0,
+const status = {
+  object: 'admin_status',
+  version: 'v1.2.3',
+  commit: 'a1b2c3d4e5',
+  // 3 days + 4 hours, must render humanized, not raw seconds.
+  uptime_seconds: 3 * 86400 + 4 * 3600,
+  listen_addr: '127.0.0.1:20128',
+  usage_db: true,
+  keys_db: true,
+  auth_enabled: true,
+  providers: 8,
+  accounts: 12,
+  models: 312,
+  combos: 3,
 }
 
-function jsonResponse(body: unknown, status = 200) {
-  return { ok: status < 300, status, text: async () => JSON.stringify(body) } as Response
+function jsonResponse(body: unknown, statusCode = 200) {
+  return {
+    ok: statusCode < 300,
+    status: statusCode,
+    text: async () => JSON.stringify(body),
+  } as Response
 }
 
-describe('Settings — aksi revoke key', () => {
-  it('satu tombol Revoke per key aktif, tanpa tombol Hapus, dan klik memanggil DELETE (bukan PATCH)', async () => {
-    const calls: Array<{ url: string; method: string }> = []
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+describe('Settings page', () => {
+  it('shows grouped server info and session section, without model/key management', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
-      const method = (init as RequestInit | undefined)?.method ?? 'GET'
-      calls.push({ url, method })
-      if (url.startsWith('/v1/keys')) return jsonResponse({ data: [keyRow] })
-      if (url.startsWith('/v1/admin/status')) return jsonResponse({ object: 'admin_status', version: 'dev' })
-      if (url.startsWith('/v1/admin/combos')) return jsonResponse({ data: [] })
-      if (url.startsWith('/v1/admin/models')) return jsonResponse({ data: [] })
+      if (url.startsWith('/v1/admin/status')) return jsonResponse(status)
+      if (url.startsWith('/v1/quota')) return jsonResponse({ data: [] })
       return jsonResponse({}, 404)
     })
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
     try {
+      window.history.pushState({}, '', '/admin/settings')
+      const router = createAppRouter()
+      await router.load()
       render(
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
-            <SonnerProvider>
-              <SettingsPage />
-            </SonnerProvider>
+            <AuthProvider>
+              <SonnerProvider>
+                <RouterProvider router={router} />
+              </SonnerProvider>
+            </AuthProvider>
           </ThemeProvider>
         </QueryClientProvider>,
       )
-      await screen.findByText('tim-backend')
 
-      // Tepat satu aksi penghapusan per key aktif, berlabel Revoke.
-      expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(1)
-      expect(screen.queryAllByRole('button', { name: 'Hapus' })).toHaveLength(0)
+      expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy()
 
-      // Klik Revoke membuka dialog konfirmasi (bukan window.confirm);
-      // tombol konfirmasi di dialog juga berlabel Revoke.
-      fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
-      await screen.findByText('Revoke key "tim-backend"?')
-      const revokeButtons = screen.getAllByRole('button', { name: 'Revoke' })
-      fireEvent.click(revokeButtons[revokeButtons.length - 1])
-      await vi.waitFor(() => {
-        expect(calls.some((c) => c.url === '/v1/keys/1' && c.method === 'DELETE')).toBe(true)
-      })
-      expect(calls.some((c) => c.method === 'PATCH')).toBe(false)
+      // Server readout: capacity numbers and label/value rows, humanized.
+      expect(await screen.findByText('3 hari 4 jam')).toBeTruthy()
+      // Version also appears in the sidebar footer.
+      expect(screen.getAllByText('v1.2.3').length).toBeGreaterThanOrEqual(1)
+      expect(screen.getByText('127.0.0.1:20128')).toBeTruthy()
+      // Some labels also exist in the sidebar nav (Providers, Combo).
+      for (const label of ['Providers', 'Akun', 'Model tampil', 'Combo', 'Usage DB', 'Keys DB']) {
+        expect(screen.getAllByText(label).length).toBeGreaterThanOrEqual(1)
+      }
+
+      // Security/session card explains the master-key requirement.
+      expect(screen.getByText(/membawa master key yang valid/)).toBeTruthy()
+      expect(screen.getByRole('link', { name: /Kelola API key/ }).getAttribute('href')).toBe(
+        '/admin/keys',
+      )
+
+      // No model management list and no tenant-key management here anymore.
+      expect(screen.queryByText('Manajemen model')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Buat key' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Sembunyikan' })).toBeNull()
     } finally {
       queryClient.clear()
       fetchSpy.mockRestore()
       vi.restoreAllMocks()
     }
-  })
+  }, 30_000)
 })

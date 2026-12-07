@@ -61,16 +61,17 @@ func TestAdminStatus(t *testing.T) {
 		t.Fatalf("master status = %d body %s", rec.Code, rec.Body.String())
 	}
 	var status struct {
-		Object     string `json:"object"`
-		Version    string `json:"version"`
-		Uptime     int64  `json:"uptime_seconds"`
-		ListenAddr string `json:"listen_addr"`
-		UsageDB    bool   `json:"usage_db"`
-		KeysDB     bool   `json:"keys_db"`
-		Providers  int    `json:"providers"`
-		Accounts   int    `json:"accounts"`
-		Models     int    `json:"models"`
-		Combos     int    `json:"combos"`
+		Object      string `json:"object"`
+		Version     string `json:"version"`
+		Uptime      int64  `json:"uptime_seconds"`
+		ListenAddr  string `json:"listen_addr"`
+		UsageDB     bool   `json:"usage_db"`
+		KeysDB      bool   `json:"keys_db"`
+		AuthEnabled bool   `json:"auth_enabled"`
+		Providers   int    `json:"providers"`
+		Accounts    int    `json:"accounts"`
+		Models      int    `json:"models"`
+		Combos      int    `json:"combos"`
 	}
 	decodeBody(t, rec, &status)
 	if status.Object != "admin_status" || status.Version == "" || status.ListenAddr != "127.0.0.1:20128" {
@@ -78,6 +79,9 @@ func TestAdminStatus(t *testing.T) {
 	}
 	if !status.UsageDB || !status.KeysDB {
 		t.Fatalf("status dbs usage=%v keys=%v", status.UsageDB, status.KeysDB)
+	}
+	if !status.AuthEnabled {
+		t.Fatalf("status auth_enabled = %v, want true for master-key server", status.AuthEnabled)
 	}
 	if status.Providers != 1 || status.Models != 2 || status.Combos != 0 {
 		t.Fatalf("status providers=%d models=%d combos=%d", status.Providers, status.Models, status.Combos)

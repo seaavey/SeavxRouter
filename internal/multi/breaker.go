@@ -68,6 +68,7 @@ func (m *MultiBackend) comboMembersToTry(combo string, members []string) []strin
 			continue
 		}
 		slog.Info("combo member cooling down; skipping", "combo", combo, "member", member)
+		m.recordComboOutcome(combo, member, nil, true)
 	}
 	if len(kept) == 0 {
 		return members
@@ -79,7 +80,8 @@ func (m *MultiBackend) comboMembersToTry(combo string, members []string) []strin
 // the member cannot serve right now (transport, upstream 5xx, quota, plan or
 // auth rejections) count; request-specific ones (context limit, ambiguous or
 // client rejections) do not, since another request may still succeed.
-func (m *MultiBackend) noteComboResult(member string, err error) {
+func (m *MultiBackend) noteComboResult(combo, member string, err error) {
+	m.recordComboOutcome(combo, member, err, false)
 	if err == nil {
 		m.breaker.succeed(member)
 		return

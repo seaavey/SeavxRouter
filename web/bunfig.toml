@@ -1,0 +1,5 @@
+# Bun native test runner (`bun test`) setup for the Vitest-written specs.
+# See bun-test-setup.ts. The canonical suite runner stays Vitest
+# (`bun run test`), configured in vite.config.ts.
+[test]
+preload = ["./bun-test-setup.ts"]

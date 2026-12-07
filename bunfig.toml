@@ -1,0 +1,5 @@
+# Bun native test runner (`bun test`) from the repo root: the web specs
+# live under web/, so preload the shared Bun setup from there. Running
+# `bun test` inside web/ uses web/bunfig.toml instead.
+[test]
+preload = ["./web/bun-test-setup.ts"]

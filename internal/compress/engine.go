@@ -1,6 +1,7 @@
 package compress
 
 import (
+	"sync"
 	"sync/atomic"
 
 	"seavxrouter/internal/backend"
@@ -46,6 +47,7 @@ type Snapshot struct {
 // originating command, so provider prompt-cache prefixes stay byte-identical
 // across turns.
 type Engine struct {
+	mu   sync.RWMutex
 	opts Options
 
 	requests    atomic.Int64
@@ -70,13 +72,63 @@ func NewDefault() *Engine {
 }
 
 func (e *Engine) Enabled() bool {
-	return e != nil && e.opts.Enabled
+	if e == nil {
+		return false
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.opts.Enabled
+}
+
+// OptionsSnapshot returns the current options under the read lock.
+func (e *Engine) OptionsSnapshot() Options {
+	if e == nil {
+		return Options{}
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.opts
+}
+
+// SetEnabled toggles compression live. The change applies to the next
+// request; in-flight requests keep the options they started with.
+func (e *Engine) SetEnabled(enabled bool) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.opts.Enabled = enabled
+	e.mu.Unlock()
+}
+
+// SetMinBytes sets the minimum tool-result size worth compressing.
+// Non-positive values are ignored so a bad admin payload cannot disable
+// compression by accident; callers validate before calling.
+func (e *Engine) SetMinBytes(minBytes int) {
+	if e == nil || minBytes <= 0 {
+		return
+	}
+	e.mu.Lock()
+	e.opts.MinBytes = minBytes
+	e.mu.Unlock()
+}
+
+// SetMinSavings sets the minimum relative saving (0 < v < 1) a structural
+// filter must achieve. Out-of-range values are ignored.
+func (e *Engine) SetMinSavings(minSavings float64) {
+	if e == nil || minSavings <= 0 || minSavings >= 1 {
+		return
+	}
+	e.mu.Lock()
+	e.opts.MinSavings = minSavings
+	e.mu.Unlock()
 }
 
 // CompressRequest rewrites qualifying tool messages in place and returns the
 // per-request statistics.
 func (e *Engine) CompressRequest(req *backend.ChatRequest) Stats {
-	if !e.Enabled() || req == nil || len(req.Messages) == 0 {
+	opts := e.OptionsSnapshot()
+	if !opts.Enabled || req == nil || len(req.Messages) == 0 {
 		return Stats{}
 	}
 	e.requests.Add(1)
@@ -89,7 +141,7 @@ func (e *Engine) CompressRequest(req *backend.ChatRequest) Stats {
 		}
 		st.ToolResults++
 		e.toolResults.Add(1)
-		if len(m.Content) < e.opts.MinBytes || len(m.Images) > 0 {
+		if len(m.Content) < opts.MinBytes || len(m.Images) > 0 {
 			continue
 		}
 		if commands == nil {
@@ -112,7 +164,7 @@ func (e *Engine) CompressRequest(req *backend.ChatRequest) Stats {
 		}
 		// Any byte saved from JSON is worth taking; the 20% rule targets
 		// structural filters that drop context.
-		if !isJSON && float64(before-after)/float64(before) < e.opts.MinSavings {
+		if !isJSON && float64(before-after)/float64(before) < opts.MinSavings {
 			continue
 		}
 		m.Content = out
@@ -130,15 +182,16 @@ func (e *Engine) Snapshot() Snapshot {
 	if e == nil {
 		return Snapshot{}
 	}
+	opts := e.OptionsSnapshot()
 	s := Snapshot{
-		Enabled:     e.opts.Enabled,
+		Enabled:     opts.Enabled,
 		Requests:    e.requests.Load(),
 		ToolResults: e.toolResults.Load(),
 		Compressed:  e.compressed.Load(),
 		BytesBefore: e.bytesBefore.Load(),
 		BytesAfter:  e.bytesAfter.Load(),
-		MinBytes:    e.opts.MinBytes,
-		MinSavings:  e.opts.MinSavings,
+		MinBytes:    opts.MinBytes,
+		MinSavings:  opts.MinSavings,
 	}
 	s.BytesSaved = s.BytesBefore - s.BytesAfter
 	s.EstTokensSaved = s.BytesSaved / 4

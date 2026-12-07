@@ -140,12 +140,54 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	s.audit("provider.create", name, base)
+
 	writeJSON(w, map[string]any{
 		"name":             name,
 		"base_url":         base,
 		"models":           models,
 		"model_count":      len(models),
 		"note":             note,
+		"restart_required": true,
+	})
+}
+
+// handleAdminDeleteProvider removes a custom provider's stored accounts.
+// Built-in providers are refused: their accounts belong to the login flows,
+// and removing them from the panel would strand the operator. Like adding,
+// the removal takes effect after a restart (the running engines keep their
+// in-memory accounts until then), which the response states explicitly.
+func (s *Server) handleAdminDeleteProvider(w http.ResponseWriter, r *http.Request) {
+	if s.authStore == nil {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "provider management is not enabled on this server", "server_error", "providers_unavailable"})
+		return
+	}
+	name, err := normalizeCustomProviderName(r.PathValue("name"))
+	if err != nil {
+		// Built-in and reserved names land here too; distinguish them so
+		// the operator gets an actionable refusal instead of a syntax error.
+		raw := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
+		if builtinProviderNames[raw] || reservedCustomNames[raw] {
+			writeError(w, &apiError{http.StatusBadRequest, "built-in providers cannot be removed from the admin panel; use the CLI", "invalid_request_error", "builtin_provider"})
+			return
+		}
+		writeError(w, &apiError{http.StatusBadRequest, err.Error(), "invalid_request_error", "invalid_provider_name"})
+		return
+	}
+	removed, err := s.authStore.RemoveProvider(name)
+	if err != nil {
+		writeError(w, &apiError{http.StatusInternalServerError, "cannot remove provider credentials: " + err.Error(), "server_error", "auth_save_failed"})
+		return
+	}
+	if removed == 0 {
+		writeError(w, &apiError{http.StatusNotFound, "no stored account for custom provider " + name, "invalid_request_error", "provider_not_found"})
+		return
+	}
+	s.audit("provider.delete", name, "")
+	writeJSON(w, map[string]any{
+		"object":           "admin_provider",
+		"name":             name,
+		"removed_accounts": removed,
 		"restart_required": true,
 	})
 }

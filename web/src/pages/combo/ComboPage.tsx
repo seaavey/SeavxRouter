@@ -1,7 +1,12 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { api, normalizeCombos, type ApiError } from "@/lib/api";
+import {
+  api,
+  normalizeComboStats,
+  normalizeCombos,
+  type ApiError,
+} from "@/lib/api";
 import moveMember from "@/lib/combos";
 import { adminCombosQueryOptions, modelsQueryOptions } from "@/lib/queries";
 import useDelayedFlag from "@/hooks/useDelayedFlag";
@@ -32,6 +37,10 @@ export default function ComboPage() {
 
   const combos = useMemo(
     () => normalizeCombos(combosQ.data ?? {}),
+    [combosQ.data],
+  );
+  const statsByCombo = useMemo(
+    () => normalizeComboStats(combosQ.data ?? {}),
     [combosQ.data],
   );
   const names = useMemo(
@@ -230,6 +239,7 @@ export default function ComboPage() {
                   key={name}
                   name={name}
                   order={order}
+                  stats={statsByCombo[name] ?? []}
                   dirty={dirty}
                   saving={savingThis}
                   expanded={expanded.has(name)}

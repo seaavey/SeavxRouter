@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
-import { router } from './Router'
+import { createAppRouter } from './Router'
 import { AuthProvider } from './contexts/AuthProvider'
 import { ThemeProvider } from './contexts/ThemeProvider'
 
@@ -18,6 +18,7 @@ describe('router (smoke)', () => {
     // histori test harus mulai dari sana — di '/' router tidak cocok.
     // Search param di URL tidak boleh mematikan status aktif Dashboard.
     window.history.pushState({}, '', '/admin/?range=24h')
+    const router = createAppRouter()
     await router.load()
     render(
       <QueryClientProvider client={queryClient}>

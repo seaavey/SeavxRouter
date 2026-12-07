@@ -174,6 +174,8 @@ export const logHistoryQueryOptions = (params: LogHistoryQueryParams) =>
 
 export interface LogBucketsQueryParams {
   provider?: string
+  model?: string
+  user?: string
   status?: string
   q?: string
   range: string
@@ -233,5 +235,48 @@ export const keysQueryOptions = () =>
     queryKey: ['keys'],
     queryFn: api.keys,
     staleTime: 30_000,
+    retry: false,
+  })
+
+export const adminPricingQueryOptions = () =>
+  queryOptions({
+    queryKey: ['admin-pricing'],
+    queryFn: api.adminPricing,
+    staleTime: 30_000,
+    retry: false,
+  })
+
+export const auditQueryOptions = (limit = 100) =>
+  queryOptions({
+    queryKey: ['admin-audit', limit],
+    queryFn: () => api.audit(limit),
+    staleTime: 30_000,
+    retry: false,
+  })
+
+export type UsageGroupBy = 'day' | 'hour' | 'provider' | 'model' | 'user' | 'endpoint'
+
+export const usageGroupedQueryOptions = (groupBy: UsageGroupBy, range: UsageRange | 'all') =>
+  queryOptions({
+    queryKey: ['usage-grouped', groupBy, range],
+    queryFn: () =>
+      api.usage({ start: usageRangeStart(range), group_by: groupBy }),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+  })
+
+/** Start of the current UTC month — the same window tenant budget
+ * enforcement (`limits()` in the Go server) measures against. */
+export function monthToDateStart(now: Date = new Date()): string {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
+}
+
+/** Month-to-date usage grouped by tenant user (`key:<name>` attribution). */
+export const usageByUserMonthQueryOptions = () =>
+  queryOptions({
+    queryKey: ['usage-by-user-month'],
+    queryFn: () => api.usage({ start: monthToDateStart(), group_by: 'user' }),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
     retry: false,
   })

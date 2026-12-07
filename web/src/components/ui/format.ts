@@ -87,6 +87,21 @@ const secondsFmt = new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 1,
 });
 
+/** Uptime dari detik mentah: "3 hari 4 jam", "2 jam 15 menit", "45 detik". */
+export function fmtUptime(seconds: number | undefined | null): string {
+  if (seconds === undefined || seconds === null || Number.isNaN(seconds) || seconds < 0)
+    return "—";
+  const total = Math.floor(seconds);
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (days > 0) return `${fmtNum(days)} hari ${fmtNum(hours)} jam`;
+  if (hours > 0) return `${fmtNum(hours)} jam ${fmtNum(minutes)} menit`;
+  if (minutes > 0) return `${fmtNum(minutes)} menit ${fmtNum(secs)} detik`;
+  return `${fmtNum(secs)} detik`;
+}
+
 /** Durasi: detik untuk >= 1 dtk (4,3 s), milidetik untuk di bawahnya (774 ms). */
 export function fmtDuration(ms: number | undefined | null): string {
   if (ms === undefined || ms === null || Number.isNaN(ms)) return "—";

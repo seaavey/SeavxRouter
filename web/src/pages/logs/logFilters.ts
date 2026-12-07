@@ -9,6 +9,8 @@ export type LogRangeFilter = "all" | "1h" | "24h" | "7d";
 export interface LogsSearch {
   q?: string;
   provider?: string;
+  model?: string;
+  user?: string;
   status?: LogStatusFilter;
   range?: LogRangeFilter;
 }
@@ -38,6 +40,12 @@ export function parseLogsSearch(
     search.provider !== "all"
   ) {
     out.provider = search.provider;
+  }
+  if (typeof search.model === "string" && search.model !== "") {
+    out.model = search.model;
+  }
+  if (typeof search.user === "string" && search.user !== "") {
+    out.user = search.user;
   }
   if (STATUS_FILTERS.includes(search.status as LogStatusFilter)) {
     const status = search.status as LogStatusFilter;

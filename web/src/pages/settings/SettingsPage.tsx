@@ -1,50 +1,76 @@
 import { useQuery } from "@tanstack/react-query";
-import { normalizeList } from "@/lib/api";
-import {
-  adminModelsQueryOptions,
-  adminStatusQueryOptions,
-  keysQueryOptions,
-} from "@/lib/queries";
+import { adminStatusQueryOptions } from "@/lib/queries";
 import { PageHeader } from "@/components/ui";
 import ServerStatusCard from "./ServerStatusCard";
-import ModelVisibilityCard from "./ModelVisibilityCard";
-import TenantKeysCard from "./TenantKeysCard";
+import SecuritySessionCard from "./SecuritySessionCard";
+import ConfigCard from "./ConfigCard";
+import CompressionCard from "./CompressionCard";
+import StorageCard from "./StorageCard";
+import SetupChecklistCard from "./SetupChecklistCard";
+import QuickstartCard from "./QuickstartCard";
 
+/**
+ * Settings is the system page: server runtime info and security/session
+ * up top, then effective configuration, setup checklist, live compression
+ * controls, storage/retention, and API quickstart snippets. Model
+ * management lives on the provider detail/models pages and tenant keys on
+ * /keys, so neither is duplicated here.
+ */
 export default function SettingsPage() {
   const statusQ = useQuery(adminStatusQueryOptions());
-  const modelsQ = useQuery(adminModelsQueryOptions());
-  const keysQ = useQuery(keysQueryOptions());
-
-  const adminModels = modelsQ.data ? normalizeList(modelsQ.data) : [];
-  const keys = keysQ.data ? normalizeList(keysQ.data) : [];
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Settings"
-        description="Status server, visibilitas model, dan API key tenant."
+        description="Status server dan keamanan sesi admin."
       />
+      <div className="grid items-start gap-4 lg:grid-cols-5">
+        <div className="lg:col-span-3">
+          <ServerStatusCard
+            status={statusQ.data}
+            pending={statusQ.isPending}
+            error={statusQ.isError ? statusQ.error : undefined}
+            onRetry={() => statusQ.refetch()}
+          />
+        </div>
+        <div className="lg:col-span-2">
+          <SecuritySessionCard
+            status={statusQ.data}
+            pending={statusQ.isPending}
+          />
+        </div>
+      </div>
 
-      <ServerStatusCard
-        status={statusQ.data}
-        pending={statusQ.isPending}
-        error={statusQ.isError ? statusQ.error : undefined}
-        onRetry={() => statusQ.refetch()}
-      />
+      <div className="grid items-start gap-4 lg:grid-cols-5">
+        <div className="lg:col-span-3">
+          <ConfigCard
+            status={statusQ.data}
+            pending={statusQ.isPending}
+            error={statusQ.isError ? statusQ.error : undefined}
+            onRetry={() => statusQ.refetch()}
+          />
+        </div>
+        <div className="lg:col-span-2">
+          <SetupChecklistCard status={statusQ.data} pending={statusQ.isPending} />
+        </div>
+      </div>
 
-      <ModelVisibilityCard
-        models={adminModels}
-        pending={modelsQ.isPending}
-        error={modelsQ.isError ? modelsQ.error : undefined}
-        onRetry={() => modelsQ.refetch()}
-      />
+      <div className="grid items-start gap-4 lg:grid-cols-5">
+        <div className="lg:col-span-3">
+          <CompressionCard />
+        </div>
+        <div className="lg:col-span-2">
+          <StorageCard
+            status={statusQ.data}
+            pending={statusQ.isPending}
+            error={statusQ.isError ? statusQ.error : undefined}
+            onRetry={() => statusQ.refetch()}
+          />
+        </div>
+      </div>
 
-      <TenantKeysCard
-        keys={keys}
-        pending={keysQ.isPending}
-        error={keysQ.isError ? keysQ.error : undefined}
-        onRetry={() => keysQ.refetch()}
-      />
+      <QuickstartCard status={statusQ.data} />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"log/slog"
 	"math"
 	"net/http"
@@ -43,6 +44,52 @@ func (s *Server) applyCompression(cr *backend.ChatRequest, endpoint string) {
 			slog.Warn("compression record failed", "endpoint", endpoint, "err", err)
 		}
 	}
+}
+
+// handleAdminCompression updates compression options live. Omitted fields
+// keep their current values; the response is the same snapshot shape as
+// GET /v1/compression.
+func (s *Server) handleAdminCompression(w http.ResponseWriter, r *http.Request) {
+	if s.compressor == nil {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "compression is not configured on this server", "server_error", "compression_unavailable"})
+		return
+	}
+	var req struct {
+		Enabled    *bool    `json:"enabled"`
+		MinBytes   *int     `json:"min_bytes"`
+		MinSavings *float64 `json:"min_savings"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_json"})
+		return
+	}
+	if req.Enabled == nil && req.MinBytes == nil && req.MinSavings == nil {
+		writeError(w, &apiError{http.StatusBadRequest, "nothing to update: provide enabled, min_bytes or min_savings", "invalid_request_error", "invalid_request"})
+		return
+	}
+	if req.MinBytes != nil && *req.MinBytes <= 0 {
+		writeError(w, &apiError{http.StatusBadRequest, "min_bytes must be positive", "invalid_request_error", "invalid_min_bytes"})
+		return
+	}
+	if req.MinSavings != nil && (*req.MinSavings <= 0 || *req.MinSavings >= 1) {
+		writeError(w, &apiError{http.StatusBadRequest, "min_savings must be between 0 and 1", "invalid_request_error", "invalid_min_savings"})
+		return
+	}
+	// Serialize with the other admin writes behind adminMu for consistency;
+	// the engine setters themselves are internally synchronized.
+	s.adminMu.Lock()
+	if req.Enabled != nil {
+		s.compressor.SetEnabled(*req.Enabled)
+	}
+	if req.MinBytes != nil {
+		s.compressor.SetMinBytes(*req.MinBytes)
+	}
+	if req.MinSavings != nil {
+		s.compressor.SetMinSavings(*req.MinSavings)
+	}
+	s.adminMu.Unlock()
+	s.audit("compression.update", "compression", "")
+	s.handleCompression(w, r)
 }
 
 func (s *Server) handleCompression(w http.ResponseWriter, r *http.Request) {

@@ -11,6 +11,11 @@ import ProviderDetailPage from './pages/provider-detail/ProviderDetailPage'
 import ComboPage from './pages/combo/ComboPage'
 import LogsPage from './pages/logs/LogsPage'
 import SettingsPage from './pages/settings/SettingsPage'
+import KeysPage from './pages/keys/KeysPage'
+import ModelsPage from './pages/models/ModelsPage'
+import PlaygroundPage from './pages/playground/PlaygroundPage'
+import UsagePage from './pages/usage/UsagePage'
+import AuditPage from './pages/audit/AuditPage'
 import { probeQueryOptions, type UsageRange } from './lib/queries'
 import type { ApiError } from './lib/api'
 import { parseLogsSearch, type LogsSearch } from './pages/logs/logFilters'
@@ -102,6 +107,37 @@ export const settingsRoute = createRoute({
   path: '/settings',
   component: SettingsPage,
 })
+// Tenant keys dikelola di halaman tersendiri (/admin/keys), bukan section
+// di Settings — halaman ini hanya daftar/edit/revoke key tenant.
+export const keysRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/keys',
+  component: KeysPage,
+})
+export const modelsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/models',
+  component: ModelsPage,
+})
+// ?model= lets the Models page deep-link into a prefilled Playground test.
+export const playgroundRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/playground',
+  validateSearch: (search: Record<string, unknown>): { model?: string } => ({
+    model: typeof search.model === 'string' && search.model !== '' ? search.model : undefined,
+  }),
+  component: PlaygroundPage,
+})
+export const usageRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/usage',
+  component: UsagePage,
+})
+export const auditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/audit',
+  component: AuditPage,
+})
 
 export const routeTree = rootRoute.addChildren([
   indexRoute,
@@ -111,16 +147,29 @@ export const routeTree = rootRoute.addChildren([
   logsRoute,
   logDetailRoute,
   settingsRoute,
+  keysRoute,
+  modelsRoute,
+  playgroundRoute,
+  usageRoute,
+  auditRoute,
 ])
 
-export const router = createRouter({
-  routeTree,
-  // Panel disajikan di /admin/ (lihat internal/webui + server.go), jadi
-  // semua rute hidup di bawah basepath itu. Tanpa basepath, pemuatan
-  // langsung /admin/* jatuh ke NotFound karena pathname tidak cocok '/'.
-  basepath: '/admin',
-  defaultNotFoundComponent: NotFound,
-})
+// Factory so tests can mount a fresh router per case instead of sharing
+// the singleton: a second load() on a reused router never resolves when
+// the previous mount was unmounted (Vitest hides this via per-file module
+// isolation; Bun's single-process runner does not).
+export function createAppRouter() {
+  return createRouter({
+    routeTree,
+    // Panel disajikan di /admin/ (lihat internal/webui + server.go), jadi
+    // semua rute hidup di bawah basepath itu. Tanpa basepath, pemuatan
+    // langsung /admin/* jatuh ke NotFound karena pathname tidak cocok '/'.
+    basepath: '/admin',
+    defaultNotFoundComponent: NotFound,
+  })
+}
+
+export const router = createAppRouter()
 
 declare module '@tanstack/react-router' {
   interface Register {

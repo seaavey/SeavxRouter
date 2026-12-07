@@ -40,6 +40,10 @@ type MultiBackend struct {
 	CustomModels *CustomModels
 	// breaker skips combo members that recently failed with transient errors.
 	breaker comboBreaker
+	// comboStats counts per-member combo outcomes since process start
+	// (see combostats.go).
+	comboStatsMu sync.Mutex
+	comboStats   map[string]*ComboMemberStats
 }
 
 // comboMembers returns the ordered models of a combo/<name> ID.
@@ -639,11 +643,12 @@ func (m *MultiBackend) Complete(ctx context.Context, model, prompt string) (*bac
 		b, id, _, err := m.resolveNamed(ctx, member)
 		if err != nil {
 			slog.Warn("combo member unavailable", "combo", model, "model", member, "err", err)
+			m.recordComboOutcome(model, member, err, false)
 			attempts = append(attempts, ComboAttempt{Model: member, Err: err})
 			continue
 		}
 		result, err := b.Complete(ctx, id, prompt)
-		m.noteComboResult(member, err)
+		m.noteComboResult(model, member, err)
 		if err == nil {
 			return result, nil
 		}
@@ -673,6 +678,7 @@ func (m *MultiBackend) Stream(ctx context.Context, model, prompt string, onDelta
 		b, id, _, err := m.resolveNamed(ctx, member)
 		if err != nil {
 			slog.Warn("combo member unavailable", "combo", model, "model", member, "err", err)
+			m.recordComboOutcome(model, member, err, false)
 			attempts = append(attempts, ComboAttempt{Model: member, Err: err})
 			continue
 		}
@@ -684,7 +690,7 @@ func (m *MultiBackend) Stream(ctx context.Context, model, prompt string, onDelta
 			}
 		}
 		result, err := b.Stream(ctx, id, prompt, tracked)
-		m.noteComboResult(member, err)
+		m.noteComboResult(model, member, err)
 		if err == nil {
 			return result, nil
 		}
@@ -773,6 +779,7 @@ func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []st
 		}
 		if err != nil {
 			slog.Warn("combo member unavailable", "combo", combo, "model", member, "err", err)
+			m.recordComboOutcome(combo, member, err, false)
 			attempts = append(attempts, ComboAttempt{Model: member, Err: err})
 			continue
 		}
@@ -788,7 +795,7 @@ func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []st
 		r := *req
 		r.Model = id
 		result, err := b.Chat(ctx, &r, tracked)
-		m.noteComboResult(member, err)
+		m.noteComboResult(combo, member, err)
 		if err == nil {
 			result.Model, result.Provider = id, provider
 			return result, nil

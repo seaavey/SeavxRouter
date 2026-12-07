@@ -16,7 +16,8 @@ import {
 } from "@dnd-kit/sortable";
 import { ChevronRight, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import cn from "@/lib/cn";
-import { Button } from "@/components/ui";
+import { Button, fmtNum } from "@/components/ui";
+import type { ComboMemberStats } from "@/lib/api";
 import SortableMemberRow from "./SortableMemberRow";
 
 // Member models may repeat, so the sortable id embeds the position to
@@ -34,6 +35,7 @@ function memberId(index: number, model: string): string {
 export default function ComboRow({
   name,
   order,
+  stats,
   dirty,
   saving,
   expanded,
@@ -47,6 +49,8 @@ export default function ComboRow({
 }: {
   name: string;
   order: string[];
+  /** Outcome counters since server start; may be empty on older servers. */
+  stats?: ComboMemberStats[];
   dirty: boolean;
   saving: boolean;
   expanded: boolean;
@@ -119,6 +123,11 @@ export default function ComboRow({
               urutan belum disimpan
             </span>
           )}
+          {(stats?.reduce((sum, s) => sum + s.failures, 0) ?? 0) > 0 && (
+            <span className="shrink-0 text-[11px] text-warning tabular-nums">
+              {fmtNum(stats?.reduce((sum, s) => sum + s.failures, 0))} gagal
+            </span>
+          )}
           <span
             className="hidden min-w-0 flex-1 truncate font-mono text-[11.5px] text-faint lg:block"
             title={order.join(" → ")}
@@ -183,6 +192,33 @@ export default function ComboRow({
                 </ol>
               </SortableContext>
             </DndContext>
+          )}
+
+          {stats && stats.length > 0 && (
+            <div className="mt-2">
+              <p className="mb-1 text-[11px] text-faint">
+                Statistik sejak server berjalan
+              </p>
+              <ul className="space-y-1">
+                {stats.map((s) => (
+                  <li
+                    key={s.member}
+                    className="flex flex-wrap items-baseline gap-x-2 text-[11.5px] text-muted"
+                  >
+                    <span className="font-mono">{s.member}</span>
+                    <span className="tabular-nums">
+                      {fmtNum(s.successes)} sukses · {fmtNum(s.failures)} gagal
+                      {s.skipped > 0 && ` · ${fmtNum(s.skipped)} dilewati (cooldown)`}
+                    </span>
+                    {s.last_error && s.failures > 0 && (
+                      <span className="max-w-full truncate text-danger" title={s.last_error}>
+                        {s.last_error}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           {dirty && (

@@ -10,6 +10,8 @@ import type {
 interface LogsFiltersProps {
   q: string;
   providerFilter: string;
+  modelFilter: string;
+  userFilter: string;
   statusFilter: LogStatusFilter;
   rangeFilter: LogRangeFilter;
   providers: string[];
@@ -22,6 +24,8 @@ interface LogsFiltersProps {
 export default function LogsFilters({
   q,
   providerFilter,
+  modelFilter,
+  userFilter,
   statusFilter,
   rangeFilter,
   providers,
@@ -56,9 +60,45 @@ export default function LogsFilters({
     }, 300);
   };
 
+  // Model/user are exact-match filters (server-side), debounced like q so
+  // typing does not refetch the table on every keystroke.
+  const [draftModel, setDraftModel] = useState(modelFilter);
+  const [draftUser, setDraftUser] = useState(userFilter);
+  const modelTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const userTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => setDraftModel(modelFilter), [modelFilter]);
+  useEffect(() => setDraftUser(userFilter), [userFilter]);
+  useEffect(
+    () => () => {
+      if (modelTimerRef.current) clearTimeout(modelTimerRef.current);
+      if (userTimerRef.current) clearTimeout(userTimerRef.current);
+    },
+    [],
+  );
+
+  const handleModelChange = (value: string) => {
+    setDraftModel(value);
+    if (modelTimerRef.current) clearTimeout(modelTimerRef.current);
+    modelTimerRef.current = setTimeout(() => {
+      onFiltersChange({ model: value === "" ? undefined : value });
+    }, 300);
+  };
+
+  const handleUserChange = (value: string) => {
+    setDraftUser(value);
+    if (userTimerRef.current) clearTimeout(userTimerRef.current);
+    userTimerRef.current = setTimeout(() => {
+      onFiltersChange({ user: value === "" ? undefined : value });
+    }, 300);
+  };
+
   const handleReset = () => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (modelTimerRef.current) clearTimeout(modelTimerRef.current);
+    if (userTimerRef.current) clearTimeout(userTimerRef.current);
     setDraftQ("");
+    setDraftModel("");
+    setDraftUser("");
     onResetFilters();
   };
 
@@ -87,6 +127,20 @@ export default function LogsFilters({
           </option>
         ))}
       </Select>
+      <SearchInput
+        value={draftModel}
+        onChange={handleModelChange}
+        placeholder="Model persis…"
+        ariaLabel="Filter model"
+        className="w-44 max-w-full"
+      />
+      <SearchInput
+        value={draftUser}
+        onChange={handleUserChange}
+        placeholder="User (key:acme)…"
+        ariaLabel="Filter user"
+        className="w-44 max-w-full"
+      />
       <Select
         value={statusFilter}
         onChange={(e) =>

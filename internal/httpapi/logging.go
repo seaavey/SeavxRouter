@@ -434,6 +434,7 @@ type LogHistoryFilter struct {
 	End      *time.Time
 	Provider string
 	Model    string
+	User     string
 	// Status is a bucket filter: "2xx", "4xx", or "5xx" ("" means all).
 	Status string
 	// Query matches id/provider/model/account/user/endpoint substrings.
@@ -465,6 +466,10 @@ func logHistoryWhere(f LogHistoryFilter) (string, []any) {
 	if f.Model != "" {
 		conds = append(conds, "model = ?")
 		args = append(args, f.Model)
+	}
+	if f.User != "" {
+		conds = append(conds, "user = ?")
+		args = append(args, f.User)
 	}
 	switch f.Status {
 	case "2xx":
@@ -1016,6 +1021,7 @@ func parseLogHistoryFilter(r *http.Request) (LogHistoryFilter, *apiError) {
 	f := LogHistoryFilter{
 		Provider: q.Get("provider"),
 		Model:    q.Get("model"),
+		User:     q.Get("user"),
 		Status:   q.Get("status"),
 		Query:    q.Get("q"),
 	}

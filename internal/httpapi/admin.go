@@ -49,6 +49,11 @@ type providerLister interface {
 	Providers() []multi.ProviderEntry
 }
 
+// comboStatsReporter exposes per-member combo outcome counters.
+type comboStatsReporter interface {
+	ComboStats() []multi.ComboMemberStats
+}
+
 // customModelAdder is the subset of multi.MultiBackend the admin model
 // handler needs to register operator-defined custom models.
 type customModelAdder interface {
@@ -85,6 +90,22 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	if s.combos != nil {
 		combos = len(s.combos.Names())
 	}
+	authFile := s.authFile
+	if authFile == "" && s.authStore != nil {
+		authFile = s.authStore.Path
+	}
+	combosPath := ""
+	if s.combos != nil {
+		combosPath = s.combos.Path()
+	}
+	hiddenPath := ""
+	if s.hidden != nil {
+		hiddenPath = s.hidden.Path()
+	}
+	pricingSource := ""
+	if p := s.pricing.Load(); p != nil {
+		pricingSource = p.Source()
+	}
 	resp := map[string]any{
 		"object":         "admin_status",
 		"version":        Version,
@@ -93,10 +114,27 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		"listen_addr":    s.listenAddr,
 		"usage_db":       s.usage != nil,
 		"keys_db":        s.keys != nil,
+		"auth_enabled":   s.apiKey != "",
 		"providers":      providers,
 		"accounts":       accounts,
 		"models":         models,
 		"combos":         combos,
+		"config": map[string]any{
+			"listen_addr":        s.listenAddr,
+			"default_model":      s.defaultModel,
+			"auth_file":          authFile,
+			"combos_file":        combosPath,
+			"hidden_models_file": hiddenPath,
+			"pricing_file":       s.pricingFile,
+			"pricing_source":     pricingSource,
+		},
+		"storage": map[string]any{
+			"usage_db_path":  s.usageDBPath,
+			"usage_db_bytes": fileSizeOrZero(s.usageDBPath),
+			"keys_db_path":   s.keysDBPath,
+			"keys_db_bytes":  fileSizeOrZero(s.keysDBPath),
+			"log_retention":  logRetention,
+		},
 	}
 	if modelsErr != "" {
 		resp["models_error"] = modelsErr
@@ -195,9 +233,10 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 }
 
 type adminCombo struct {
-	Name   string   `json:"name"`
-	ID     string   `json:"id"`
-	Models []string `json:"models"`
+	Name   string                   `json:"name"`
+	ID     string                   `json:"id"`
+	Models []string                 `json:"models"`
+	Stats  []multi.ComboMemberStats `json:"stats,omitempty"`
 }
 
 func comboID(name string) string { return multi.ComboPrefix + name }
@@ -208,9 +247,15 @@ func (s *Server) handleAdminCombos(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &apiError{status, errMsg, "server_error", "combos_unavailable"})
 		return
 	}
+	statsByCombo := map[string][]multi.ComboMemberStats{}
+	if reporter, ok := s.backend.(comboStatsReporter); ok {
+		for _, st := range reporter.ComboStats() {
+			statsByCombo[st.Combo] = append(statsByCombo[st.Combo], st)
+		}
+	}
 	data := make([]adminCombo, 0, len(entries))
 	for _, name := range s.combos.Names() {
-		data = append(data, adminCombo{Name: name, ID: comboID(name), Models: entries[name]})
+		data = append(data, adminCombo{Name: name, ID: comboID(name), Models: entries[name], Stats: statsByCombo[name]})
 	}
 	writeJSON(w, map[string]any{
 		"object": "admin_combos",
@@ -270,6 +315,7 @@ func (s *Server) handleAdminCreateCombo(w http.ResponseWriter, r *http.Request) 
 	// Force the reload: the mtime check alone can miss a save that lands
 	// in the same mtime tick as the previous write.
 	s.combos.Reload()
+	s.audit("combo.create", name, strings.Join(members, ","))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	if existed {
@@ -377,6 +423,7 @@ func (s *Server) handleAdminUpdateCombo(w http.ResponseWriter, r *http.Request) 
 	// Force the reload: the mtime check alone can miss a save that lands
 	// in the same mtime tick as the previous write.
 	s.combos.Reload()
+	s.audit("combo.update", name, strings.Join(members, ","))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -414,6 +461,7 @@ func (s *Server) handleAdminDeleteCombo(w http.ResponseWriter, r *http.Request) 
 	// Force the reload: the mtime check alone can miss a save that lands
 	// in the same mtime tick as the previous write.
 	s.combos.Reload()
+	s.audit("combo.delete", name, "")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -590,6 +638,7 @@ func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) 
 			writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save hidden models: %v", err), "server_error", "hidden_models_save_failed"})
 			return
 		}
+		s.audit("model."+action, id, "")
 		s.writeAdminModel(w, id)
 	case "add":
 		s.handleAdminAddCustomModel(w, r, req.ID)
@@ -652,6 +701,9 @@ func (s *Server) handleAdminAddCustomModel(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	if !registered {
+		s.audit("model.add_custom", id, "")
+	}
 	writeJSON(w, map[string]any{
 		"object": "admin_model",
 		"id":     id,
@@ -685,6 +737,93 @@ func (s *Server) saveHiddenModels(ids []string) error {
 	// in the same mtime tick as the previous write.
 	s.hidden.reload()
 	return nil
+}
+
+// fileSizeOrZero reports a file's size, or 0 when it cannot be stat'ed.
+func fileSizeOrZero(path string) int64 {
+	if path == "" {
+		return 0
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+func (s *Server) handleAdminPricing(w http.ResponseWriter, r *http.Request) {
+	p := s.pricing.Load()
+	writeJSON(w, map[string]any{
+		"object":       "admin_pricing",
+		"source":       p.Source(),
+		"pricing_file": s.pricingFile,
+		"data":         p.Entries(),
+	})
+}
+
+// handleAdminSetPricing installs one live price override. When a pricing
+// file is configured the override is also persisted there (merged over the
+// file's current entries); otherwise it applies only until restart and the
+// response says so via "persisted":false.
+func (s *Server) handleAdminSetPricing(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Key    string  `json:"key"`
+		Input  float64 `json:"input"`
+		Output float64 `json:"output"`
+		Cached float64 `json:"cached"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_json"})
+		return
+	}
+	key := normalizePriceKey(req.Key)
+	if key == "" {
+		writeError(w, &apiError{http.StatusBadRequest, "pricing key is required", "invalid_request_error", "invalid_pricing_key"})
+		return
+	}
+	price := Price{Input: req.Input, Output: req.Output, Cached: req.Cached}
+	if price.Input < 0 || price.Output < 0 || price.Cached < 0 {
+		writeError(w, &apiError{http.StatusBadRequest, "prices must be non-negative", "invalid_request_error", "invalid_price"})
+		return
+	}
+	persisted := false
+	if s.pricingFile != "" {
+		if err := persistPricingOverride(s.pricingFile, key, price); err != nil {
+			writeError(w, &apiError{http.StatusInternalServerError, "cannot save pricing file: " + err.Error(), "server_error", "pricing_save_failed"})
+			return
+		}
+		persisted = true
+	}
+	s.pricing.Load().Set(key, price)
+	s.audit("pricing.set", key, "")
+	writeJSON(w, map[string]any{
+		"object":    "admin_price",
+		"key":       key,
+		"input":     price.Input,
+		"output":    price.Output,
+		"cached":    price.Cached,
+		"persisted": persisted,
+	})
+}
+
+// persistPricingOverride merges one entry into the pricing JSON file,
+// creating it when missing. Only overrides live in the file; catalog and
+// default prices stay in memory.
+func persistPricingOverride(path, key string, price Price) error {
+	entries := map[string]Price{}
+	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
+		if err := json.Unmarshal(data, &entries); err != nil {
+			return err
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	entries[key] = price
+	data, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, append(data, '\n'), 0o600)
 }
 
 // writeFileAtomic replaces path with data via a temp file in the same

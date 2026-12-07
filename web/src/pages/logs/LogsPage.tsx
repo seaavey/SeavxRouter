@@ -16,7 +16,11 @@ import {
   type LogHistoryQueryParams,
   type LogStatsParams,
 } from "@/lib/queries";
+import { Download } from "lucide-react";
 import { Button, EmptyState, ErrorBox, PageHeader } from "@/components/ui";
+import { api } from "@/lib/api";
+import { downloadCsv } from "@/lib/csv";
+import useSonner from "@/hooks/useSonner";
 import TableSkeleton from "@/components/skeletons/shared/TableSkeleton";
 import createLogColumns from "./LogsColumns";
 import LogsChart from "./LogsChart";
@@ -44,6 +48,8 @@ export default function LogsPage() {
 
   const q = search.q ?? "";
   const providerFilter = search.provider ?? "all";
+  const modelFilter = search.model ?? "";
+  const userFilter = search.user ?? "";
   const statusFilter = search.status ?? "all";
   const rangeFilter = search.range ?? "all";
 
@@ -75,6 +81,8 @@ export default function LogsPage() {
     updateFilters({
       q: undefined,
       provider: undefined,
+      model: undefined,
+      user: undefined,
       status: undefined,
       range: undefined,
     });
@@ -83,6 +91,8 @@ export default function LogsPage() {
   const hasFilters =
     q !== "" ||
     providerFilter !== "all" ||
+    modelFilter !== "" ||
+    userFilter !== "" ||
     statusFilter !== "all" ||
     rangeFilter !== "all";
 
@@ -96,6 +106,8 @@ export default function LogsPage() {
       limit: pagination.pageSize,
       offset: pagination.pageIndex * pagination.pageSize,
       provider: providerFilter !== "all" ? providerFilter : undefined,
+      model: modelFilter === "" ? undefined : modelFilter,
+      user: userFilter === "" ? undefined : userFilter,
       status: statusFilter !== "all" ? statusFilter : undefined,
       q: q === "" ? undefined : q,
       start:
@@ -104,7 +116,7 @@ export default function LogsPage() {
           : undefined,
       sort: sort ? `${sort.id}:${sort.desc ? "desc" : "asc"}` : undefined,
     };
-  }, [pagination, providerFilter, statusFilter, q, rangeFilter, sorting]);
+  }, [pagination, providerFilter, modelFilter, userFilter, statusFilter, q, rangeFilter, sorting]);
 
   const historyQ = useQuery({
     ...logHistoryQueryOptions(historyParams),
@@ -118,11 +130,13 @@ export default function LogsPage() {
   const bucketsParams = useMemo<LogBucketsQueryParams>(
     () => ({
       provider: providerFilter !== "all" ? providerFilter : undefined,
+      model: modelFilter === "" ? undefined : modelFilter,
+      user: userFilter === "" ? undefined : userFilter,
       status: statusFilter !== "all" ? statusFilter : undefined,
       q: q === "" ? undefined : q,
       range: rangeFilter,
     }),
-    [providerFilter, statusFilter, q, rangeFilter],
+    [providerFilter, modelFilter, userFilter, statusFilter, q, rangeFilter],
   );
   const bucketsQ = useQuery(logBucketsQueryOptions(bucketsParams));
   const buckets = bucketsQ.data?.data ?? [];
@@ -174,11 +188,45 @@ export default function LogsPage() {
     void navigate({ to: "/logs", search, replace: true });
   }, [navigate, search]);
 
+  const { toast } = useSonner();
+  const [exporting, setExporting] = useState(false);
+  // Export respects the active filters, capped at the server page size
+  // (100 rows); the filename says so when the result was truncated.
+  const exportCsv = useCallback(async () => {
+    setExporting(true);
+    try {
+      const res = await api.logHistory({ ...historyParams, limit: 100, offset: 0 });
+      const entries = res.data ?? [];
+      downloadCsv(
+        entries.length >= 100 ? "seavxrouter-logs-100.csv" : "seavxrouter-logs.csv",
+        [
+          ["timestamp", "provider", "model", "user", "account", "endpoint", "status", "duration_ms", "total_tokens", "request_bytes", "response_bytes", "id"],
+          ...entries.map((e) => [
+            e.timestamp, e.provider, e.model, e.user, e.account, e.endpoint,
+            e.status, e.duration_ms, e.usage?.total_tokens ?? 0,
+            e.request_bytes ?? "", e.response_bytes ?? "", e.id ?? "",
+          ]),
+        ],
+      );
+      toast.success(`${entries.length} baris log diekspor ke CSV.`);
+    } catch (e) {
+      toast.error(`Gagal mengekspor log: ${(e as Error).message}`);
+    } finally {
+      setExporting(false);
+    }
+  }, [historyParams, toast]);
+
   return (
     <div className="space-y-4">
       <PageHeader
         title="Logs"
         description="Seluruh riwayat request di ledger server. Klik baris untuk detail bila body masih tersedia."
+        actions={
+          <Button variant="ghost" onClick={() => void exportCsv()} disabled={exporting || total === 0}>
+            <Download size={14} aria-hidden="true" />
+            {exporting ? "Mengekspor…" : "Export CSV"}
+          </Button>
+        }
       />
 
       <div className="overflow-hidden rounded-xl border border-border bg-surface">
@@ -191,6 +239,8 @@ export default function LogsPage() {
         <LogsFilters
           q={q}
           providerFilter={providerFilter}
+          modelFilter={modelFilter}
+          userFilter={userFilter}
           statusFilter={statusFilter}
           rangeFilter={rangeFilter}
           providers={providers}

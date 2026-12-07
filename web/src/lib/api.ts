@@ -255,6 +255,7 @@ export interface LogHistoryParams {
   offset?: number
   provider?: string
   model?: string
+  user?: string
   status?: string
   q?: string
   start?: string
@@ -278,6 +279,24 @@ export interface LogStatsResponse {
 }
 
 // --- Endpoint admin BARU (kontrak dengan backend-engineer) -----------------
+export interface AdminConfig {
+  listen_addr?: string
+  default_model?: string
+  auth_file?: string
+  combos_file?: string
+  hidden_models_file?: string
+  pricing_file?: string
+  pricing_source?: string
+}
+
+export interface AdminStorage {
+  usage_db_path?: string
+  usage_db_bytes?: number
+  keys_db_path?: string
+  keys_db_bytes?: number
+  log_retention?: number
+}
+
 export interface AdminStatus {
   version?: string
   commit?: string
@@ -287,10 +306,15 @@ export interface AdminStatus {
   listen_addr?: string
   usage_db?: boolean
   keys_db?: boolean
+  /** True bila server berjalan dengan master API key (-api-key). */
+  auth_enabled?: boolean
+  models_error?: string
   providers?: number
   accounts?: number
   models?: number
   combos?: number
+  config?: AdminConfig
+  storage?: AdminStorage
   [k: string]: unknown
 }
 export interface AdminProviderAccount {
@@ -328,11 +352,47 @@ export interface AdminModel {
   owned_by?: string
   [k: string]: unknown
 }
+export interface ComboMemberStats {
+  combo: string
+  member: string
+  attempts: number
+  successes: number
+  failures: number
+  skipped: number
+  last_error?: string
+  last_at?: string
+}
+
 export interface AdminCombo {
   name: string
   id: string
   models: string[]
+  /** Per-member outcome counters since server start (when reported). */
+  stats?: ComboMemberStats[]
   [k: string]: unknown
+}
+
+export interface PricingEntry {
+  key: string
+  input: number
+  output: number
+  cached: number
+}
+
+export interface PricingResponse {
+  object: string
+  source?: string
+  pricing_file?: string
+  data: PricingEntry[]
+}
+
+export interface AuditEntry {
+  id: number
+  ts: string
+  actor: string
+  action: string
+  target: string
+  detail?: string
 }
 export type Combos = Record<string, string[]>
 
@@ -383,7 +443,7 @@ export const api = {
     const qs = q.toString()
     return apiFetch<LogsResponse>(`/v1/logging/history${qs ? `?${qs}` : ''}`)
   },
-  logBuckets: (params: { provider?: string; status?: string; q?: string; range?: string } = {}) => {
+  logBuckets: (params: { provider?: string; model?: string; user?: string; status?: string; q?: string; range?: string } = {}) => {
     const q = new URLSearchParams()
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== '') q.set(k, String(v))
@@ -398,6 +458,24 @@ export const api = {
       body: JSON.stringify(body),
     }),
   adminStatus: () => apiFetch<AdminStatus>('/v1/admin/status'),
+  adminPricing: () => apiFetch<PricingResponse>('/v1/admin/pricing'),
+  setPrice: (key: string, price: { input: number; output: number; cached: number }) =>
+    apiFetch<{ key: string; persisted: boolean }>('/v1/admin/pricing', {
+      method: 'POST',
+      body: JSON.stringify({ key, ...price }),
+    }),
+  updateCompression: (patch: { enabled?: boolean; min_bytes?: number; min_savings?: number }) =>
+    apiFetch<CompressionResponse>('/v1/admin/compression', {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    }),
+  audit: (limit = 100) =>
+    apiFetch<{ data: AuditEntry[] }>(`/v1/admin/audit?limit=${limit}`),
+  deleteProvider: (name: string) =>
+    apiFetch<{ name: string; removed_accounts: number; restart_required: boolean }>(
+      `/v1/admin/providers/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
   adminProviders: () =>
     apiFetch<{ data: AdminProvider[] } | AdminProvider[]>('/v1/admin/providers'),
   adminCombos: () => apiFetch<{ data: AdminCombo[] } | AdminCombo[]>('/v1/admin/combos'),
@@ -425,13 +503,35 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action: 'add', id }),
     }),
-  keys: () => apiFetch<{ data: TenantKey[] } | TenantKey[]>('/v1/keys'),
+  // GET /v1/keys membalas { keys: [...] } (bukan { data: [...] }).
+  keys: () => apiFetch<{ keys: TenantKey[] } | { data: TenantKey[] } | TenantKey[]>('/v1/keys'),
   createKey: (name: string, budget_usd = 0, limit_token = 0) =>
     apiFetch<CreatedTenantKey>('/v1/keys', {
       method: 'POST',
       body: JSON.stringify({ name, budget_usd, limit_token }),
     }),
+  updateKey: (id: number, patch: { budget_usd?: number; limit_token?: number }) =>
+    apiFetch<TenantKey>(`/v1/keys/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteKey: (id: number) => apiFetch<unknown>(`/v1/keys/${id}`, { method: 'DELETE' }),
+}
+
+/**
+ * Per-combo member stats from the same admin combos response, keyed by
+ * combo name. Shapes without stats yield an empty record.
+ */
+export function normalizeComboStats(
+  res: Combos | AdminCombo[] | { data: Combos | AdminCombo[] },
+): Record<string, ComboMemberStats[]> {
+  const data = res && typeof res === 'object' && 'data' in res ? res.data : res
+  if (!Array.isArray(data)) return {}
+  const out: Record<string, ComboMemberStats[]> = {}
+  for (const raw of data as unknown[]) {
+    const c = raw as Partial<AdminCombo> | null | undefined
+    if (c && typeof c.name === 'string' && Array.isArray(c.stats)) {
+      out[c.name] = c.stats
+    }
+  }
+  return out
 }
 
 export function normalizeList<T>(res: { data: T[] } | T[]): T[] {

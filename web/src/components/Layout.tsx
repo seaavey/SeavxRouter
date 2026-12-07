@@ -2,8 +2,13 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  Box,
+  ChartColumn,
+  FlaskConical,
+  KeyRound,
   Layers,
   LayoutDashboard,
+  ListChecks,
   LogOut,
   Menu,
   Moon,
@@ -35,20 +40,40 @@ const NAV_GROUPS: {
     label: 'Management',
     items: [
       { to: '/providers', label: 'Providers', icon: Server },
+      { to: '/models', label: 'Models', icon: Box },
       { to: '/combo', label: 'Combo', icon: Layers },
+      { to: '/playground', label: 'Playground', icon: FlaskConical },
     ],
   },
-  { label: 'Observability', items: [{ to: '/logs', label: 'Logs', icon: ScrollText }] },
-  { label: 'System', items: [{ to: '/settings', label: 'Settings', icon: Settings }] },
+  {
+    label: 'Observability',
+    items: [
+      { to: '/logs', label: 'Logs', icon: ScrollText },
+      { to: '/usage', label: 'Usage', icon: ChartColumn },
+    ],
+  },
+  {
+    label: 'System',
+    items: [
+      { to: '/keys', label: 'API Keys', icon: KeyRound },
+      { to: '/audit', label: 'Audit', icon: ListChecks },
+      { to: '/settings', label: 'Settings', icon: Settings },
+    ],
+  },
 ]
 
 const GITHUB_URL = 'https://github.com/seaavey/SeavxRouter'
 
 const PAGE_TITLES: { path: string; title: string }[] = [
   { path: '/providers', title: 'Providers' },
+  { path: '/models', title: 'Models' },
   { path: '/combo', title: 'Combo' },
+  { path: '/playground', title: 'Playground' },
   { path: '/logs', title: 'Logs' },
+  { path: '/usage', title: 'Usage' },
+  { path: '/audit', title: 'Audit' },
   { path: '/settings', title: 'Settings' },
+  { path: '/keys', title: 'API Keys' },
 ]
 
 export function Layout({ connectionError }: { connectionError: boolean }) {
