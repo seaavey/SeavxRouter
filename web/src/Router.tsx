@@ -4,7 +4,8 @@
 // dipakai agar build tetap satu langkah `bun run build` tanpa codegen.
 import { Link, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { Layout, LockScreen } from './components/Layout'
+import Layout from './components/Layout'
+import LockScreen from './components/LockScreen'
 import { Spinner } from './components/ui'
 import DashboardPage from './pages/dashboard/DashboardPage'
 import ProvidersPage from './pages/providers/ProvidersPage'
