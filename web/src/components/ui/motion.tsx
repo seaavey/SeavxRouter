@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import cn from "@/lib/cn";
 import { fmtNum } from "./format";
 
 // ---------------------------------------------------------------------------
@@ -91,7 +92,10 @@ export function GrowBar({
   }, [percent]);
   return (
     <div
-      className={`h-full rounded-[3px] transition-[width] duration-500 ease-out ${className}`}
+      className={cn(
+        "h-full rounded-[3px] transition-[width] duration-500 ease-out",
+        className,
+      )}
       style={{ width: `${width}%` }}
     />
   );

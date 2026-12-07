@@ -4,7 +4,7 @@
  * posisi dan tidak pernah mengubah isi daftar. Di luar batas, daftar asli
  * dikembalikan apa adanya.
  */
-export function moveMember(models: string[], index: number, delta: -1 | 1): string[] {
+export default function moveMember(models: string[], index: number, delta: -1 | 1): string[] {
   const target = index + delta
   if (index < 0 || index >= models.length || target < 0 || target >= models.length) {
     return models

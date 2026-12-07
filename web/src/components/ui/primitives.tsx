@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import cn from "@/lib/cn";
 
 // ---------------------------------------------------------------------------
 // Kerangka halaman
@@ -50,7 +51,10 @@ export function Card({
 }) {
   return (
     <section
-      className={`rounded-xl border border-border bg-surface ${className}`}
+      className={cn(
+        "rounded-xl border border-border bg-surface",
+        className,
+      )}
     >
       {(title || actions) && (
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
@@ -73,7 +77,7 @@ export function Card({
           {actions}
         </header>
       )}
-      <div className={`px-4 py-4 ${bodyClassName}`}>{children}</div>
+      <div className={cn("px-4 py-4", bodyClassName)}>{children}</div>
     </section>
   );
 }
@@ -131,7 +135,7 @@ export function StatusDot({ tone = "neutral" }: { tone?: Tone }) {
   return (
     <span
       aria-hidden="true"
-      className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT_TONES[tone]}`}
+      className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT_TONES[tone])}
     />
   );
 }
@@ -148,9 +152,11 @@ export function Badge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
-        mono ? "font-mono" : ""
-      } ${BADGE_TONES[tone]}`}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
+        mono && "font-mono",
+        BADGE_TONES[tone],
+      )}
     >
       {children}
     </span>

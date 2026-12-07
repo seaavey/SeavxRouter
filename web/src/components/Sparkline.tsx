@@ -8,7 +8,7 @@ import { useId, useMemo } from 'react'
  * SVG murni, tanpa library: cukup 120x36 px, mengikuti warna teks induk
  * lewat `currentColor` sehingga aman di light maupun dark.
  */
-export function Sparkline({
+export default function Sparkline({
   points,
   tone = 'accent',
   width = 120,

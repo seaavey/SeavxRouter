@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import cn from "@/lib/cn";
 
 // ---------------------------------------------------------------------------
 // Skeleton
@@ -16,7 +17,7 @@ export function Skeleton({
     <span
       aria-hidden="true"
       style={style}
-      className={`block animate-pulse rounded bg-surface-2 ${className}`}
+      className={cn("block animate-pulse rounded bg-surface-2", className)}
     />
   );
 }
@@ -40,7 +41,10 @@ export function KeyValueSkeleton({
 }) {
   return (
     <dl
-      className={`grid gap-x-4 gap-y-3 ${cols === 3 ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-2"}`}
+      className={cn(
+        "grid gap-x-4 gap-y-3",
+        cols === 3 ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-2",
+      )}
       role="status"
     >
       <span className="sr-only">Memuat…</span>

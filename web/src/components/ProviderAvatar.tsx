@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { providerIcon } from '../lib/providerIcons'
+import { providerIcon } from '@/lib/providerIcons'
 
 const SIZES = {
   sm: 'h-7 w-7 rounded-[7px]',
@@ -18,7 +18,7 @@ const IMG_SIZES = {
  * di-proxy backend untuk provider custom. Bila gambar gagal dimuat, komponen
  * mengembalikan null — tidak ada placeholder.
  */
-export function ProviderAvatar({
+export default function ProviderAvatar({
   name,
   baseUrl,
   size = 'md',

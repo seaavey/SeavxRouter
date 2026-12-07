@@ -1,13 +1,13 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import type { ModelItem } from '../lib/api'
+import type { ModelItem } from '@/lib/api'
 
 /**
  * Pemilih model berbentuk chip. Model terpilih tampil sebagai chip yang bisa
  * dihapus; ketikan dicocokkan dengan katalog /v1/models dan model di luar
  * katalog tetap bisa ditambahkan lewat Enter.
  */
-export function ModelPicker({
+export default function ModelPicker({
   value,
   onChange,
   models,

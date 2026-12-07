@@ -5,14 +5,22 @@ import {
   useState,
   type InputHTMLAttributes,
   type ReactNode,
-  type TextareaHTMLAttributes,
 } from "react";
-import { inputCls } from "./classes";
+import cn from "@/lib/cn";
+import Label from "./label";
 
-// Kontrol input melengkapi yang sudah ada di folder ini (SearchInput,
-// Select, Checkbox). File ini hanya punya satu export: default, berisi
-// semua komponennya. Pakai lewat satu impor ini:
-//   import Inputs from "../components/ui/inputs";
+// Input controls complementing the other controls in this folder
+// (SearchInput, Select, Checkbox). The default export below bundles the
+// *text* input controls; Textarea and RadioGroup are separate controls
+// in their own files (./textarea, ./radiogroup):
+//   import Inputs from "@/components/ui/inputs";
+//   import Textarea from "@/components/ui/textarea";
+//   import { RadioGroup } from "@/components/ui";
+// The bare Input is a named export from this file (re-exported by the
+// ui barrel); the shared field helpers (FieldMessage, useFieldIds) are
+// exported for textarea.tsx and radiogroup.tsx; label styling and the
+// required mark live in ./label, and the input/error class strings in
+// ./classes.
 
 /**
  * Kontrol form SeavxRouter, mengikuti Web Interface Guidelines:
@@ -35,33 +43,12 @@ import { inputCls } from "./classes";
  * teruskan autoComplete="current-password" / "email" secara eksplisit.
  */
 
-const labelCls = "mb-1 block text-[12px] font-medium text-ink";
-const hintCls = "mt-1 text-[11.5px] text-faint";
-const errorCls = "mt-1 text-[12px] break-words text-danger";
-
-// Varian inputCls untuk keadaan error: string penuh yang dipilih utuh,
-// bukan menimpa border-accent di kelas pemakai (urutan utility CSS tidak
-// menjamin timpaan menang — lihat catatan btnIcon di ui/classes.ts).
-const inputErrorCls =
-  "w-full rounded-lg border border-danger bg-surface px-2.5 py-1.5 text-[13px] text-ink placeholder:text-faint outline-none transition-colors focus:border-danger focus:ring-2 focus:ring-danger/15 disabled:opacity-50";
-
-const iconBtnCls =
-  "flex h-7 w-7 items-center justify-center rounded-md text-faint transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none touch-manipulation motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-40";
-
-function RequiredMark() {
-  return (
-    <>
-      <span aria-hidden="true" className="text-danger">
-        {" "}
-        *
-      </span>
-      <span className="sr-only"> (wajib)</span>
-    </>
-  );
-}
+// "w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] text-ink placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-50" / inputErrorCls live in ./classes (ui-internal); the error
+// variant is picked as a whole string below so error styling never
+// depends on utility order in the generated CSS.
 
 /** Error menggantikan hint saat ada (pola add-model-dialog); keduanya tidak tampil sekaligus. */
-function FieldMessage({
+export function FieldMessage({
   error,
   hint,
   errorId,
@@ -74,14 +61,18 @@ function FieldMessage({
 }) {
   if (error) {
     return (
-      <p id={errorId} aria-live="polite" className={errorCls}>
+      <p
+        id={errorId}
+        aria-live="polite"
+        className={"mt-1 text-[12px] break-words text-danger"}
+      >
         {error}
       </p>
     );
   }
   if (hint) {
     return (
-      <p id={hintId} className={hintCls}>
+      <p id={hintId} className={"mt-1 text-[11.5px] text-faint"}>
         {hint}
       </p>
     );
@@ -90,7 +81,7 @@ function FieldMessage({
 }
 
 /** id otomatis + aria-describedby yang merujuk hint/error yang sedang tampil. */
-function useFieldIds(
+export function useFieldIds(
   idProp: string | undefined,
   describedByProp: string | undefined,
   hasError: boolean,
@@ -133,12 +124,11 @@ function Field({
   const generatedId = useId();
   const baseId = htmlFor ?? generatedId;
   return (
-    <div className={`min-w-0 ${className}`}>
+    <div className={cn("min-w-0", className)}>
       {label && (
-        <label htmlFor={htmlFor} className={labelCls}>
+        <Label htmlFor={htmlFor} required={required}>
           {label}
-          {required && <RequiredMark />}
-        </label>
+        </Label>
       )}
       {children}
       <FieldMessage
@@ -152,9 +142,33 @@ function Field({
 }
 
 // ---------------------------------------------------------------------------
+// Input — bare themed <input> (the "w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] text-ink placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-50" look) for call sites that
+// manage their own label/error markup. Merged here from the former
+// ./input.tsx so there is exactly one input module. For labeled fields
+// with hint/error wiring, prefer TextInput below instead. Extra classes
+// merge through cn(), so caller overrides win over "w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] text-ink placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-50".
+// ---------------------------------------------------------------------------
+
+export const Input = forwardRef<
+  HTMLInputElement,
+  InputHTMLAttributes<HTMLInputElement>
+>(function Input({ className, ...props }, ref) {
+  return (
+    <input
+      ref={ref}
+      className={cn(
+        "w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] text-ink placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    />
+  );
+});
+
+// ---------------------------------------------------------------------------
 // TextInput — <input> satu baris dengan label/hint/error otomatis.
 // Semua atribut native diteruskan (value, onChange, name, data-*, ref, ...),
-// jadi pemakaian lama <input className={inputCls}> bisa diganti sebaris.
+// jadi pemakaian lama <input className={"w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] text-ink placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-50"}> bisa diganti sebaris.
 // leftSlot khusus ikon dekoratif; rightSlot untuk tombol (mis. sapu isi).
 // ---------------------------------------------------------------------------
 
@@ -199,12 +213,11 @@ const TextInput = forwardRef<HTMLInputElement, TextInputProps>(
       !!hint,
     );
     return (
-      <div className={`min-w-0 ${wrapperClassName}`}>
+      <div className={cn("min-w-0", wrapperClassName)}>
         {label && (
-          <label htmlFor={id} className={labelCls}>
+          <Label htmlFor={id} required={required}>
             {label}
-            {required && <RequiredMark />}
-          </label>
+          </Label>
         )}
         <div className="relative">
           {leftSlot && (
@@ -226,7 +239,16 @@ const TextInput = forwardRef<HTMLInputElement, TextInputProps>(
             aria-invalid={error ? true : invalidProp}
             aria-describedby={describedBy}
             {...props}
-            className={`${error ? inputErrorCls : inputCls} ${mono ? "font-mono" : ""} ${leftSlot ? "pl-8" : ""} ${rightSlot ? "pr-9" : ""} touch-manipulation motion-reduce:transition-none disabled:cursor-not-allowed ${className}`}
+            className={cn(
+              error
+                ? "w-full rounded-lg border border-danger bg-surface px-2.5 py-1.5 text-[13px] text-ink placeholder:text-faint outline-none transition-colors focus:border-danger focus:ring-2 focus:ring-danger/15 disabled:opacity-50"
+                : "w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] text-ink placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-50",
+              mono && "font-mono",
+              leftSlot && "pl-8",
+              rightSlot && "pr-9",
+              "touch-manipulation motion-reduce:transition-none disabled:cursor-not-allowed",
+              className,
+            )}
           />
           {rightSlot && (
             <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center">
@@ -264,7 +286,9 @@ const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
         aria-pressed={show}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => setShow((v) => !v)}
-        className={iconBtnCls}
+        className={
+          "flex h-7 w-7 items-center justify-center rounded-md text-faint transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none touch-manipulation motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-40"
+        }
       >
         {show ? (
           <EyeOff size={15} aria-hidden="true" />
@@ -299,198 +323,29 @@ const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
 type NumberInputProps = Omit<TextInputProps, "type">;
 
 const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(
-  function NumberInput({ inputMode = "decimal", className = "", ...props }, ref) {
+  function NumberInput(
+    { inputMode = "decimal", className = "", ...props },
+    ref,
+  ) {
     return (
       <TextInput
         ref={ref}
         type="number"
         inputMode={inputMode}
-        className={`tabular-nums ${className}`}
+        className={cn("tabular-nums", className)}
         {...props}
       />
     );
   },
 );
 
-// ---------------------------------------------------------------------------
-// Textarea — sama seperti TextInput tapi multi-baris. spellCheck dibiarkan
-// default browser (prosa lebih enak diperiksa); teruskan spellCheck={false}
-// untuk textarea berisi kode.
-// ---------------------------------------------------------------------------
-
-interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
-  label?: ReactNode;
-  hint?: ReactNode;
-  error?: ReactNode;
-  mono?: boolean;
-  wrapperClassName?: string;
-}
-
-const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
-  function Textarea(
-    {
-      label,
-      hint,
-      error,
-      required = false,
-      mono = false,
-      wrapperClassName = "",
-      className = "",
-      id: idProp,
-      "aria-describedby": describedByProp,
-      "aria-invalid": invalidProp,
-      autoComplete = "off",
-      rows = 3,
-      disabled,
-      ...props
-    },
-    ref,
-  ) {
-    const { id, hintId, errorId, describedBy } = useFieldIds(
-      idProp,
-      describedByProp,
-      !!error,
-      !!hint,
-    );
-    return (
-      <div className={`min-w-0 ${wrapperClassName}`}>
-        {label && (
-          <label htmlFor={id} className={labelCls}>
-            {label}
-            {required && <RequiredMark />}
-          </label>
-        )}
-        <textarea
-          ref={ref}
-          id={id}
-          rows={rows}
-          disabled={disabled}
-          required={required || undefined}
-          autoComplete={autoComplete}
-          aria-invalid={error ? true : invalidProp}
-          aria-describedby={describedBy}
-          {...props}
-          className={`${error ? inputErrorCls : inputCls} resize-y leading-5 ${mono ? "font-mono" : ""} touch-manipulation motion-reduce:transition-none disabled:cursor-not-allowed ${className}`}
-        />
-        <FieldMessage
-          error={error}
-          hint={hint}
-          errorId={errorId}
-          hintId={hintId}
-        />
-      </div>
-    );
-  },
-);
-
-// ---------------------------------------------------------------------------
-// RadioGroup — pilihan berbentuk kartu (pola "API type" di add-provider).
-// <fieldset>/<legend> memberi pengelompokan native untuk pembaca layar;
-// label + radio berbagi satu target sentuh, dan ring fokus tampil lewat
-// has-[:focus-visible] pada kartu.
-// ---------------------------------------------------------------------------
-
-interface RadioOption<T extends string> {
-  value: T;
-  label: ReactNode;
-  disabled?: boolean;
-}
-
-function RadioGroup<T extends string>({
-  label,
-  value,
-  onChange,
-  options,
-  name,
-  disabled = false,
-  required = false,
-  hint,
-  error,
-  columns,
-  className = "",
-  gridClassName = "",
-}: {
-  label: ReactNode;
-  value: T;
-  onChange: (value: T) => void;
-  options: readonly RadioOption<T>[];
-  name?: string;
-  disabled?: boolean;
-  required?: boolean;
-  hint?: ReactNode;
-  error?: ReactNode;
-  /** Default: 2 kolom untuk maksimal 2 opsi, selain itu 1 kolom menumpuk. */
-  columns?: 1 | 2;
-  className?: string;
-  gridClassName?: string;
-}) {
-  const generatedId = useId();
-  const groupName = name ?? generatedId;
-  const cols = columns ?? (options.length <= 2 ? 2 : 1);
-  return (
-    <div className={`min-w-0 ${className}`}>
-      <fieldset
-        disabled={disabled}
-        aria-describedby={
-          error ? `${generatedId}-err` : hint ? `${generatedId}-hint` : undefined
-        }
-      >
-        <legend className="mb-1.5 text-[12px] font-medium text-ink">
-          {label}
-          {required && <RequiredMark />}
-        </legend>
-        <div
-          className={`grid gap-2 ${cols === 2 ? "grid-cols-2" : ""} ${gridClassName}`}
-        >
-          {options.map((opt) => {
-            const active = value === opt.value;
-            const optDisabled = disabled || !!opt.disabled;
-            return (
-              <label
-                key={opt.value}
-                className={`flex min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-[13px] transition-colors touch-manipulation motion-reduce:transition-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-bg ${
-                  optDisabled
-                    ? "cursor-not-allowed opacity-50"
-                    : "cursor-pointer"
-                } ${
-                  active
-                    ? "border-accent bg-accent-soft text-ink"
-                    : "border-border bg-surface text-muted hover:border-border-strong hover:text-ink"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name={groupName}
-                  value={opt.value}
-                  checked={active}
-                  disabled={optDisabled}
-                  onChange={() => onChange(opt.value)}
-                  className="h-3.5 w-3.5 shrink-0 accent-[var(--color-accent)]"
-                />
-                <span className="min-w-0 truncate">{opt.label}</span>
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
-      <FieldMessage
-        error={error}
-        hint={hint}
-        errorId={`${generatedId}-err`}
-        hintId={`${generatedId}-hint`}
-      />
-    </div>
-  );
-}
-
-// Satu-satunya export file ini: semua kontrol input dalam satu objek default.
-//   import Inputs from "../components/ui/inputs";
+// The text input controls are bundled in one default object (Textarea
+// and RadioGroup are separate, in ./textarea and ./radiogroup):
+//   import Inputs from "@/components/ui/inputs";
 //   <Inputs.TextInput ... /> <Inputs.PasswordInput ... />
 export default {
   Field,
   TextInput,
   PasswordInput,
   NumberInput,
-  Textarea,
-  RadioGroup,
 };

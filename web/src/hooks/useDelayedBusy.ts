@@ -3,7 +3,7 @@
 // menampilkan kerangka, jadi tidak ada kedipan.
 import { useEffect, useState } from 'react'
 
-export function useDelayedBusy(busy: boolean, ms: number): boolean {
+export default function useDelayedBusy(busy: boolean, ms: number): boolean {
   const [on, setOn] = useState(false)
   useEffect(() => {
     if (!busy) {

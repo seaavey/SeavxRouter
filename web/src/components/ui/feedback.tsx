@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { ApiError } from "../../lib/api";
-import { btnGhost } from "./classes";
+import { ApiError } from "@/lib/api";
+import cn from "@/lib/cn";
+import Button from "./button";
 
 export function ErrorBox({
   error,
@@ -24,9 +25,9 @@ export function ErrorBox({
       </p>
       <p className="mt-0.5 text-muted">{msg}</p>
       {onRetry && (
-        <button onClick={onRetry} className={`${btnGhost} mt-2`}>
+        <Button variant="ghost" className="mt-2" onClick={onRetry}>
           Coba lagi
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -45,7 +46,10 @@ export function EmptyState({
 }) {
   return (
     <div
-      className={`box-border rounded-lg border border-dashed border-border px-4 py-10 text-center ${className}`}
+      className={cn(
+        "box-border rounded-lg border border-dashed border-border px-4 py-10 text-center",
+        className,
+      )}
     >
       <p className="text-[13px] font-medium text-ink">{title}</p>
       {hint && (
@@ -56,14 +60,3 @@ export function EmptyState({
   );
 }
 
-export function Spinner({ label = "Memuat…" }: { label?: string }) {
-  return (
-    <div
-      className="flex items-center gap-2 py-6 text-[13px] text-muted"
-      role="status"
-    >
-      <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-border border-t-accent" />
-      {label}
-    </div>
-  );
-}

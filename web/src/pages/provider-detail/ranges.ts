@@ -1,9 +1,9 @@
 // Logika rentang waktu dan titik grafik untuk halaman detail provider.
 // Semua fungsi di sini murni supaya bisa dipakai ulang dan diuji terpisah.
-import type { UsageGroup } from "../../lib/api";
-import type { ChartPoint } from "../../components/LineChart";
-import type { ProviderHealth } from "../../lib/providers";
-import type { UsageRange } from "../../lib/queries";
+import type { UsageGroup } from "@/lib/api";
+import type { ChartPoint } from "@/components/LineChart";
+import type { ProviderHealth } from "@/lib/providers";
+import type { UsageRange } from "@/lib/queries";
 
 /** Rentang yang dipilih pengguna; 'auto' = mengikuti pemakaian terakhir provider. */
 export type RangeChoice = UsageRange | "all" | "auto";

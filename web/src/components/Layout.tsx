@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -17,9 +17,11 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { setApiKey, useApiKey } from '../lib/api'
-import { adminStatusQueryOptions } from '../lib/queries'
-import { versionedGet, versionedSet } from '../lib/storage'
+import { adminStatusQueryOptions } from '@/lib/queries'
+import useAdmin from '@/hooks/useAdmin'
+import useAuth from '@/hooks/useAuth'
+import useTheme from '@/hooks/useTheme'
+import { Input, Label } from '@/components/ui'
 
 // Navigasi dikelompokkan menurut pekerjaan, sesuai alur operasional:
 // ringkasan -> kelola konfigurasi -> observasi -> sistem.
@@ -39,21 +41,7 @@ const NAV_GROUPS: {
   { label: 'System', items: [{ to: '/settings', label: 'Settings', icon: Settings }] },
 ]
 
-const THEME_STORAGE = 'seavx-theme'
 const GITHUB_URL = 'https://github.com/seaavey/SeavxRouter'
-
-export function useDarkMode(): [boolean, () => void] {
-  const [dark, setDark] = useState(
-    () => versionedGet(THEME_STORAGE) === 'dark',
-  )
-  const toggle = () => {
-    const next = !dark
-    setDark(next)
-    document.documentElement.classList.toggle('dark', next)
-    versionedSet(THEME_STORAGE, next ? 'dark' : 'light')
-  }
-  return [dark, toggle]
-}
 
 const PAGE_TITLES: { path: string; title: string }[] = [
   { path: '/providers', title: 'Providers' },
@@ -63,8 +51,8 @@ const PAGE_TITLES: { path: string; title: string }[] = [
 ]
 
 export function Layout({ connectionError }: { connectionError: boolean }) {
-  const [dark, toggleDark] = useDarkMode()
-  const [key] = useApiKey()
+  const { isDark, toggleTheme } = useTheme()
+  const { isAdmin, logout } = useAdmin()
   const qc = useQueryClient()
   const statusQ = useQuery(adminStatusQueryOptions())
   const version = statusQ.data?.version
@@ -78,7 +66,7 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
     'Dashboard'
 
   const lock = () => {
-    setApiKey(null)
+    logout()
     qc.clear()
   }
 
@@ -208,18 +196,18 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
             </div>
             <div className="ml-auto flex items-center gap-1.5">
               <button
-                onClick={toggleDark}
+                onClick={toggleTheme}
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-                title={dark ? 'Mode terang' : 'Mode gelap'}
-                aria-label={dark ? 'Mode terang' : 'Mode gelap'}
+                title={isDark ? 'Mode terang' : 'Mode gelap'}
+                aria-label={isDark ? 'Mode terang' : 'Mode gelap'}
               >
-                {dark ? (
+                {isDark ? (
                   <Sun size={15} aria-hidden="true" />
                 ) : (
                   <Moon size={15} aria-hidden="true" />
                 )}
               </button>
-              {key && (
+              {isAdmin && (
                 <button
                   onClick={lock}
                   className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
@@ -287,13 +275,15 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
 export function LockScreen({ error, onUnlock }: { error?: string; onUnlock: () => void }) {
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
+  const { login } = useAuth()
   const qc = useQueryClient()
+  const inputId = useId()
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!value.trim()) return
     setBusy(true)
-    setApiKey(value.trim())
+    login(value)
     await qc.invalidateQueries({ queryKey: ['probe'] })
     setBusy(false)
     onUnlock()
@@ -317,17 +307,18 @@ export function LockScreen({ error, onUnlock }: { error?: string; onUnlock: () =
             {error}
           </p>
         )}
-        <label className="mt-4 block text-[13px] font-medium">
-          Master API key
-          <input
+        <div className="mt-4">
+          <Label htmlFor={inputId} className="text-[13px]">Master API key</Label>
+          <Input
+            id={inputId}
             type="password"
             value={value}
             onChange={(e) => setValue(e.target.value)}
             placeholder="sk-…"
             autoComplete="off"
-            className="mt-1 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-[13px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/15"
+            className="font-mono"
           />
-        </label>
+        </div>
         <button
           type="submit"
           disabled={busy || !value.trim()}

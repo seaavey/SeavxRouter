@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { moveMember } from './combos'
+import moveMember from './combos'
 
 describe('moveMember', () => {
   it('menukar anggota dengan tetangganya', () => {

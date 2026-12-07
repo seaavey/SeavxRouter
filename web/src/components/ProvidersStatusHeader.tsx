@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
-import type { ProviderAuthType, ProviderHealth } from '../lib/providers'
-import { Skeleton } from './ui'
+import type { ProviderAuthType, ProviderHealth } from '@/lib/providers'
+import { Input, Skeleton } from './ui'
 
 export type AuthFilter = 'all' | Exclude<ProviderAuthType, 'unknown'>
 
@@ -144,12 +144,12 @@ export function ProvidersStatusHeader({
             aria-hidden="true"
             className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint"
           />
-          <input
+          <Input
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             placeholder="Cari provider, model, atau URL…"
             aria-label="Cari provider"
-            className="h-10 w-full rounded-xl border border-border bg-surface pr-24 pl-9 text-[13px] text-ink placeholder:text-faint outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15"
+            className="h-10 rounded-xl pl-9 pr-24"
           />
           {query && (
             <button
