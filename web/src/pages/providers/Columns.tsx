@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper } from "@tanstack/react-table";
 import { Blocks, ChevronDown, ChevronRight } from "lucide-react";
@@ -53,6 +53,12 @@ export function useProviderColumns({
   expanded: Set<string>;
   onToggleExpanded: (name: string) => void;
 }) {
+  // Column definitions must stay stable: TanStack's flexRender uses the
+  // cell function as a component type, so recreating it on every toggle
+  // would remount the cell and kill the chevron transition. Read the
+  // latest expanded set through a ref instead of a memo dependency.
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
   return useMemo(
     () => [
       columnHelper.accessor("name", {
@@ -134,7 +140,7 @@ export function useProviderColumns({
         header: () => <span className="sr-only">Aksi</span>,
         cell: (info) => {
           const row = info.row.original;
-          const isOpen = expanded.has(row.name);
+          const isOpen = expandedRef.current.has(row.name);
           return (
             <div className="flex items-center justify-end gap-1">
               <button
@@ -150,9 +156,10 @@ export function useProviderColumns({
                 <ChevronDown
                   size={14}
                   aria-hidden="true"
-                  className={`transition-transform duration-200 ${
-                    isOpen ? "rotate-180" : ""
-                  }`}
+                  className="transition-transform duration-250 ease-out"
+                  style={{
+                    transform: isOpen ? "rotate(180deg)" : "rotate(0deg)",
+                  }}
                 />
               </button>
               <Link
@@ -168,7 +175,7 @@ export function useProviderColumns({
         },
       }),
     ],
-    [expanded, onToggleExpanded],
+    [onToggleExpanded],
   );
 }
 

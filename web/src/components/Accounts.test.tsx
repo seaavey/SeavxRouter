@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { AccountQuota } from '@/lib/api'
 import { AccountTable } from './Accounts'
 
@@ -86,6 +86,29 @@ describe('AccountTable', () => {
     expect(screen.getByText('acc-123')).toBeTruthy()
     expect(screen.getByText('5h')).toBeTruthy()
     expect(screen.getByText('weekly')).toBeTruthy()
+  })
+
+  it('animasi tutup: detail tetap ter-mount sesaat lalu hilang dari DOM', async () => {
+    render(
+      <AccountTable
+        accounts={[
+          acc({
+            email: 'multi@x.y',
+            tier: 'personal_professional_trial',
+            windows: [{ name: '5h', used_percent: 10 }],
+          }),
+        ]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /detail multi@x\.y/ }))
+    expect(screen.getByText('personal_professional_trial')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /Tutup detail multi@x\.y/ }))
+    // Masih tampil selama animasi tutup berjalan.
+    expect(screen.getByText('personal_professional_trial')).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.queryByText('personal_professional_trial')).toBeNull()
+    })
   })
 
   it('hanya 10 baris pertama tampil sampai "Tampilkan semua" ditekan', () => {

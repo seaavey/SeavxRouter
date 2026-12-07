@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { adminStatusQueryOptions } from '@/lib/queries'
+import { formatProviderName } from '@/lib/providers'
 import useAdmin from '@/hooks/useAdmin'
 import useAuth from '@/hooks/useAuth'
 import useTheme from '@/hooks/useTheme'
@@ -64,6 +65,20 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
   const pageTitle =
     PAGE_TITLES.find((p) => pathname === p.path || pathname.startsWith(`${p.path}/`))?.title ??
     'Dashboard'
+
+  // Halaman detail provider (/providers/$name): nama provider jadi segmen
+  // terakhir di header, diformat sama seperti nama di tabel Providers.
+  const providerSegment = pathname.startsWith('/providers/')
+    ? pathname.slice('/providers/'.length).split('/')[0]
+    : ''
+  let providerName = ''
+  if (providerSegment) {
+    try {
+      providerName = formatProviderName(decodeURIComponent(providerSegment))
+    } catch {
+      providerName = formatProviderName(providerSegment)
+    }
+  }
 
   const lock = () => {
     logout()
@@ -189,11 +204,39 @@ export function Layout({ connectionError }: { connectionError: boolean }) {
                 <PanelLeftOpen size={16} aria-hidden="true" />
               )}
             </button>
-            <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
-              <span className="hidden text-faint lg:inline">SeavxRouter</span>
-              <span className="hidden text-faint lg:inline">/</span>
-              <span className="truncate font-medium text-ink">{pageTitle}</span>
-            </div>
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center text-[13px]">
+              <ol className="flex min-w-0 items-center gap-1.5">
+                <li className="hidden text-faint lg:block">SeavxRouter</li>
+                <li aria-hidden="true" className="hidden text-faint lg:block">
+                  /
+                </li>
+                <li className="min-w-0">
+                  {providerName ? (
+                    <Link
+                      to="/providers"
+                      // Exact saja: di halaman detail link ini bukan halaman
+                      // aktif (TanStack kalau tidak exact memberi aria-current).
+                      activeOptions={{ exact: true }}
+                      className="block truncate text-faint hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                    >
+                      {pageTitle}
+                    </Link>
+                  ) : (
+                    <span className="block truncate font-medium text-ink">{pageTitle}</span>
+                  )}
+                </li>
+                {providerName && (
+                  <>
+                    <li aria-hidden="true" className="text-faint">
+                      /
+                    </li>
+                    <li aria-current="page" className="min-w-0">
+                      <span className="block truncate font-medium text-ink">{providerName}</span>
+                    </li>
+                  </>
+                )}
+              </ol>
+            </nav>
             <div className="ml-auto flex items-center gap-1.5">
               <button
                 onClick={toggleTheme}

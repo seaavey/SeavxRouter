@@ -2,7 +2,9 @@ import { Fragment, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { AccountQuota, QuotaWindow } from '@/lib/api'
 import { sortedAccountsByUsage, type AccountStats } from '@/lib/providers'
+import useCollapsible from '@/hooks/useCollapsible'
 import {
+  CollapsibleRegion,
   EmptyState,
   Progress,
   Skeleton,
@@ -498,87 +500,13 @@ export function AccountTable({
           <tbody className="divide-y divide-border">
             {shown.map((a, i) => {
               const key = `${a.email ?? a.account_id ?? 'akun'}-${i}`
-              const identity = a.email || a.account_id || 'Akun tanpa identitas'
-              const hot = hottestWindow(a)
-              const used = hot ? usedPercent(hot) : undefined
-              const label = hot ? hot.group || hot.name || 'Kuota' : 'Kuota'
-              const tone = remainingTone(used === undefined ? undefined : 100 - used)
-              const windowCount = a.windows?.length ?? 0
-              const isOpen = expanded.has(key)
               return (
-                <Fragment key={key}>
-                  <tr className="hover:bg-surface-2/60">
-                    <td className="max-w-[200px] px-4 py-1.5">
-                      <span
-                        className={`block truncate text-[13px] leading-5 font-medium text-ink ${
-                          a.email ? '' : 'font-mono text-[12px]'
-                        }`}
-                        title={identity}
-                      >
-                        {identity}
-                      </span>
-                    </td>
-                    <td className="px-4 py-1.5 whitespace-nowrap">
-                      <StatusText status={a.status} />
-                    </td>
-                    <td className="px-4 py-1.5">
-                      <div
-                        className="flex min-w-[120px] items-center gap-2.5 sm:min-w-[170px]"
-                        title={
-                          hot
-                            ? `${label} terpakai${hot.resets_at ? ` · reset ${fmtTime(hot.resets_at)}` : ''}`
-                            : 'Tidak ada window kuota'
-                        }
-                      >
-                        <Progress
-                          value={used}
-                          aria-label={`${label} terpakai`}
-                          className="min-w-[72px] flex-1"
-                          indicatorClassName={tone ? TONE_BG[tone] : 'bg-faint'}
-                        />
-                        <span className="w-[52px] shrink-0 text-right text-[11.5px] font-medium whitespace-nowrap tabular-nums text-ink">
-                          {used === undefined ? '—' : `${Math.round(used)}%`}
-                        </span>
-                        {windowCount > 1 && (
-                          <span
-                            className="shrink-0 text-[11px] text-faint tabular-nums"
-                            title="Akun ini punya window kuota lain; buka detail untuk melihat semuanya"
-                          >
-                            +{windowCount - 1}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td
-                      className="hidden px-4 py-1.5 text-right text-[11.5px] whitespace-nowrap text-muted tabular-nums sm:table-cell"
-                      title={hot?.resets_at ? `Reset ${fmtTime(hot.resets_at)}` : undefined}
-                    >
-                      {hot?.resets_at ? fmtClock(hot.resets_at) : '—'}
-                    </td>
-                    <td className="px-2 py-1.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => toggle(key)}
-                        aria-expanded={isOpen}
-                        aria-label={`${isOpen ? 'Tutup' : 'Buka'} detail ${identity}`}
-                        className="inline-flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-                      >
-                        <ChevronDown
-                          size={13}
-                          aria-hidden="true"
-                          className={`transition-transform ${isOpen ? 'rotate-180' : ''}`}
-                        />
-                      </button>
-                    </td>
-                  </tr>
-                  {isOpen && (
-                    <tr>
-                      <td colSpan={5} className="bg-surface-2/40 px-4 py-3">
-                        <AccountDetail account={a} />
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
+                <AccountTableRow
+                  key={key}
+                  account={a}
+                  isOpen={expanded.has(key)}
+                  onToggle={() => toggle(key)}
+                />
               )
             })}
           </tbody>
@@ -600,5 +528,109 @@ export function AccountTable({
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * One summary row in `AccountTable` plus its expandable detail row. The
+ * detail opens/closes with CollapsibleRegion (height + fade); it stays
+ * mounted during the exit animation via useCollapsible.
+ */
+function AccountTableRow({
+  account: a,
+  isOpen,
+  onToggle,
+}: {
+  account: AccountQuota
+  isOpen: boolean
+  onToggle: () => void
+}) {
+  const region = useCollapsible(isOpen)
+  const identity = a.email || a.account_id || 'Akun tanpa identitas'
+  const hot = hottestWindow(a)
+  const used = hot ? usedPercent(hot) : undefined
+  const label = hot ? hot.group || hot.name || 'Kuota' : 'Kuota'
+  const tone = remainingTone(used === undefined ? undefined : 100 - used)
+  const windowCount = a.windows?.length ?? 0
+
+  return (
+    <Fragment>
+      <tr className="hover:bg-surface-2/60">
+        <td className="max-w-[200px] px-4 py-1.5">
+          <span
+            className={`block truncate text-[13px] leading-5 font-medium text-ink ${
+              a.email ? '' : 'font-mono text-[12px]'
+            }`}
+            title={identity}
+          >
+            {identity}
+          </span>
+        </td>
+        <td className="px-4 py-1.5 whitespace-nowrap">
+          <StatusText status={a.status} />
+        </td>
+        <td className="px-4 py-1.5">
+          <div
+            className="flex min-w-[120px] items-center gap-2.5 sm:min-w-[170px]"
+            title={
+              hot
+                ? `${label} terpakai${hot.resets_at ? ` · reset ${fmtTime(hot.resets_at)}` : ''}`
+                : 'Tidak ada window kuota'
+            }
+          >
+            <Progress
+              value={used}
+              aria-label={`${label} terpakai`}
+              className="min-w-[72px] flex-1"
+              indicatorClassName={tone ? TONE_BG[tone] : 'bg-faint'}
+            />
+            <span className="w-[52px] shrink-0 text-right text-[11.5px] font-medium whitespace-nowrap tabular-nums text-ink">
+              {used === undefined ? '—' : `${Math.round(used)}%`}
+            </span>
+            {windowCount > 1 && (
+              <span
+                className="shrink-0 text-[11px] text-faint tabular-nums"
+                title="Akun ini punya window kuota lain; buka detail untuk melihat semuanya"
+              >
+                +{windowCount - 1}
+              </span>
+            )}
+          </div>
+        </td>
+        <td
+          className="hidden px-4 py-1.5 text-right text-[11.5px] whitespace-nowrap text-muted tabular-nums sm:table-cell"
+          title={hot?.resets_at ? `Reset ${fmtTime(hot.resets_at)}` : undefined}
+        >
+          {hot?.resets_at ? fmtClock(hot.resets_at) : '—'}
+        </td>
+        <td className="px-2 py-1.5 text-right">
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={isOpen}
+            aria-label={`${isOpen ? 'Tutup' : 'Buka'} detail ${identity}`}
+            className="inline-flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+          >
+            <ChevronDown
+              size={13}
+              aria-hidden="true"
+              className="transition-transform duration-250 ease-out"
+              style={{ transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}
+            />
+          </button>
+        </td>
+      </tr>
+      {region.mounted && (
+        <tr>
+          <td colSpan={5} className="p-0">
+            <CollapsibleRegion visible={region.visible}>
+              <div className="bg-surface-2/40 px-4 py-3">
+                <AccountDetail account={a} />
+              </div>
+            </CollapsibleRegion>
+          </td>
+        </tr>
+      )}
+    </Fragment>
   )
 }
