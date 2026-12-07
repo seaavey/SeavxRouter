@@ -1,20 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  createColumnHelper,
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
-  type PaginationState,
-  type RowSelectionState,
-  type SortingState,
-} from "@tanstack/react-table";
+import { useMemo, useState } from "react";
+import { createColumnHelper, type ColumnDef } from "@tanstack/react-table";
 import { Plus, Trash2 } from "lucide-react";
-import { api } from "@/lib/apiEndpoints";
 import type { ProviderModelRow } from "@/lib/providers";
 import useSonner from "@/hooks/useSonner";
+import useBulkVisibility from "@/hooks/useBulkVisibility";
+import useModelsTable from "@/hooks/useModelsTable";
+import useModelVisibility from "@/hooks/useModelVisibility";
 import { AddModelDialog } from "@/components/dialogs";
 import {
   Badge,
@@ -25,7 +16,6 @@ import {
   ErrorBox,
   ResponsiveDialog,
   Skeleton,
-  SearchInput,
   StatusDot,
   fmtNum,
 } from "@/components/ui";
@@ -33,7 +23,7 @@ import TableRowsSkeleton from "@/components/skeletons/shared/TableRowsSkeleton";
 import ModelsTable from "./ModelsTable";
 import { CopyModelButton, ModelVisibilityButton } from "./ModelButtons";
 import BulkVisibilityDock from "./BulkVisibilityDock";
-import type { VisibilityFilter } from "@/lib/providerRanges";
+import ModelsFilters from "./ModelsFilters";
 
 const modelColumnHelper = createColumnHelper<ProviderModelRow>();
 
@@ -42,9 +32,12 @@ const modelColumnHelper = createColumnHelper<ProviderModelRow>();
  * (publik + admin), aksi salin & sembunyikan per baris, aksi massal lewat
  * dock bawah, dan dialog tambah model custom.
  *
- * Seluruh state interaksi tabel tinggal di sini; halaman induk cukup memberi
- * daftar model. Ganti provider me-remount kartu ini lewat `key`, jadi filter dan
- * pilihan baris selalu mulai bersih tanpa effect reset manual.
+ * State interaksi tinggal di hook: useModelsTable (filter/sort/page/
+ * seleksi), useModelVisibility (mutasi hide/unhide/delete + settling),
+ * useBulkVisibility (aksi massal + animasi dock). Halaman induk cukup
+ * memberi daftar model. Ganti provider me-remount kartu ini lewat `key`,
+ * jadi filter dan pilihan baris selalu mulai bersih tanpa effect reset
+ * manual.
  */
 export default function ModelsCard({
   providerName,
@@ -69,257 +62,55 @@ export default function ModelsCard({
   onRetry: () => void;
   onRetryAdmin: () => void;
 }) {
-  const qc = useQueryClient();
-
-  const [modelSearch, setModelSearch] = useState("");
-  const [visibilityFilter, setVisibilityFilter] =
-    useState<VisibilityFilter>("all");
-  const [modelSorting, setModelSorting] = useState<SortingState>([
-    { id: "id", desc: false },
-  ]);
-  const [modelPagination, setModelPagination] = useState<PaginationState>({
-    pageIndex: 0,
-    pageSize: 25,
-  });
   const { toast } = useSonner();
-  const [addModelOpen, setAddModelOpen] = useState(false);
-  // Model custom yang menunggu konfirmasi hapus (null = tidak ada dialog).
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
-  // Pilihan baris tabel Models (key = ID model) untuk aksi massal
-  // sembunyikan/tampilkan. Bertahan lintas halaman, direset saat pencarian,
-  // filter, atau provider berganti supaya tidak ada pilihan tak terlihat.
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
-  const [bulkBusy, setBulkBusy] = useState<{
-    done: number;
-    total: number;
-  } | null>(null);
-  // Dock aksi massal tetap ter-mount sesaat setelah pilihan kosong supaya
-  // animasi keluarnya sempat berjalan; snapshot menahan angka terakhir
-  // selama animasi itu, bukan langsung berubah jadi 0.
-  const [dockMounted, setDockMounted] = useState(false);
-  const [dockExiting, setDockExiting] = useState(false);
-  const [dockSnapshot, setDockSnapshot] = useState({
-    count: 0,
-    visible: 0,
-    hidden: 0,
-  });
 
-  // Sembunyikan/tampilkan model via /v1/admin/models (pola yang sama dengan
-  // halaman Settings). Setelah berhasil, katalog publik ikut disegarkan
-  // supaya jumlah model di header dan /v1/models langsung konsisten.
-  // Rows toggled successfully stay in their pending look (settling) until
-  // the refetched catalog actually carries the new hidden flag.
-  const [settling, setSettling] = useState<Record<string, boolean>>({});
-  const toggleModel = useMutation({
-    mutationFn: ({ id, hidden }: { id: string; hidden: boolean }) =>
-      api.setModelVisibility(id, hidden),
-    onSuccess: (_d, v) => {
+  // Toasts stay in this .tsx file: hook files are .ts and cannot hold JSX.
+  const visibility = useModelVisibility(models, {
+    onToggleSuccess: (id, hidden) => {
       toast.success(
         <>
-          Model <strong>{v.id}</strong>{" "}
-          {v.hidden
+          Model <strong>{id}</strong>{" "}
+          {hidden
             ? "disembunyikan dari katalog publik."
             : "ditampilkan kembali di katalog publik."}
         </>,
       );
-      invalidateCatalog(qc);
     },
-    onError: (e, v) => {
-      setSettling((prev) => {
-        if (!(v.id in prev)) return prev;
-        const next = { ...prev };
-        delete next[v.id];
-        return next;
-      });
+    onToggleError: (e, id, hidden) => {
       toast.error(
         <>
-          Gagal {v.hidden ? "menyembunyikan" : "menampilkan"} model{" "}
-          <strong>{v.id}</strong>: {(e as Error).message}
+          Gagal {hidden ? "menyembunyikan" : "menampilkan"} model{" "}
+          <strong>{id}</strong>: {e.message}
         </>,
       );
     },
-  });
-  const pendingModelId = toggleModel.isPending
-    ? toggleModel.variables?.id
-    : undefined;
-
-  // Hapus model custom via /v1/admin/models (action "remove"). Hanya baris
-  // custom yang punya tombol hapus; model dari katalog upstream tidak bisa
-  // dihapus dari sini.
-  const removeModel = useMutation({
-    mutationFn: (id: string) => api.removeCustomModel(id),
-    onSuccess: (_d, id) => {
+    onRemoveSuccess: (id) => {
       toast.success(
         <>
           Model custom <strong>{id}</strong> dihapus dari katalog.
         </>,
       );
-      invalidateCatalog(qc);
     },
-    onError: (e, id) => {
+    onRemoveError: (e, id) => {
       toast.error(
         <>
-          Gagal menghapus model custom <strong>{id}</strong>:{" "}
-          {(e as Error).message}
+          Gagal menghapus model custom <strong>{id}</strong>: {e.message}
         </>,
       );
     },
   });
-  const pendingRemoveId = removeModel.isPending ? removeModel.variables : undefined;
+  const {
+    toggleModel,
+    removeModel,
+    setSettling,
+    isRowPending,
+    pendingRemoveId,
+  } = visibility;
+  const toggleMutate = toggleModel.mutate;
 
-  // The mutation settles long before the invalidated catalog refetch
-  // lands (~1s for /v1/models), so tying the skeleton to the mutation
-  // alone flashes skeleton -> old badge -> new badge. Keep the row in
-  // its pending look until its hidden flag reaches the toggled target.
-  const isRowPending = (row: ProviderModelRow) =>
-    pendingModelId === row.id ||
-    (settling[row.id] !== undefined && settling[row.id] !== row.hidden);
-
-  useEffect(() => {
-    setSettling((prev) => {
-      const entries = Object.entries(prev).filter(([id, hidden]) => {
-        const row = models.find((m) => m.id === id);
-        return !row || row.hidden !== hidden;
-      });
-      return entries.length === Object.keys(prev).length
-        ? prev
-        : Object.fromEntries(entries);
-    });
-  }, [models]);
-
-  // Safety net: never leave a row on skeleton forever if the refetch
-  // keeps serving the old catalog (e.g. its query errored).
-  useEffect(() => {
-    if (Object.keys(settling).length === 0) return;
-    const t = setTimeout(() => setSettling({}), 15_000);
-    return () => clearTimeout(t);
-  }, [settling]);
-
-  const filteredModels = useMemo(() => {
-    const q = modelSearch.trim().toLowerCase();
-    return models.filter((m) => {
-      if (visibilityFilter === "visible" && m.hidden) return false;
-      if (visibilityFilter === "hidden" && !m.hidden) return false;
-      return !q || m.id.toLowerCase().includes(q);
-    });
-  }, [models, modelSearch, visibilityFilter]);
-
-  const filtersActive =
-    modelSearch.trim() !== "" || visibilityFilter !== "all";
-
-  // Ganti pencarian/filter selalu kembali ke halaman pertama dan membuang
-  // pilihan baris, supaya tidak ada model terpilih yang tersembunyi di hasil
-  // lama dan ikut terkena aksi massal tanpa terlihat.
-  const changeSearch = (value: string) => {
-    setModelSearch(value);
-    setModelPagination((p) => ({ ...p, pageIndex: 0 }));
-    setRowSelection({});
-  };
-
-  const changeVisibility = (value: VisibilityFilter) => {
-    setVisibilityFilter(value);
-    setModelPagination((p) => ({ ...p, pageIndex: 0 }));
-    setRowSelection({});
-  };
-
-  const resetFilters = () => {
-    setModelSearch("");
-    setVisibilityFilter("all");
-    setModelPagination((p) => ({ ...p, pageIndex: 0 }));
-    setRowSelection({});
-  };
-
-  const selectedModels = useMemo(
-    () => models.filter((m) => rowSelection[m.id]),
-    [models, rowSelection],
-  );
-  const selectedVisibleCount = selectedModels.filter((m) => !m.hidden).length;
-  const selectedHiddenCount = selectedModels.length - selectedVisibleCount;
-
-  const dockShown = selectedModels.length > 0;
-  useEffect(() => {
-    if (dockShown) {
-      setDockMounted(true);
-      setDockExiting(false);
-      setDockSnapshot({
-        count: selectedModels.length,
-        visible: selectedVisibleCount,
-        hidden: selectedHiddenCount,
-      });
-      return;
-    }
-    if (!dockMounted) return;
-    setDockExiting(true);
-    const t = setTimeout(() => {
-      setDockMounted(false);
-      setDockExiting(false);
-    }, 170);
-    return () => clearTimeout(t);
-  }, [
-    dockShown,
-    dockMounted,
-    selectedModels.length,
-    selectedVisibleCount,
-    selectedHiddenCount,
-  ]);
-  const dockCount = dockShown ? selectedModels.length : dockSnapshot.count;
-  const dockVisibleCount = dockShown
-    ? selectedVisibleCount
-    : dockSnapshot.visible;
-  const dockHiddenCount = dockShown
-    ? selectedHiddenCount
-    : dockSnapshot.hidden;
-
-  // Aksi massal visibilitas untuk baris terpilih, satu per satu dalam urutan
-  // tabel supaya kegagalan satu model tidak membatalkan sisanya.
-  const bulkToggle = async (hide: boolean) => {
-    const targets = selectedModels.filter((m) => m.hidden !== hide);
-    if (targets.length === 0 || bulkBusy) return;
-    setBulkBusy({ done: 0, total: targets.length });
-    let ok = 0;
-    const okIds: string[] = [];
-    const failed: string[] = [];
-    for (const m of targets) {
-      try {
-        await api.setModelVisibility(m.id, hide);
-        ok++;
-        okIds.push(m.id);
-      } catch {
-        failed.push(m.id);
-      }
-      setBulkBusy({ done: ok + failed.length, total: targets.length });
-    }
-    setBulkBusy(null);
-    if (okIds.length > 0) {
-      setSettling((prev) => ({
-        ...prev,
-        ...Object.fromEntries(okIds.map((id) => [id, hide])),
-      }));
-    }
-    setRowSelection({});
-    invalidateCatalog(qc);
-    if (failed.length > 0) {
-      toast.error(
-        <>
-          {`${fmtNum(ok)} model ${
-            hide ? "disembunyikan" : "ditampilkan kembali"
-          }; gagal: `}
-          <strong>{failed.slice(0, 3).join(", ")}</strong>
-          {failed.length > 3
-            ? ` (+${fmtNum(failed.length - 3)} lainnya).`
-            : "."}
-        </>,
-      );
-    } else {
-      toast.success(
-        `${fmtNum(ok)} model ${
-          hide
-            ? "disembunyikan dari katalog publik"
-            : "ditampilkan kembali di katalog publik"
-        }.`,
-      );
-    }
-  };
+  const [addModelOpen, setAddModelOpen] = useState(false);
+  // Model custom yang menunggu konfirmasi hapus (null = tidak ada dialog).
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
   const modelColumns = useMemo(
     () => [
@@ -404,7 +195,7 @@ export default function ModelsCard({
                     ...prev,
                     [row.id]: !row.hidden,
                   }));
-                  toggleModel.mutate({ id: row.id, hidden: !row.hidden });
+                  toggleMutate({ id: row.id, hidden: !row.hidden });
                 }}
               />
             </div>
@@ -412,27 +203,58 @@ export default function ModelsCard({
         },
       }),
     ],
-    // toggleModel.mutate stabil dari react-query, jadi tidak perlu di dep.
-    [defaultModel, pendingModelId, pendingRemoveId, settling, adminError],
+    // toggleMutate stabil dari react-query, jadi tidak perlu di dep.
+    [defaultModel, pendingRemoveId, isRowPending, setSettling, toggleMutate, adminError],
   );
 
-  const modelTable = useReactTable({
-    data: filteredModels,
-    columns: modelColumns,
-    getRowId: (row) => row.id,
-    state: {
-      sorting: modelSorting,
-      pagination: modelPagination,
-      rowSelection,
+  const tableState = useModelsTable(
+    models,
+    modelColumns as ColumnDef<ProviderModelRow, unknown>[],
+  );
+  const {
+    table: modelTable,
+    filteredModels,
+    modelSearch,
+    changeSearch,
+    visibilityFilter,
+    changeVisibility,
+    resetFilters,
+    filtersActive,
+    setRowSelection,
+    selectedModels,
+  } = tableState;
+
+  const bulk = useBulkVisibility(
+    selectedModels,
+    setSettling,
+    () => setRowSelection({}),
+    visibility.refreshCatalog,
+    {
+      onBulkDone: (ok, failed, hide) => {
+        if (failed.length > 0) {
+          toast.error(
+            <>
+              {`${fmtNum(ok)} model ${
+                hide ? "disembunyikan" : "ditampilkan kembali"
+              }; gagal: `}
+              <strong>{failed.slice(0, 3).join(", ")}</strong>
+              {failed.length > 3
+                ? ` (+${fmtNum(failed.length - 3)} lainnya).`
+                : "."}
+            </>,
+          );
+        } else {
+          toast.success(
+            `${fmtNum(ok)} model ${
+              hide
+                ? "disembunyikan dari katalog publik"
+                : "ditampilkan kembali di katalog publik"
+            }.`,
+          );
+        }
+      },
     },
-    onSortingChange: setModelSorting,
-    onPaginationChange: setModelPagination,
-    onRowSelectionChange: setRowSelection,
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-  });
+  );
 
   return (
     <Card
@@ -480,78 +302,16 @@ export default function ModelsCard({
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-            <SearchInput
-              value={modelSearch}
-              onChange={changeSearch}
-              placeholder="Cari model…"
-              ariaLabel="Cari model provider ini"
-              className="min-w-[10rem] max-w-sm flex-1"
-            />
-
-            {/* Filter visibilitas dan tombol bersihkan menempel di kanan; di
-                layar sempit keduanya turun ke baris sendiri. */}
-            <div className="ml-auto flex items-center gap-1.5">
-              <div
-                className="inline-flex items-center gap-0.5 rounded-lg border border-border p-0.5"
-                role="group"
-                aria-label="Filter visibilitas model"
-              >
-                {(
-                  [
-                    { value: "all", label: "Semua", count: models.length },
-                    {
-                      value: "visible",
-                      label: "Tampil",
-                      count: models.length - hiddenCount,
-                    },
-                    {
-                      value: "hidden",
-                      label: "Tersembunyi",
-                      count: hiddenCount,
-                    },
-                  ] as {
-                    value: VisibilityFilter;
-                    label: string;
-                    count: number;
-                  }[]
-                ).map((f) => {
-                  const active = visibilityFilter === f.value;
-                  return (
-                    <button
-                      key={f.value}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => changeVisibility(f.value)}
-                      className={`h-7 rounded-md px-2 text-[12px] font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none ${
-                        active
-                          ? "bg-surface-2 text-ink"
-                          : "text-muted hover:bg-surface-2/60 hover:text-ink"
-                      }`}
-                    >
-                      {f.label}{" "}
-                      <span
-                        className={`tabular-nums ${
-                          active ? "text-muted" : "text-faint"
-                        }`}
-                      >
-                        {fmtNum(f.count)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              {filtersActive && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="h-7 rounded-md px-2 text-[12px] font-medium whitespace-nowrap text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-                >
-                  Bersihkan
-                </button>
-              )}
-            </div>
-          </div>
+          <ModelsFilters
+            modelSearch={modelSearch}
+            onSearchChange={changeSearch}
+            visibilityFilter={visibilityFilter}
+            onVisibilityChange={changeVisibility}
+            filtersActive={filtersActive}
+            onReset={resetFilters}
+            totalCount={models.length}
+            hiddenCount={hiddenCount}
+          />
 
           {adminError && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-warning-soft px-4 py-2 text-[12px] text-warning">
@@ -569,14 +329,14 @@ export default function ModelsCard({
             </div>
           )}
           <BulkVisibilityDock
-            mounted={dockMounted}
-            exiting={dockExiting}
-            count={dockCount}
-            visibleCount={dockVisibleCount}
-            hiddenCount={dockHiddenCount}
-            busy={bulkBusy}
-            onHide={() => void bulkToggle(true)}
-            onShow={() => void bulkToggle(false)}
+            mounted={bulk.dockMounted}
+            exiting={bulk.dockExiting}
+            count={bulk.dockCount}
+            visibleCount={bulk.dockVisibleCount}
+            hiddenCount={bulk.dockHiddenCount}
+            busy={bulk.bulkBusy}
+            onHide={() => void bulk.bulkToggle(true)}
+            onShow={() => void bulk.bulkToggle(false)}
             onCancel={() => setRowSelection({})}
           />
 
@@ -642,11 +402,8 @@ export default function ModelsCard({
         providerName={providerName}
         onClose={() => setAddModelOpen(false)}
         onAdded={(fullId) => {
-          invalidateCatalog(qc);
-          setModelSearch("");
-          setVisibilityFilter("all");
-          setModelPagination((p) => ({ ...p, pageIndex: 0 }));
-          setRowSelection({});
+          visibility.refreshCatalog();
+          tableState.resetFilters();
           toast.success(
             <>
               Model custom <strong>{fullId}</strong> ditambahkan ke katalog
@@ -657,10 +414,4 @@ export default function ModelsCard({
       />
     </Card>
   );
-}
-
-function invalidateCatalog(qc: ReturnType<typeof useQueryClient>) {
-  void qc.invalidateQueries({ queryKey: ["admin-models"] });
-  void qc.invalidateQueries({ queryKey: ["models"] });
-  void qc.invalidateQueries({ queryKey: ["admin-providers"] });
 }
