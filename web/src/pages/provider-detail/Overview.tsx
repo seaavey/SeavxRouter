@@ -13,7 +13,7 @@ import {
   formatProviderName,
   type ProviderRow,
 } from "@/lib/providers";
-import { DOT_TONE, type OverviewMetric } from "./ranges";
+import { DOT_TONE, type OverviewMetric } from "@/lib/providerRanges";
 
 /** Header provider: identitas + metadata satu baris, tanpa badge. */
 export function ProviderHeader({

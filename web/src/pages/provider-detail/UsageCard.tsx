@@ -2,7 +2,7 @@ import { Card, fmtCompact, fmtNum, fmtPercent, fmtDuration } from "@/components/
 import { LineChart, type ChartPoint } from "@/components/LineChart";
 import type { UsageGroup } from "@/lib/apiTypes";
 import type { UsageRange } from "@/lib/queries";
-import { RANGES, fmtDayKey, type RangeChoice } from "./ranges";
+import { RANGES, fmtDayKey, type RangeChoice } from "@/lib/providerRanges";
 import { SmallMetric } from "./Overview";
 
 export interface RequestStatsSummary {

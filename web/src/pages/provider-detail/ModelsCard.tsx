@@ -33,7 +33,7 @@ import TableRowsSkeleton from "@/components/skeletons/shared/TableRowsSkeleton";
 import ModelsTable from "./ModelsTable";
 import { CopyModelButton, ModelVisibilityButton } from "./ModelButtons";
 import BulkVisibilityDock from "./BulkVisibilityDock";
-import type { VisibilityFilter } from "./ranges";
+import type { VisibilityFilter } from "@/lib/providerRanges";
 
 const modelColumnHelper = createColumnHelper<ProviderModelRow>();
 
