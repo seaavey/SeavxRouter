@@ -39,7 +39,7 @@ import { ProviderHeader, OverviewMetrics } from "./Overview";
 import { UsageCard } from "./UsageCard";
 import ModelsCard from "./ModelsCard";
 import RecentRequestsCard from "./RecentRequestsCard";
-import { ProviderDetailSkeleton } from "./ProviderDetailSkeleton";
+import ProviderDetailSkeleton from "@/components/skeletons/provider-detail/ProviderDetailSkeleton";
 import {
   AUTO_DAYS,
   AUTO_RANGE,

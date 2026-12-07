@@ -16,8 +16,8 @@ import {
   EmptyState,
   ErrorBox,
   PageHeader,
-  TableSkeleton,
 } from "@/components/ui";
+import TableSkeleton from "@/components/skeletons/shared/TableSkeleton";
 import useLogColumns from "./Columns";
 import { LogsFilters, type LogRangeFilter, type LogStatusFilter } from "./LogsFilters";
 import LogsTable from "./LogsTable";

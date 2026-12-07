@@ -9,11 +9,11 @@ import {
   Card,
   EmptyState,
   ErrorBox,
-  ListSkeleton,
   PageHeader,
   ResponsiveDialog,
   SearchInput,
 } from "@/components/ui";
+import ListSkeleton from "@/components/skeletons/shared/ListSkeleton";
 import { ComboDialog } from "@/components/dialogs";
 import ComboRow from "./ComboRow";
 

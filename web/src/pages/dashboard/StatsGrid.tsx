@@ -7,7 +7,6 @@ import {
   AnimatedNumber,
   ErrorBox,
   Stat,
-  StatSkeleton,
   fmtCompact,
   fmtCostLocal,
   fmtDuration,
@@ -16,6 +15,7 @@ import {
   fmtTime,
   fmtUsd,
 } from "@/components/ui";
+import StatsGridSkeleton from "@/components/skeletons/dashboard/StatsGridSkeleton";
 
 /**
  * Enam kartu ringkasan dashboard. Angka pemakaian dianimasikan, sedangkan
@@ -53,7 +53,7 @@ export default function StatsGrid({
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {usagePending ? (
-        Array.from({ length: 6 }).map((_, i) => <StatSkeleton key={i} />)
+        <StatsGridSkeleton />
       ) : (
         <>
           <Stat

@@ -12,6 +12,8 @@ import {
   fmtPercent,
   fmtTime,
 } from './ui'
+import AccountRowSkeleton from "@/components/skeletons/accounts/AccountRowSkeleton"
+import AccountTableSkeleton from "@/components/skeletons/accounts/AccountTableSkeleton"
 
 /*
  * Hierarki visual akun, dari atas ke bawah:
@@ -34,8 +36,9 @@ import {
  *     detail yang sama dengan list vertikal.
  */
 
-/** Padding baris akun. Dipakai bersama skeleton agar baris placeholder dan
- * baris asli punya tinggi yang sama (tidak ada lonjakan layout). */
+/** Padding baris akun. Nilai yang sama dipakai `AccountRowSkeleton` di
+ * `components/skeletons/accounts/` agar baris placeholder dan baris asli
+ * punya tinggi yang sama (tidak ada lonjakan layout). */
 const ROW_CLS = 'px-4 py-3.5'
 
 /** Tone semantik dari sisa kuota. Ambang sama untuk strip dan bar. */
@@ -86,37 +89,6 @@ function StatusText({ status }: { status: string }) {
         {label}
       </span>
     </span>
-  )
-}
-
-/** Skeleton untuk satu baris akun: bentuknya sama persis dengan `AccountRow`
- * (judul + status, metadata dua kolom, satu bar kuota) supaya tata letak tidak
- * meloncat saat data asli menggantikan placeholder. */
-export function AccountRowSkeleton({ compact = false }: { compact?: boolean }) {
-  return (
-    <li className={compact ? 'py-2.5' : ROW_CLS} aria-hidden="true">
-      <div className="flex items-start justify-between gap-4">
-        <Skeleton className="h-[15px] w-44 max-w-[55%]" />
-        <Skeleton className="h-[13px] w-16" />
-      </div>
-      <div className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
-        {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="flex items-baseline gap-2">
-            <Skeleton className="h-[11px] w-[72px]" />
-            <Skeleton className="h-[11px] w-24 max-w-[40%]" />
-          </div>
-        ))}
-      </div>
-      <div className="mt-2.5 space-y-1.5">
-        {Array.from({ length: 2 }).map((_, i) => (
-          <div key={i} className="flex items-center gap-2.5">
-            <Skeleton className="h-[10px] w-8" />
-            <Skeleton className="h-1 flex-1 rounded-full" />
-            <Skeleton className="h-[11px] w-[52px]" />
-          </div>
-        ))}
-      </div>
-    </li>
   )
 }
 
@@ -457,45 +429,6 @@ function hottestWindow(account: AccountQuota): QuotaWindow | undefined {
 
 /** Jumlah akun yang tampil di tabel sebelum "Tampilkan semua" ditekan. */
 const TABLE_PREVIEW = 10
-
-/**
- * Kerangka tabel akun: kepala dan baris tiruan dengan tinggi yang sama
- * seperti tabel asli (`py-1.5`, tombol detail 24px), supaya kartu tidak
- * meloncat saat data menggantikan placeholder.
- */
-function AccountTableSkeleton() {
-  return (
-    <div className="overflow-x-auto" aria-hidden="true">
-      <table className="w-full min-w-[460px] text-left">
-        <thead>
-          <tr className="border-b border-border">
-            <th className="w-[160px] px-4 py-1.5 sm:w-[240px]"><Skeleton className="h-[15px] w-10" /></th>
-            <th className="w-[110px] px-4 py-1.5 sm:w-[140px]"><Skeleton className="h-[15px] w-12" /></th>
-            <th className="px-4 py-1.5"><Skeleton className="h-[15px] w-16" /></th>
-            <th className="hidden w-[90px] px-4 py-1.5 sm:table-cell"><Skeleton className="ml-auto h-[15px] w-10" /></th>
-            <th className="w-[40px] px-2 py-1.5"><Skeleton className="ml-auto h-6 w-6" /></th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <tr key={i}>
-              <td className="px-4 py-1.5"><Skeleton className="h-5 w-44 max-w-full" /></td>
-              <td className="px-4 py-1.5"><Skeleton className="h-[17px] w-16" /></td>
-              <td className="px-4 py-1.5">
-                <div className="flex min-w-[120px] items-center gap-2.5 sm:min-w-[170px]">
-                  <Skeleton className="h-1 min-w-[72px] flex-1 rounded-full" />
-                  <Skeleton className="h-[17px] w-[52px] shrink-0" />
-                </div>
-              </td>
-              <td className="hidden px-4 py-1.5 sm:table-cell"><Skeleton className="ml-auto h-[17px] w-10" /></td>
-              <td className="px-2 py-1.5"><Skeleton className="ml-auto h-6 w-6" /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
 
 /**
  * Tabel akun untuk halaman detail provider: satu baris per akun berisi

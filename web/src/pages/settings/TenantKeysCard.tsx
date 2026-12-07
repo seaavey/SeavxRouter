@@ -9,10 +9,10 @@ import {
   ErrorBox,
   Input,
   Label,
-  ListSkeleton,
   ResponsiveDialog,
   fmtTime,
 } from "@/components/ui";
+import ListSkeleton from "@/components/skeletons/shared/ListSkeleton";
 import { isDisabled } from "./errors";
 
 /**

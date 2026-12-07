@@ -3,13 +3,13 @@ import type { UsageGroup, UsageTotals } from "@/lib/api";
 import {
   AnimatedNumber,
   Card,
-  ChartSkeleton,
   EmptyState,
   ErrorBox,
   GrowBar,
   fmtNum,
   fmtTime,
 } from "@/components/ui";
+import UsageByProviderCardSkeleton from "@/components/skeletons/dashboard/UsageByProviderCardSkeleton";
 
 /**
  * Kartu "Pemakaian per provider": bar horizontal permintaan per provider,
@@ -50,7 +50,7 @@ export default function UsageByProviderCard({
       }
     >
       {pending ? (
-        <ChartSkeleton />
+        <UsageByProviderCardSkeleton />
       ) : error ? (
         <ErrorBox error={error} onRetry={onRetry} />
       ) : topProviders.length === 0 ? (

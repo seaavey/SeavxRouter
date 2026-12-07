@@ -12,11 +12,11 @@ import {
   ErrorBox,
   StatusDot,
   StatusPill,
-  TableSkeleton,
   fmtDuration,
   fmtNum,
   fmtTime,
 } from "@/components/ui";
+import RecentRequestsCardSkeleton from "@/components/skeletons/dashboard/RecentRequestsCardSkeleton";
 import {
   DataTableHead,
   DataTableRow,
@@ -129,7 +129,7 @@ export default function RecentRequestsCard({
       bodyClassName="pt-3"
     >
       {pending ? (
-        <TableSkeleton rows={6} cols={7} />
+        <RecentRequestsCardSkeleton />
       ) : error ? (
         <ErrorBox error={error} onRetry={onRetry} />
       ) : logs.length === 0 ? (

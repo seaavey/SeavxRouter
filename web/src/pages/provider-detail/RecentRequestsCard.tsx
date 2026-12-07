@@ -21,7 +21,7 @@ import {
   DataTableRow,
   TablePagination,
 } from "@/components/DataTable";
-import { TableRowsSkeleton } from "./ProviderDetailSkeleton";
+import TableRowsSkeleton from "@/components/skeletons/shared/TableRowsSkeleton";
 
 const RIGHT_ALIGNED = new Set(["status", "latency", "token", "id"]);
 

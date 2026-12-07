@@ -27,7 +27,7 @@ import {
   StatusDot,
   fmtNum,
 } from "@/components/ui";
-import { TableRowsSkeleton } from "./ProviderDetailSkeleton";
+import TableRowsSkeleton from "@/components/skeletons/shared/TableRowsSkeleton";
 import ModelsTable from "./ModelsTable";
 import { CopyModelButton, ModelVisibilityButton } from "./ModelButtons";
 import BulkVisibilityDock from "./BulkVisibilityDock";

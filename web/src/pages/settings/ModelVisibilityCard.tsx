@@ -8,9 +8,9 @@ import {
   EmptyState,
   ErrorBox,
   Input,
-  ListSkeleton,
   Skeleton,
 } from "@/components/ui";
+import ListSkeleton from "@/components/skeletons/shared/ListSkeleton";
 import { is404 } from "./errors";
 
 /** Kartu "Manajemen model": cari model lalu sembunyikan/tampilkan. */

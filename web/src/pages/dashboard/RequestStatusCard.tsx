@@ -1,11 +1,11 @@
 import type { LogStats } from "@/lib/api";
 import {
   Card,
-  ChartSkeleton,
   ErrorBox,
   GrowBar,
   fmtNum,
 } from "@/components/ui";
+import RequestStatusCardSkeleton from "@/components/skeletons/dashboard/RequestStatusCardSkeleton";
 
 /** Kartu "Status request": distribusi 2xx/4xx/5xx pada rentang ini. */
 export default function RequestStatusCard({
@@ -33,7 +33,7 @@ export default function RequestStatusCard({
       subtitle="Distribusi seluruh request pada rentang ini"
     >
       {pending ? (
-        <ChartSkeleton rows={4} />
+        <RequestStatusCardSkeleton />
       ) : error ? (
         <ErrorBox error={error} onRetry={onRetry} />
       ) : !stats || stats.requests === 0 ? (

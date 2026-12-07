@@ -22,7 +22,8 @@ import {
 import { Button, EmptyState, ErrorBox, PageHeader } from "@/components/ui";
 import { useProviderColumns } from "./Columns";
 import ProviderTable from "./ProviderTable";
-import { ProviderTableSkeleton, ProvidersPageSkeleton } from "./ProvidersPageSkeleton";
+import ProvidersPageSkeleton from "@/components/skeletons/providers/ProvidersPageSkeleton";
+import ProviderTableSkeleton from "@/components/skeletons/providers/ProviderTableSkeleton";
 
 export default function ProvidersPage() {
   const adminQ = useQuery(adminProvidersQueryOptions());

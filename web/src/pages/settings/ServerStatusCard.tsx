@@ -3,8 +3,8 @@ import {
   Card,
   EmptyState,
   ErrorBox,
-  KeyValueSkeleton,
 } from "@/components/ui";
+import KeyValueSkeleton from "@/components/skeletons/shared/KeyValueSkeleton";
 import { is404 } from "./errors";
 
 /** Kartu "Status server": versi, commit, dan seluruh field status. */

@@ -3,11 +3,11 @@ import {
   AnimatedNumber,
   Card,
   ErrorBox,
-  KeyValueSkeleton,
   StatusDot,
   fmtBytes,
   fmtPercent,
 } from "@/components/ui";
+import CompressionCardSkeleton from "@/components/skeletons/dashboard/CompressionCardSkeleton";
 
 /** Kartu "Kompresi": tool result yang ditulis ulang sebelum ke backend. */
 export default function CompressionCard({
@@ -27,7 +27,7 @@ export default function CompressionCard({
       subtitle="Tool result yang ditulis ulang sebelum ke backend"
     >
       {pending ? (
-        <KeyValueSkeleton rows={3} />
+        <CompressionCardSkeleton />
       ) : error ? (
         <ErrorBox error={error} onRetry={onRetry} />
       ) : data ? (

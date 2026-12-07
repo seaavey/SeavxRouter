@@ -17,6 +17,6 @@ export * from "./primitives";
 export * from "./feedback";
 export { default as Spinner } from "./spinner";
 export { default as Progress } from "./progress";
-export * from "./skeleton";
+export { default as Skeleton } from "./skeleton";
 export { default as ResponsiveDialog } from "./dialog";
 export * from "./motion";

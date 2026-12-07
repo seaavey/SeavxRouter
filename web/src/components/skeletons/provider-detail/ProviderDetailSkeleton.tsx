@@ -1,49 +1,8 @@
 import { AccountStatsStrip, AccountTable } from "@/components/Accounts";
 import { Card, Skeleton } from "@/components/ui";
+import TableRowsSkeleton from "@/components/skeletons/shared/TableRowsSkeleton";
 import type { AccountStats } from "@/lib/providers";
-
-export interface SkeletonCol {
-  /** Lebar tetap (px) atau persentase string. */
-  w: number | string;
-  maxW?: number;
-  right?: boolean;
-  /** Kelas responsif, mis. 'hidden sm:block', mengikuti kolom tabel asli. */
-  hidden?: string;
-}
-
-/**
- * Placeholder tabel Models/Recent requests. Kolomnya mengikuti tabel asli
- * dan barisnya berbagi tinggi `py-1.5` + `border-t`, jadi posisi kartu di
- * bawahnya tidak bergeser saat data tiba.
- */
-export function TableRowsSkeleton({
-  rows,
-  cols,
-}: {
-  rows: number;
-  cols: SkeletonCol[];
-}) {
-  return (
-    <div aria-hidden="true">
-      {Array.from({ length: rows }).map((_, r) => (
-        <div
-          key={r}
-          className="flex items-center gap-4 border-t border-border px-4 py-1.5"
-        >
-          {cols.map((c, i) => (
-            <Skeleton
-              key={i}
-              className={`h-[15px] shrink-0 ${c.hidden ?? ""} ${
-                c.right ? "ml-auto" : ""
-              }`}
-              style={{ width: c.w, maxWidth: c.maxW }}
-            />
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
+import cn from "@/lib/cn";
 
 /** Stats kosong untuk kerangka; nilainya tidak pernah dirender saat pending. */
 const EMPTY_STATS: AccountStats = {
@@ -63,7 +22,7 @@ const EMPTY_STATS: AccountStats = {
  * blok disamakan, jadi tidak ada lonjakan layout saat data menggantikannya.
  * `toolbar` dimatikan saat muat ulang, karena toolbar asli tetap dirender.
  */
-export function ProviderDetailSkeleton({
+export default function ProviderDetailSkeleton({
   toolbar = true,
   label = "Memuat provider…",
 }: {
@@ -98,7 +57,7 @@ export function ProviderDetailSkeleton({
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-1">
             {["w-24", "w-16", "w-20", "w-24", "w-20"].map((w, i) => (
-              <Skeleton key={i} className={`h-4 ${w}`} />
+              <Skeleton key={i} className={cn("h-4", w)} />
             ))}
           </div>
         </div>
