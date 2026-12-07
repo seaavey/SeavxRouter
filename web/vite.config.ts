@@ -14,7 +14,12 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-  base: './',
+  // Served at /admin/ in every environment (embedded in the Go binary),
+  // so asset URLs must be absolute under that prefix. A relative base
+  // ('./') resolves assets against the current route, which breaks deep
+  // routes on direct load or refresh: /admin/providers/<name> would
+  // request /admin/providers/assets/... and get the SPA fallback HTML.
+  base: '/admin/',
   build: {
     // Output langsung ke folder yang di-embed binary Go (internal/webui),
     // supaya `bun run build` saja sudah cukup — tidak perlu salin manual.
