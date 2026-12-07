@@ -4,6 +4,7 @@ import { Plus } from "lucide-react";
 import { api, normalizeCombos, type ApiError } from "@/lib/api";
 import moveMember from "@/lib/combos";
 import { adminCombosQueryOptions, modelsQueryOptions } from "@/lib/queries";
+import useDelayedFlag from "@/hooks/useDelayedFlag";
 import useSonner from "@/hooks/useSonner";
 import {
   Button,
@@ -13,7 +14,7 @@ import {
   ResponsiveDialog,
   SearchInput,
 } from "@/components/ui";
-import ListSkeleton from "@/components/skeletons/shared/ListSkeleton";
+import ComboListSkeleton from "@/components/skeletons/combo/ComboListSkeleton";
 import { ComboDialog } from "@/components/dialogs";
 import ComboRow from "./ComboRow";
 
@@ -146,6 +147,10 @@ export default function ComboPage() {
   const combosUnavailable =
     combosQ.isError && [404, 503].includes((combosQ.error as ApiError)?.status ?? 0);
 
+  // Held for 120ms so the skeleton does not flash when the combos are
+  // already cached and arrive before that.
+  const skeletonVisible = useDelayedFlag(120);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -172,9 +177,11 @@ export default function ComboPage() {
 
       <Card bodyClassName="!px-0 !py-0">
         {combosQ.isPending ? (
-          <div className="px-4 py-3">
-            <ListSkeleton rows={4} />
-          </div>
+          skeletonVisible ? (
+            <ComboListSkeleton rows={4} />
+          ) : (
+            <div className="h-4" aria-hidden="true" />
+          )
         ) : combosQ.isError ? (
           <div className="px-4 py-3">
             {combosUnavailable ? (
