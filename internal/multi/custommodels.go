@@ -78,9 +78,12 @@ func (c *CustomModels) refresh() {
 	if c == nil {
 		return
 	}
-	info, err := os.Stat(c.path)
+	// Stat under the lock: a Stat taken before the lock can go stale while
+	// a concurrent Add saves, and the "file missing" branch below would
+	// then wipe in-memory IDs that were already persisted.
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	info, err := os.Stat(c.path)
 	if err != nil {
 		if c.ids != nil {
 			c.ids = nil
@@ -129,12 +132,18 @@ func (c *CustomModels) Add(id string) (bool, error) {
 		return false, err
 	}
 	c.refresh()
+	// Serialize the whole snapshot-and-save cycle: two concurrent Adds
+	// would otherwise both snapshot the same set and the second save
+	// would silently drop the first ID. The lock is held across the file
+	// write; the in-memory set is updated directly afterwards instead of
+	// reloading (reload would deadlock under the lock, and the file now
+	// holds exactly this list).
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.ids == nil {
 		c.ids = map[string]bool{}
 	}
 	if c.ids[id] {
-		c.mu.Unlock()
 		return false, nil
 	}
 	ids := make([]string, 0, len(c.ids)+1)
@@ -142,12 +151,10 @@ func (c *CustomModels) Add(id string) (bool, error) {
 		ids = append(ids, existing)
 	}
 	ids = append(ids, id)
-	c.mu.Unlock()
-
 	if err := c.save(ids); err != nil {
 		return false, err
 	}
-	c.reload()
+	c.ids[id] = true
 	return true, nil
 }
 

@@ -2,9 +2,11 @@ package multi
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 
 	"seavxrouter/internal/backend"
@@ -53,6 +55,50 @@ func TestCustomModelsAddPersistsAndReloads(t *testing.T) {
 	}
 	if ids := reloaded.IDs(); !slices.Equal(ids, []string{"runcrate/custom-1"}) {
 		t.Fatalf("IDs = %v", ids)
+	}
+}
+
+func TestCustomModelsAddConcurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "custom-models.txt")
+	c := NewCustomModels(path)
+
+	// N parallel Adds of distinct IDs must all survive: without
+	// serialization each Add snapshots the same file content and the last
+	// save wins, silently dropping the others.
+	const n = 16
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	added := make([]bool, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			var err error
+			added[i], err = c.Add(fmt.Sprintf("runcrate/custom-%02d", i))
+			if err != nil {
+				errs[i] = err
+			}
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("Add %d: %v", i, err)
+		}
+		if !added[i] {
+			t.Fatalf("Add %d reported already-registered", i)
+		}
+	}
+	want := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		want = append(want, fmt.Sprintf("runcrate/custom-%02d", i))
+	}
+	if ids := c.IDs(); !slices.Equal(ids, want) {
+		t.Fatalf("after %d parallel Adds, IDs = %v, want %v", n, ids, want)
+	}
+	reloaded := NewCustomModels(path)
+	if ids := reloaded.IDs(); !slices.Equal(ids, want) {
+		t.Fatalf("reloaded IDs = %v, want %v", ids, want)
 	}
 }
 
