@@ -48,7 +48,11 @@ type Server struct {
 	authFile     string
 	usageDBPath  string
 	keysDBPath   string
-	pricingFile  string
+	// dbPath/unifiedDB describe the single seavx.db selected by -db; they
+	// replace the legacy paths in admin status when unifiedDB is true.
+	dbPath      string
+	unifiedDB   bool
+	pricingFile string
 	// adminMu serializes the admin write paths (combo create/delete and
 	// model hide/unhide), which each do a file read-modify-write. Without
 	// it, concurrent writes can silently lose each other's update.
@@ -108,6 +112,15 @@ func WithUsageDBPath(path string) ServerOption {
 // WithKeysDBPath records the keys SQLite path for admin status/storage.
 func WithKeysDBPath(path string) ServerOption {
 	return func(s *Server) { s.keysDBPath = path }
+}
+
+// WithSeavxDB records the unified database path and selects unified storage
+// reporting in admin status instead of the legacy usage/keys files.
+func WithSeavxDB(path string) ServerOption {
+	return func(s *Server) {
+		s.dbPath = path
+		s.unifiedDB = true
+	}
 }
 
 // WithPricingFile records the -pricing file: overrides set from the panel

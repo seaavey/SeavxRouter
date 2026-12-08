@@ -73,11 +73,32 @@ func TestResolveServer(t *testing.T) {
 	}
 }
 
+func TestStoreDisabled(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"", true}, {"off", true}, {" OFF ", true}, {"none", true},
+		{"/tmp/seavx.db", false}, {"usage.db", false},
+	} {
+		if got := storeDisabled(tc.in); got != tc.want {
+			t.Fatalf("storeDisabled(%q) = %v", tc.in, got)
+		}
+	}
+}
+
 func TestRunKeyCmd(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "keys.db")
+	dir := t.TempDir()
+	db := filepath.Join(dir, "seavx.db")
+	legacy := filepath.Join(dir, "legacy.db")
+	// Every invocation names both files so the test never reads or writes
+	// ~/.seavx: -db is the unified store, -keys-db is only an import source.
+	withDB := func(args ...string) []string {
+		return append(append([]string{}, args...), "-db", db, "-keys-db", legacy)
+	}
 	var out, errOut bytes.Buffer
 
-	if code := runKeyCmd([]string{"create", "acme", "-budget", "5", "-limit-token", "250000", "-keys-db", db}, &out, &errOut); code != 0 {
+	if code := runKeyCmd(withDB("create", "acme", "-budget", "5", "-limit-token", "250000"), &out, &errOut); code != 0 {
 		t.Fatalf("create exit = %d, stderr = %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), `created API key "acme"`) || !strings.Contains(out.String(), "sk-svr-") {
@@ -85,7 +106,7 @@ func TestRunKeyCmd(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := runKeyCmd([]string{"list", "-keys-db", db}, &out, &errOut); code != 0 {
+	if code := runKeyCmd(withDB("list"), &out, &errOut); code != 0 {
 		t.Fatalf("list exit = %d, stderr = %s", code, errOut.String())
 	}
 	for _, want := range []string{"acme", "$5.00/mo", "250000/mo", "active"} {
@@ -95,29 +116,67 @@ func TestRunKeyCmd(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := runKeyCmd([]string{"revoke", "1", "-keys-db", db}, &out, &errOut); code != 0 {
+	if code := runKeyCmd(withDB("revoke", "1"), &out, &errOut); code != 0 {
 		t.Fatalf("revoke exit = %d, stderr = %s", code, errOut.String())
 	}
 	out.Reset()
-	if code := runKeyCmd([]string{"list", "-keys-db", db}, &out, &errOut); code != 0 {
+	if code := runKeyCmd(withDB("list"), &out, &errOut); code != 0 {
 		t.Fatalf("list after revoke exit = %d, stderr = %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), "revoked") {
 		t.Fatalf("list after revoke = %s", out.String())
 	}
 
-	if code := runKeyCmd([]string{"create", "acme", "-keys-db", db}, io.Discard, io.Discard); code != 1 {
+	if code := runKeyCmd(withDB("create", "acme"), io.Discard, io.Discard); code != 1 {
 		t.Fatalf("duplicate create exit = %d", code)
 	}
-	if code := runKeyCmd([]string{"create", "bad-limit", "-limit-token", "-1", "-keys-db", db}, io.Discard, io.Discard); code != 1 {
+	if code := runKeyCmd(withDB("create", "bad-limit", "-limit-token", "-1"), io.Discard, io.Discard); code != 1 {
 		t.Fatalf("negative limit create exit = %d", code)
 	}
-	if code := runKeyCmd([]string{"bogus"}, io.Discard, io.Discard); code != 2 {
+	if code := runKeyCmd(withDB("bogus"), io.Discard, io.Discard); code != 2 {
 		t.Fatalf("unknown action exit = %d", code)
 	}
-	if code := runKeyCmd([]string{"revoke", "99", "-keys-db", db}, io.Discard, io.Discard); code != 1 {
+	if code := runKeyCmd(withDB("revoke", "99"), io.Discard, io.Discard); code != 1 {
 		t.Fatalf("missing revoke exit = %d", code)
 	}
+
+	t.Run("unified create stays in seavx.db", func(t *testing.T) {
+		dir := t.TempDir()
+		db := filepath.Join(dir, "seavx.db")
+		legacy := filepath.Join(dir, "legacy.db")
+		var out, errOut bytes.Buffer
+		if code := runKeyCmd([]string{"create", "acme", "-db", db, "-keys-db", legacy}, &out, &errOut); code != 0 {
+			t.Fatalf("create exit = %d, stderr = %s", code, errOut.String())
+		}
+		out.Reset()
+		if code := runKeyCmd([]string{"list", "-db", db, "-keys-db", legacy}, &out, &errOut); code != 0 {
+			t.Fatalf("list exit = %d, stderr = %s", code, errOut.String())
+		}
+		if !strings.Contains(out.String(), "acme") {
+			t.Fatalf("list output = %s", out.String())
+		}
+		for _, name := range []string{"keys.db", "usage.db"} {
+			if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+				t.Fatalf("%s was created next to the unified db: %v", name, err)
+			}
+		}
+	})
+
+	t.Run("unified list imports legacy keys", func(t *testing.T) {
+		dir := t.TempDir()
+		db := filepath.Join(dir, "seavx.db")
+		legacy := filepath.Join(dir, "legacy.db")
+		if code := runKeyCmd([]string{"create", "legacy-key", "-db", "off", "-keys-db", legacy}, io.Discard, io.Discard); code != 0 {
+			t.Fatalf("legacy create exit = %d", code)
+		}
+		var out, errOut bytes.Buffer
+		if code := runKeyCmd([]string{"list", "-db", db, "-keys-db", legacy}, &out, &errOut); code != 0 {
+			t.Fatalf("list exit = %d, stderr = %s", code, errOut.String())
+		}
+		if !strings.Contains(out.String(), "legacy-key") {
+			t.Fatalf("list output = %s", out.String())
+		}
+	})
 }
 
 func newCustomProviderServer(t *testing.T) *httptest.Server {

@@ -47,6 +47,16 @@ func compressionEnabled(v string) bool {
 	return true
 }
 
+// storeDisabled reports the sentinels that turn a SQLite-backed subsystem off:
+// an empty value, "off" or "none", case-insensitively and ignoring space.
+func storeDisabled(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "off", "none":
+		return true
+	}
+	return false
+}
+
 // localServerURL turns a listen address into a URL the tui can dial.
 func localServerURL(listen string) string {
 	host, port, err := net.SplitHostPort(listen)
@@ -179,6 +189,7 @@ func main() {
 	apiBase := fs.String("api-base", antigravity.DefaultAPIBase, "Antigravity API base URL")
 	apiKey := fs.String("api-key", "", "require this bearer token on /v1/* (empty = no auth)")
 	defaultModel := fs.String("default-model", "", "model used when the request omits one")
+	dbFlag := fs.String("db", httpapi.DefaultDBPath(), `SQLite state file (empty or "off" = legacy usage.db/keys.db)`)
 	usageDB := fs.String("usage-db", httpapi.DefaultUsageDBPath(), `SQLite file for token usage tracking (empty or "off" disables)`)
 	keysDB := fs.String("keys-db", httpapi.DefaultKeysDBPath(), `SQLite file for tenant API keys (empty or "off" disables)`)
 	compressFlag := fs.String("compress", "on", "compress large tool-result output: on|off")
@@ -419,33 +430,72 @@ func main() {
 	provider = multi
 
 	var usageStore *httpapi.UsageStore
-	switch *usageDB {
-	case "", "off", "none":
-		slog.Info("usage tracking disabled")
-	default:
-		store, err := httpapi.OpenUsageStore(*usageDB)
-		if err != nil {
-			slog.Error("cannot open usage db", "err", err)
-			os.Exit(1)
-		}
-		defer store.Close()
-		usageStore = store
-		slog.Info("usage tracking enabled", "db", *usageDB)
-	}
-
 	var keyStore *httpapi.KeyStore
-	switch *keysDB {
-	case "", "off", "none":
-		slog.Info("api key store disabled")
-	default:
-		ks, err := httpapi.OpenKeyStore(*keysDB)
+	unified := !storeDisabled(*dbFlag)
+	if unified {
+		// In unified mode the legacy flags are read-only import sources and
+		// every new write goes to seavx.db.
+		seavxDB, err := httpapi.OpenSeavxDB(*dbFlag)
 		if err != nil {
-			slog.Error("cannot open api key db", "err", err)
+			slog.Error("cannot open seavx db", "err", err)
 			os.Exit(1)
 		}
-		defer ks.Close()
-		keyStore = ks
-		slog.Info("api key store enabled", "db", *keysDB)
+		slog.Info("unified database enabled", "db", *dbFlag)
+		// Registered before the usage-store defer so the store stops its
+		// writer before the database handles close.
+		defer seavxDB.Close()
+		if !storeDisabled(*usageDB) && *usageDB != httpapi.DefaultUsageDBPath() {
+			slog.Warn("legacy -usage-db path is import-only; new data goes to -db", "usage_db", *usageDB, "db", *dbFlag)
+		}
+		if !storeDisabled(*keysDB) && *keysDB != httpapi.DefaultKeysDBPath() {
+			slog.Warn("legacy -keys-db path is import-only; new data goes to -db", "keys_db", *keysDB, "db", *dbFlag)
+		}
+		if err := httpapi.ImportLegacy(seavxDB, *usageDB, *keysDB); err != nil {
+			slog.Error("cannot import legacy data", "err", err)
+			os.Exit(1)
+		}
+		if !storeDisabled(*usageDB) {
+			usageStore = httpapi.OpenUnifiedUsageStore(seavxDB)
+			defer usageStore.Close()
+			slog.Info("usage tracking enabled", "db", *dbFlag)
+		} else {
+			slog.Info("usage tracking disabled")
+		}
+		if !storeDisabled(*keysDB) {
+			keyStore = httpapi.NewKeyStore(seavxDB.Write(), seavxDB.Read())
+			slog.Info("api key store enabled", "db", *dbFlag)
+		} else {
+			slog.Info("api key store disabled")
+		}
+	} else {
+		// Legacy mode: -db off keeps today's split usage.db/keys.db exactly.
+		switch *usageDB {
+		case "", "off", "none":
+			slog.Info("usage tracking disabled")
+		default:
+			store, err := httpapi.OpenUsageStore(*usageDB)
+			if err != nil {
+				slog.Error("cannot open usage db", "err", err)
+				os.Exit(1)
+			}
+			defer store.Close()
+			usageStore = store
+			slog.Info("usage tracking enabled", "db", *usageDB)
+		}
+
+		switch *keysDB {
+		case "", "off", "none":
+			slog.Info("api key store disabled")
+		default:
+			ks, err := httpapi.OpenKeyStore(*keysDB)
+			if err != nil {
+				slog.Error("cannot open api key db", "err", err)
+				os.Exit(1)
+			}
+			defer ks.Close()
+			keyStore = ks
+			slog.Info("api key store enabled", "db", *keysDB)
+		}
 	}
 	if keyStore != nil {
 		keys, err := keyStore.List()
@@ -481,11 +531,15 @@ func main() {
 		httpapi.WithAuthFile(*authFile),
 		httpapi.WithPricingFile(*pricingFile),
 	}
-	if usageStore != nil {
-		serverOpts = append(serverOpts, httpapi.WithUsageDBPath(*usageDB))
-	}
-	if keyStore != nil {
-		serverOpts = append(serverOpts, httpapi.WithKeysDBPath(*keysDB))
+	if unified {
+		serverOpts = append(serverOpts, httpapi.WithSeavxDB(*dbFlag))
+	} else {
+		if usageStore != nil {
+			serverOpts = append(serverOpts, httpapi.WithUsageDBPath(*usageDB))
+		}
+		if keyStore != nil {
+			serverOpts = append(serverOpts, httpapi.WithKeysDBPath(*keysDB))
+		}
 	}
 	if keyStore != nil {
 		serverOpts = append(serverOpts, httpapi.WithKeys(keyStore))
@@ -821,9 +875,9 @@ func runCheck(ctx context.Context, authFile, apiBase string, providers []string)
 // key database. Flags may follow the positional name or id.
 func runKeyCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		fmt.Fprintln(stderr, "usage: seavxrouter key create <name> [-budget USD] [-limit-token N] [-keys-db path]")
-		fmt.Fprintln(stderr, "       seavxrouter key list [-keys-db path]")
-		fmt.Fprintln(stderr, "       seavxrouter key revoke <id> [-keys-db path]")
+		fmt.Fprintln(stderr, "usage: seavxrouter key create <name> [-budget USD] [-limit-token N] [-db path] [-keys-db path]")
+		fmt.Fprintln(stderr, "       seavxrouter key list [-db path] [-keys-db path]")
+		fmt.Fprintln(stderr, "       seavxrouter key revoke <id> [-db path] [-keys-db path]")
 		return 2
 	}
 	action := args[0]
@@ -842,6 +896,7 @@ func runKeyCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	fs := flag.NewFlagSet("seavxrouter key", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	dbPath := fs.String("db", httpapi.DefaultDBPath(), `SQLite state file (empty or "off" = legacy keys.db)`)
 	keysDB := fs.String("keys-db", httpapi.DefaultKeysDBPath(), "SQLite file with tenant API keys")
 	budget := fs.Float64("budget", 0, "create: monthly budget in USD (0 = unlimited)")
 	limitToken := fs.Int64("limit-token", 0, "create: monthly total token limit (0 = unlimited)")
@@ -857,7 +912,7 @@ func runKeyCmd(args []string, stdout, stderr io.Writer) int {
 	switch action {
 	case "create":
 		if positional == "" {
-			fmt.Fprintln(stderr, "usage: seavxrouter key create <name> [-budget USD] [-limit-token N]")
+			fmt.Fprintln(stderr, "usage: seavxrouter key create <name> [-budget USD] [-limit-token N] [-db path]")
 			return 2
 		}
 	case "list":
@@ -878,12 +933,31 @@ func runKeyCmd(args []string, stdout, stderr io.Writer) int {
 		id = parsed
 	}
 
-	store, err := httpapi.OpenKeyStore(*keysDB)
-	if err != nil {
-		fmt.Fprintf(stderr, "cannot open api key db: %v\n", err)
-		return 1
+	var store *httpapi.KeyStore
+	if storeDisabled(*dbPath) {
+		legacy, err := httpapi.OpenKeyStore(*keysDB)
+		if err != nil {
+			fmt.Fprintf(stderr, "cannot open api key db: %v\n", err)
+			return 1
+		}
+		defer legacy.Close()
+		store = legacy
+	} else {
+		db, err := httpapi.OpenSeavxDB(*dbPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "cannot open seavx db: %v\n", err)
+			return 1
+		}
+		defer db.Close()
+		// -keys-db is an import source here, never the write target.
+		if !storeDisabled(*keysDB) {
+			if err := httpapi.ImportLegacy(db, "", *keysDB); err != nil {
+				fmt.Fprintf(stderr, "cannot import legacy keys: %v\n", err)
+				return 1
+			}
+		}
+		store = httpapi.NewKeyStore(db.Write(), db.Read())
 	}
-	defer store.Close()
 
 	switch action {
 	case "create":
