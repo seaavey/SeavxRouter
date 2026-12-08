@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ModelItem } from "@/lib/apiTypes";
 import cn from "@/lib/cn";
 import { Button, Checkbox, Input, ResponsiveDialog } from "@/components/ui";
@@ -30,6 +30,11 @@ export default function ModelCatalogDialog({
   const [query, setQuery] = useState("");
   const [checked, setChecked] = useState<string[]>([]);
   const [limits, setLimits] = useState<Record<string, number>>({});
+  // Internal open state: stay mounted until ResponsiveDialog's exit
+  // animation finishes, then report through onClosed. Confirm stashes
+  // its payload in the ref so onClosed can tell confirm from cancel.
+  const [open, setOpen] = useState(true);
+  const confirmedRef = useRef<string[] | null>(null);
 
   // A new search starts from the capped view again, whatever was expanded.
   useEffect(() => {
@@ -72,19 +77,28 @@ export default function ModelCatalogDialog({
 
   return (
     <ResponsiveDialog
-      open
+      open={open}
       size="lg"
-      onClose={onClose}
+      onClose={() => setOpen(false)}
+      onClosed={() => {
+        const added = confirmedRef.current;
+        confirmedRef.current = null;
+        if (added) onConfirm(added);
+        else onClose();
+      }}
       title="Pilih model"
       description="Centang model untuk ditambahkan sebagai anggota combo."
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={() => setOpen(false)}>
             Batal
           </Button>
           <Button
             disabled={checked.length === 0}
-            onClick={() => onConfirm(checked)}
+            onClick={() => {
+              confirmedRef.current = checked;
+              setOpen(false);
+            }}
           >
             {checked.length > 0 ? `Tambah ${checked.length} model` : "Tambah model"}
           </Button>

@@ -29,12 +29,17 @@
   --color-danger: #b91c1c;
   --color-danger-soft: #fef2f2;
 
-  /* Animasi masuk dialog (overlay/modal/drawer) dan dock aksi massal.
-   * Dipakai sebagai utility animate-*; dimatikan per komponen lewat
-   * motion-reduce:animate-none. Hanya transform/opacity. */
+  /* Animasi masuk/keluar dialog (overlay/modal/drawer) dan dock aksi
+   * massal. Dipakai sebagai utility animate-*; dimatikan per komponen
+   * lewat motion-reduce:animate-none. Hanya transform/opacity. Durasi
+   * keluar harus tetap sinkron dengan EXIT_MS di components/ui/dialog.tsx
+   * (mobile 220ms mengikuti drawer-out, desktop 140ms mengikuti modal-out). */
   --animate-overlay-in: overlay-in 160ms ease-out;
   --animate-modal-in: modal-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
   --animate-drawer-in: drawer-in 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-overlay-out: overlay-out 160ms ease-in forwards;
+  --animate-modal-out: modal-out 140ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  --animate-drawer-out: drawer-out 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   --animate-dock-in: dock-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
   --animate-dock-out: dock-out 160ms ease-in forwards;
   /* Bucket chart Logs yang baru masuk tumbuh dari baseline. */
@@ -66,6 +71,34 @@
     to {
       opacity: 1;
       transform: translateY(0);
+    }
+  }
+  @keyframes overlay-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes modal-out {
+    from {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.97) translateY(4px);
+    }
+  }
+  /* --dlg-exit-from carries the drag-to-close offset so a drawer flung
+   * downward continues from the finger instead of snapping back to 0. */
+  @keyframes drawer-out {
+    from {
+      transform: translateY(var(--dlg-exit-from, 0px));
+    }
+    to {
+      transform: translateY(100%);
     }
   }
   @keyframes dock-in {

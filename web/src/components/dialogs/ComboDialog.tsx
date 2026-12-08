@@ -32,6 +32,9 @@ export default function ComboDialog({
   const [name, setName] = useState(initial?.name ?? "");
   const [members, setMembers] = useState<string[]>(initial?.models ?? []);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  // Internal open state: stay mounted until ResponsiveDialog's exit
+  // animation finishes, then hand the real close back to the parent.
+  const [open, setOpen] = useState(true);
   const { toast } = useSonner();
   const formId = useId();
   const nameId = useId();
@@ -49,7 +52,7 @@ export default function ComboDialog({
         </>,
         initial?.name,
       );
-      onClose();
+      setOpen(false);
     },
     onError: (e) => toast.error((e as Error).message),
   });
@@ -59,20 +62,21 @@ export default function ComboDialog({
   return (
     <>
       <ResponsiveDialog
-        open
+        open={open}
         size="lg"
-        onClose={onClose}
+        onClose={() => setOpen(false)}
+        onClosed={onClose}
         title={initial ? `Edit combo ${initial.name}` : "Buat combo baru"}
         description={
           initial
-            ? "Ubah nama dan/atau anggota combo. Urutan anggota di sini juga menentukan prioritas."
+            ? "Ubah nama dan anggota combo. Urutannya menentukan prioritas fallback."
             : "Beri nama combo, lalu pilih model anggotanya dari katalog."
         }
         footer={
           <>
             <Button
               variant="ghost"
-              onClick={onClose}
+              onClick={() => setOpen(false)}
               disabled={save.isPending}
             >
               Batal
@@ -93,7 +97,7 @@ export default function ComboDialog({
       >
         <form
           id={formId}
-          className="space-y-3"
+          className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
             if (!canSubmit) return;
@@ -111,7 +115,7 @@ export default function ComboDialog({
               data-autofocus
               className="font-mono"
             />
-            <span className="mt-1 block text-[11px] font-normal text-faint">
+            <span className="mt-1 block text-[12px] font-normal text-muted">
               Huruf kecil, angka, _ atau -; diawali huruf.
             </span>
           </div>
@@ -123,17 +127,16 @@ export default function ComboDialog({
                 size="sm"
                 onClick={() => setCatalogOpen(true)}
               >
-                <Plus size={13} aria-hidden="true" />
+                <Plus size={14} aria-hidden="true" />
                 Pilih dari katalog
               </Button>
             </div>
             <div className="mt-1">
               <ModelPicker value={members} onChange={setMembers} />
             </div>
-            <span className="mt-1 block text-[11px] font-normal text-faint">
-              Urutan chip = prioritas fallback. Klik “Pilih dari katalog” untuk
-              memilih dari katalog, atau ketik lalu Enter untuk menambah model
-              di luar katalog.
+            <span className="mt-1 block text-[12px] font-normal text-muted">
+              Urutan menentukan prioritas fallback. Ketik lalu Enter untuk
+              model di luar katalog.
             </span>
           </div>
         </form>

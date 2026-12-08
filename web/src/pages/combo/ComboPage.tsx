@@ -13,6 +13,7 @@ import {
   Card,
   EmptyState,
   ErrorBox,
+  PageHeader,
   ResponsiveDialog,
   SearchInput,
 } from "@/components/ui";
@@ -45,6 +46,10 @@ export default function ComboPage() {
     [combos],
   );
   const models = modelsQ.data?.data ?? [];
+  const totalMembers = names.reduce(
+    (sum, name) => sum + (combos[name]?.length ?? 0),
+    0,
+  );
 
   const [search, setSearch] = useState("");
   const filtered = useMemo(() => {
@@ -167,29 +172,31 @@ export default function ComboPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-[17px] font-semibold tracking-tight text-ink">
-          Combo
-        </h1>
-        <span className="text-[12px] text-faint tabular-nums">
-          {names.length} combo
-        </span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <SearchInput
-            value={search}
-            onChange={handleSearchChange}
-            placeholder="Cari combo atau model…"
-            ariaLabel="Cari combo"
-            className="w-56 max-w-full"
-          />
-          <Button onClick={() => setDialog({ mode: "create" })}>
-            <Plus size={14} aria-hidden="true" />
-            Buat combo
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Combo"
+        description="Urutan model fallback per combo. Model pertama dicoba lebih dulu, berikutnya dipakai saat gagal."
+        actions={
+          <>
+            <SearchInput
+              value={search}
+              onChange={handleSearchChange}
+              placeholder="Cari combo / model"
+              ariaLabel="Cari combo atau model"
+              className="w-44 max-w-full sm:w-56"
+            />
+            <Button onClick={() => setDialog({ mode: "create" })}>
+              <Plus size={16} aria-hidden="true" />
+              Buat combo
+            </Button>
+          </>
+        }
+      />
 
-      <Card bodyClassName="!px-0 !py-0">
+      <Card
+        title="Daftar combo"
+        subtitle={`${names.length} combo · ${totalMembers} model anggota`}
+        bodyClassName="!px-0 !py-0"
+      >
         {combosQ.isPending ? (
           skeletonVisible ? (
             <ComboListSkeleton rows={4} />
@@ -197,7 +204,7 @@ export default function ComboPage() {
             <div className="h-4" aria-hidden="true" />
           )
         ) : combosQ.isError ? (
-          <div className="px-4 py-3">
+          <div className="px-4 py-4">
             {combosUnavailable ? (
               <p className="text-[13px] text-muted">
                 Combo belum tersedia di server ini. Pastikan tabel combo
@@ -211,16 +218,30 @@ export default function ComboPage() {
             )}
           </div>
         ) : names.length === 0 ? (
-          <div className="px-4 py-3">
+          <div className="px-4 py-4">
             <EmptyState
               title="Belum ada combo"
-              hint="Buat combo pertama lewat tombol di atas: beri nama, lalu pilih model anggotanya."
+              hint="Buat combo pertama: beri nama, lalu pilih model anggotanya."
+              action={
+                <Button onClick={() => setDialog({ mode: "create" })}>
+                  <Plus size={16} aria-hidden="true" />
+                  Buat combo
+                </Button>
+              }
             />
           </div>
         ) : filtered.length === 0 ? (
-          <p className="px-4 py-6 text-center text-[12px] text-muted">
-            Tidak ada combo yang cocok dengan “{search}”.
-          </p>
+          <div className="px-4 py-4">
+            <EmptyState
+              title="Tidak ada hasil"
+              hint={`Tidak ada combo yang cocok dengan "${search}".`}
+              action={
+                <Button variant="ghost" onClick={() => handleSearchChange("")}>
+                  Bersihkan pencarian
+                </Button>
+              }
+            />
+          </div>
         ) : (
           <ul className="divide-y divide-border">
             {filtered.map((name) => {

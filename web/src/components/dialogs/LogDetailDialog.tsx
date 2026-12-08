@@ -64,6 +64,9 @@ export default function LogDetailDialog({
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  // Internal open state: stay mounted until ResponsiveDialog's exit
+  // animation finishes, then hand the real close back to the parent.
+  const [open, setOpen] = useState(true);
   // Reset status salin setiap kali dialog detail berganti.
   useEffect(() => {
     setCopied(false);
@@ -79,12 +82,13 @@ export default function LogDetailDialog({
 
   return (
     <ResponsiveDialog
-      open
-      onClose={onClose}
+      open={open}
+      onClose={() => setOpen(false)}
+      onClosed={onClose}
       size="lg"
       labelledBy="log-detail-title"
       footer={
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="ghost" onClick={() => setOpen(false)}>
           Tutup
         </Button>
       }

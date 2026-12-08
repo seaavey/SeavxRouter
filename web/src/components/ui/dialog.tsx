@@ -4,6 +4,7 @@ import {
   useId,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent,
   type ReactNode,
 } from "react";
@@ -18,6 +19,25 @@ type DialogSize = keyof typeof MAX_W;
 
 const DRAG_CLOSE_THRESHOLD = 96;
 const LG_QUERY = "(min-width: 1024px)";
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+// Exit animation lengths. Keep in sync with the *-out keyframes in
+// index.css: the drawer (mobile) is the longest at 220ms, the desktop
+// modal finishes in 140ms; the overlay fades over 160ms within either.
+const EXIT_MS = { desktop: 140, mobile: 220 } as const;
+
+function exitDurationMs(): number {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return EXIT_MS.mobile;
+  }
+  if (window.matchMedia(REDUCED_MOTION_QUERY).matches) return 0;
+  return window.matchMedia(LG_QUERY).matches
+    ? EXIT_MS.desktop
+    : EXIT_MS.mobile;
+}
 
 // Stack of currently open dialogs, in mount order. When dialogs nest (for
 // example a catalog dialog over the combo dialog), only the topmost one
@@ -34,6 +54,13 @@ interface ResponsiveDialogProps {
   children?: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
+  /**
+   * Called once the exit animation has finished and the panel has left
+   * the DOM. Lets a conditionally mounted wrapper stay mounted (via its
+   * own internal open state) until the animation completes, instead of
+   * vanishing the moment its parent flips the unmount flag.
+   */
+  onClosed?: () => void;
   /** Modal width on large screens. */
   size?: DialogSize;
   /** Id of an external element labelling the dialog (e.g. a custom heading). */
@@ -44,11 +71,20 @@ interface ResponsiveDialogProps {
  * Responsive dialog: centered modal on >= lg screens, bottom drawer
  * below. One markup, two presentations chosen by CSS (no resize flicker).
  *
+ * Both directions animate: entrance/exit are the @theme animate-*
+ * utilities (drawer slide on mobile, scale/fade modal on desktop,
+ * overlay fade), disabled under prefers-reduced-motion. Closing plays
+ * the exit animation before the panel leaves the DOM, whether the
+ * parent flips `open` to false (controlled) or the user hits the close
+ * button / backdrop / Escape / drag-to-close (internal request, which
+ * defers `onClose` until the animation ends). Reopening mid-exit
+ * cancels the exit and keeps the same mounted panel.
+ *
  * A11y (Web Interface Guidelines): role=dialog + aria-modal +
  * aria-labelledby, focus trap, Escape to close, focus restored to the
  * trigger on close, backdrop is a real <button>, and panel scroll is
- * contained (overscroll-contain). Entrance animations are the @theme
- * animate-* utilities, disabled under prefers-reduced-motion.
+ * contained (overscroll-contain). While closing, the panel is inert so
+ * it cannot be interacted with mid-animation.
  */
 export default function ResponsiveDialog({
   open,
@@ -58,6 +94,7 @@ export default function ResponsiveDialog({
   children,
   footer,
   onClose,
+  onClosed,
   size = "md",
   labelledBy,
 }: ResponsiveDialogProps) {
@@ -65,9 +102,104 @@ export default function ResponsiveDialog({
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onClosedRef = useRef(onClosed);
+  onClosedRef.current = onClosed;
 
   const [dragY, setDragY] = useState(0);
   const dragRef = useRef<{ startY: number; dy: number } | null>(null);
+
+  // Presence/exit state: `present` keeps the panel in the DOM through the
+  // exit animation; `closing` swaps the entrance classes for *-out ones.
+  const [present, setPresent] = useState(open);
+  const [closing, setClosing] = useState(false);
+  const [exitFromY, setExitFromY] = useState(0);
+  const presentRef = useRef(open);
+  const closingRef = useRef(false);
+  const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitCompletionRef = useRef<(() => void) | null>(null);
+
+  const setPresentBoth = useCallback((value: boolean) => {
+    presentRef.current = value;
+    setPresent(value);
+  }, []);
+
+  // Start the exit animation. Returns false when there is nothing to
+  // animate (reduced motion), leaving removal to the caller. `completion`
+  // runs at the end of the animation (internal closes defer onClose
+  // until then); `onClosed` always runs at the end, whichever door
+  // started the exit.
+  const beginExit = useCallback(
+    (fromY = 0, completion?: () => void): boolean => {
+      if (closingRef.current) return true;
+      const ms = exitDurationMs();
+      if (ms === 0) return false;
+      closingRef.current = true;
+      exitCompletionRef.current = completion ?? null;
+      setClosing(true);
+      setExitFromY(fromY);
+      exitTimerRef.current = setTimeout(() => {
+        exitTimerRef.current = null;
+        closingRef.current = false;
+        const completionFn = exitCompletionRef.current;
+        exitCompletionRef.current = null;
+        setClosing(false);
+        setExitFromY(0);
+        setDragY(0);
+        setPresentBoth(false);
+        completionFn?.();
+        onClosedRef.current?.();
+      }, ms);
+      return true;
+    },
+    [setPresentBoth],
+  );
+
+  // Internal close request (close button, backdrop, Escape, drag):
+  // animate first, notify the parent when the animation completes.
+  const requestClose = useCallback(
+    (fromY = 0) => {
+      if (closingRef.current) return;
+      if (!beginExit(fromY, () => onCloseRef.current())) {
+        onCloseRef.current();
+      }
+    },
+    [beginExit],
+  );
+
+  // Controlled close: the parent flipped `open` off. Keep rendering
+  // through the exit animation, then remove the panel. Reopening
+  // mid-exit cancels the pending removal and the queued completion.
+  useEffect(() => {
+    if (open) {
+      if (exitTimerRef.current !== null) {
+        clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+      exitCompletionRef.current = null;
+      closingRef.current = false;
+      setClosing(false);
+      setExitFromY(0);
+      setDragY(0);
+      setPresentBoth(true);
+      return;
+    }
+    if (closingRef.current || !presentRef.current) return;
+    if (!beginExit(0)) {
+      setPresentBoth(false);
+      onClosedRef.current?.();
+    }
+  }, [open, beginExit, setPresentBoth]);
+
+  // Never fire timers (or their callbacks) into an unmounted tree.
+  useEffect(
+    () => () => {
+      if (exitTimerRef.current !== null) {
+        clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   // Drag-to-close: drawer only (< lg), and only once the scrollable
   // content is already at the very top so the gestures don't fight.
@@ -101,13 +233,19 @@ export default function ResponsiveDialog({
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
+    const dy = drag.dy;
     setDragY(0);
-    if (drag.dy > DRAG_CLOSE_THRESHOLD) onCloseRef.current();
-  }, []);
+    // Hand the release offset to the exit animation so the drawer
+    // continues from the finger instead of snapping back to the top.
+    if (dy > DRAG_CLOSE_THRESHOLD) requestClose(dy);
+  }, [requestClose]);
 
-  // Scroll lock, initial focus, Escape/Tab handling while open.
+  // Scroll lock, initial focus, Escape/Tab handling while present.
+  // Keyed on `present` (not `open`) so the lock and focus trap last
+  // through the exit animation and focus is restored only once the
+  // panel actually leaves the DOM.
   useEffect(() => {
-    if (!open) return;
+    if (!present) return;
     const token: object = {};
     dialogStack.push(token);
     const panel = panelRef.current;
@@ -125,7 +263,7 @@ export default function ResponsiveDialog({
       if (dialogStack[dialogStack.length - 1] !== token) return;
       if (e.key === "Escape") {
         e.stopPropagation();
-        onCloseRef.current();
+        requestClose();
         return;
       }
       if (e.key !== "Tab" || !panel) return;
@@ -156,20 +294,31 @@ export default function ResponsiveDialog({
       document.body.style.paddingRight = paddingRight;
       previouslyFocused?.focus();
     };
-    // Depend only on `open`: onClose is read through a ref so parent
-    // re-renders (e.g. while typing) don't re-run the focus effect.
-  }, [open]);
+    // Depend only on `present` (and the stable requestClose): onClose is
+    // read through a ref so parent re-renders (e.g. while typing) don't
+    // re-run the focus effect.
+  }, [present, requestClose]);
 
-  if (!open) return null;
+  if (!present) return null;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center lg:items-center lg:p-6">
+    <div
+      className={cn(
+        "fixed inset-0 z-40 flex items-end justify-center lg:items-center lg:p-6",
+        closing && "pointer-events-none",
+      )}
+    >
       <button
         type="button"
         aria-label="Tutup dialog"
         tabIndex={-1}
-        onClick={onClose}
-        className="animate-overlay-in motion-reduce:animate-none absolute inset-0 cursor-default bg-black/50"
+        onClick={() => requestClose()}
+        className={cn(
+          closing
+            ? "animate-overlay-out motion-reduce:animate-none"
+            : "animate-overlay-in motion-reduce:animate-none",
+          "absolute inset-0 cursor-default bg-black/50",
+        )}
       />
       <div
         ref={panelRef}
@@ -177,17 +326,26 @@ export default function ResponsiveDialog({
         aria-modal="true"
         aria-labelledby={headingId}
         tabIndex={-1}
+        inert={closing}
         className={cn(
-          "animate-drawer-in motion-reduce:animate-none lg:animate-modal-in relative flex max-h-[90dvh] w-full origin-bottom flex-col overflow-hidden rounded-t-2xl border border-border bg-surface shadow-xl outline-none lg:origin-center lg:rounded-xl",
+          closing
+            ? "animate-drawer-out motion-reduce:animate-none lg:animate-modal-out"
+            : "animate-drawer-in motion-reduce:animate-none lg:animate-modal-in",
+          "relative flex max-h-[90dvh] w-full origin-bottom flex-col overflow-hidden rounded-t-2xl border border-border bg-surface shadow-xl outline-none lg:origin-center lg:rounded-xl",
           MAX_W[size],
         )}
-        style={{
-          paddingBottom: "env(safe-area-inset-bottom)",
-          transform: dragY ? `translateY(${dragY}px)` : undefined,
-          transition: dragRef.current
-            ? "none"
-            : "transform 200ms cubic-bezier(0.16, 1, 0.3, 1)",
-        }}
+        style={
+          {
+            paddingBottom: "env(safe-area-inset-bottom)",
+            transform: dragY ? `translateY(${dragY}px)` : undefined,
+            transition: dragRef.current
+              ? "none"
+              : "transform 200ms cubic-bezier(0.16, 1, 0.3, 1)",
+            ...(closing && exitFromY > 0
+              ? { "--dlg-exit-from": `${exitFromY}px` }
+              : null),
+          } as CSSProperties
+        }
       >
         {/* Drag area (grabber + header): active in drawer mode only (< lg). */}
         <div
@@ -214,7 +372,7 @@ export default function ResponsiveDialog({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => requestClose()}
               aria-label="Tutup"
               className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
             >

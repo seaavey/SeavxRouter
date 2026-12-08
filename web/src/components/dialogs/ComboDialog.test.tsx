@@ -35,22 +35,27 @@ function renderComboDialog() {
 }
 
 describe('ComboDialog catalog dialog', () => {
-  it('adds confirmed catalog models as chips in the combo dialog', () => {
+  it('adds confirmed catalog models as chips in the combo dialog', async () => {
     renderComboDialog()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'codex/gpt-5' }))
     fireEvent.click(screen.getByText('Tambah 1 model'))
 
+    // The catalog plays its exit animation before reporting the confirm.
+    await vi.waitFor(() => {
+      expect(screen.queryByText('Pilih model')).toBeNull()
+    })
     expect(screen.getByText('codex/gpt-5')).toBeTruthy()
-    expect(screen.queryByText('Pilih model')).toBeNull()
   })
 
-  it('closes only the catalog dialog on Escape', () => {
+  it('closes only the catalog dialog on Escape', async () => {
     const { onClose } = renderComboDialog()
 
     fireEvent.keyDown(document, { key: 'Escape' })
 
-    expect(screen.queryByText('Pilih model')).toBeNull()
+    await vi.waitFor(() => {
+      expect(screen.queryByText('Pilih model')).toBeNull()
+    })
     expect(screen.getByText('Edit combo coding')).toBeTruthy()
     expect(onClose).not.toHaveBeenCalled()
   })

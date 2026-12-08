@@ -16,7 +16,8 @@ import {
 } from "@dnd-kit/sortable";
 import { ChevronRight, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import cn from "@/lib/cn";
-import { Button, fmtNum } from "@/components/ui";
+import useCollapsible from "@/hooks/useCollapsible";
+import { Button, CollapsibleRegion, fmtNum } from "@/components/ui";
 import type { ComboMemberStats } from "@/lib/apiTypes";
 import SortableMemberRow from "./SortableMemberRow";
 
@@ -30,7 +31,10 @@ function memberId(index: number, model: string): string {
  * One combo in the list. Collapsed by default: a single scan-friendly
  * row with a short member preview. Expanded, it shows the member order
  * (fallback priority) which can be reordered by dragging the grip
- * handle; changes stay a local draft until explicitly saved.
+ * handle; changes stay a local draft until explicitly saved. The
+ * expanded region animates height+fade on open and close. Per-member
+ * outcome counters ride on the member rows themselves; only stats for
+ * models no longer in the combo get their own compact line below.
  */
 export default function ComboRow({
   name,
@@ -75,6 +79,18 @@ export default function ComboRow({
     () => order.map((model, index) => memberId(index, model)),
     [order],
   );
+  // Expanded region animates height+fade both ways; it stays mounted
+  // briefly after collapsing so the exit animation can finish.
+  const region = useCollapsible(expanded);
+  const statsByMember = useMemo(() => {
+    const map = new Map<string, ComboMemberStats>();
+    for (const s of stats ?? []) map.set(s.member, s);
+    return map;
+  }, [stats]);
+  // Counters outlive membership changes since server start: a model that
+  // was removed from this combo can still have recorded outcomes.
+  const orphanStats = (stats ?? []).filter((s) => !order.includes(s.member));
+  const totalFailures = (stats ?? []).reduce((sum, s) => sum + s.failures, 0);
 
   const previewExtra = order.length - 2;
   const preview =
@@ -95,46 +111,52 @@ export default function ComboRow({
   };
 
   return (
-    <li className="px-4 py-2.5">
-      <div className="flex items-center gap-1.5">
+    <li className="px-3 py-3 sm:px-4">
+      <div className="flex items-center gap-1">
         <button
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
           aria-label={`${expanded ? "Tutup" : "Buka"} combo ${name}`}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-1 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         >
-          <ChevronRight
-            size={14}
-            aria-hidden="true"
-            className={cn(
-              "shrink-0 text-faint transition-transform motion-reduce:transition-none",
-              expanded && "rotate-90",
-            )}
-          />
-          <span className="shrink-0 font-mono text-[13px] font-medium text-ink">
+          <span className="flex w-4 shrink-0 justify-center">
+            <ChevronRight
+              size={16}
+              aria-hidden="true"
+              className={cn(
+                "text-faint transition-transform motion-reduce:transition-none",
+                expanded && "rotate-90",
+              )}
+            />
+          </span>
+          <span className="min-w-0 truncate font-mono text-[13px] font-medium text-ink">
             {name}
           </span>
-          <span className="shrink-0 text-[11px] text-faint tabular-nums">
+          <span className="shrink-0 text-[12px] text-muted tabular-nums">
             {order.length} model
           </span>
-          {dirty && (
-            <span className="shrink-0 text-[11px] text-warning">
-              urutan belum disimpan
-            </span>
-          )}
-          {(stats?.reduce((sum, s) => sum + s.failures, 0) ?? 0) > 0 && (
-            <span className="shrink-0 text-[11px] text-warning tabular-nums">
-              {fmtNum(stats?.reduce((sum, s) => sum + s.failures, 0))} gagal
-            </span>
-          )}
           <span
-            className="hidden min-w-0 flex-1 truncate font-mono text-[11.5px] text-faint lg:block"
+            className="basis-full truncate pl-6 font-mono text-[12px] text-muted md:basis-auto md:pl-0 md:flex-1"
             title={order.join(" → ")}
           >
             {preview}
           </span>
         </button>
+        {(totalFailures > 0 || (dirty && !expanded)) && (
+          <div className="flex shrink-0 items-center gap-3 pr-1">
+            {dirty && !expanded && (
+              <span className="text-[12px] whitespace-nowrap text-warning">
+                Belum disimpan
+              </span>
+            )}
+            {totalFailures > 0 && (
+              <span className="text-[12px] whitespace-nowrap text-danger tabular-nums">
+                {fmtNum(totalFailures)} gagal
+              </span>
+            )}
+          </div>
+        )}
         <div className="flex shrink-0 items-center gap-1">
           <Button
             variant="icon"
@@ -142,9 +164,9 @@ export default function ComboRow({
             onClick={onEdit}
             aria-label={`Edit combo ${name}`}
             title="Edit"
-            className="border-transparent bg-transparent text-faint hover:bg-surface-2 hover:text-ink"
+            className="border-transparent bg-transparent text-muted hover:bg-surface-2 hover:text-ink"
           >
-            <Pencil size={13} aria-hidden="true" />
+            <Pencil size={14} aria-hidden="true" />
           </Button>
           <Button
             variant="icon"
@@ -152,20 +174,24 @@ export default function ComboRow({
             onClick={onDelete}
             aria-label={`Hapus combo ${name}`}
             title="Hapus"
-            className="border-transparent bg-transparent text-faint hover:bg-danger-soft hover:text-danger"
+            className="border-transparent bg-transparent text-muted hover:bg-danger-soft hover:text-danger"
           >
-            <Trash2 size={13} aria-hidden="true" />
+            <Trash2 size={14} aria-hidden="true" />
           </Button>
         </div>
       </div>
 
-      {expanded && (
-        <div className="mt-1.5 ml-7">
-          <p className="mb-1 text-[11px] text-faint">
-            Urutan = prioritas fallback
-          </p>
+      {region.mounted && (
+        <CollapsibleRegion visible={region.visible}>
+        <div className="ml-7 pt-3">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+            <p className="text-[12px] font-medium text-muted">Prioritas fallback</p>
+            {stats && stats.length > 0 && (
+              <p className="text-[12px] text-muted">Sukses · gagal sejak server berjalan</p>
+            )}
+          </div>
           {order.length === 0 ? (
-            <p className="text-[12px] text-faint">Belum ada anggota.</p>
+            <p className="text-[13px] text-muted">Belum ada model anggota</p>
           ) : (
             <DndContext
               id={contextId}
@@ -177,7 +203,7 @@ export default function ComboRow({
                 items={sortableIds}
                 strategy={verticalListSortingStrategy}
               >
-                <ol>
+                <ol className="space-y-0.5">
                   {order.map((model, index) => (
                     <SortableMemberRow
                       key={sortableIds[index]}
@@ -186,6 +212,7 @@ export default function ComboRow({
                       index={index}
                       total={order.length}
                       saving={saving}
+                      stat={statsByMember.get(model)}
                       onMove={onMove}
                     />
                   ))}
@@ -194,50 +221,45 @@ export default function ComboRow({
             </DndContext>
           )}
 
-          {stats && stats.length > 0 && (
-            <div className="mt-2">
-              <p className="mb-1 text-[11px] text-faint">
-                Statistik sejak server berjalan
-              </p>
-              <ul className="space-y-1">
-                {stats.map((s) => (
-                  <li
-                    key={s.member}
-                    className="flex flex-wrap items-baseline gap-x-2 text-[11.5px] text-muted"
-                  >
-                    <span className="font-mono">{s.member}</span>
-                    <span className="tabular-nums">
-                      {fmtNum(s.successes)} sukses · {fmtNum(s.failures)} gagal
-                      {s.skipped > 0 && ` · ${fmtNum(s.skipped)} dilewati (cooldown)`}
+          {orphanStats.length > 0 && (
+            <ul className="mt-2 space-y-0.5">
+              {orphanStats.map((s) => (
+                <li
+                  key={s.member}
+                  className="flex flex-wrap items-baseline gap-x-2 text-[12px] text-muted"
+                >
+                  <span className="font-mono">{s.member}</span>
+                  <span className="tabular-nums">
+                    {fmtNum(s.successes)} sukses ·{" "}
+                    <span className={cn(s.failures > 0 && "text-danger")}>
+                      {fmtNum(s.failures)} gagal
                     </span>
-                    {s.last_error && s.failures > 0 && (
-                      <span className="max-w-full truncate text-danger" title={s.last_error}>
-                        {s.last_error}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
+                    {s.skipped > 0 && ` · ${fmtNum(s.skipped)} dilewati`}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
 
           {dirty && (
-            <div className="mt-2 flex items-center gap-2">
-              <Button size="sm" onClick={onSave} disabled={saving}>
-                {saving ? "Menyimpan…" : "Simpan urutan"}
-              </Button>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="mr-auto text-[12px] text-warning">Belum disimpan</span>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={onDiscard}
                 disabled={saving}
               >
-                <RotateCcw size={12} aria-hidden="true" />
+                <RotateCcw size={14} aria-hidden="true" />
                 Batal
+              </Button>
+              <Button size="sm" onClick={onSave} disabled={saving}>
+                {saving ? "Menyimpan…" : "Simpan urutan"}
               </Button>
             </div>
           )}
         </div>
+        </CollapsibleRegion>
       )}
     </li>
   );

@@ -60,14 +60,17 @@ describe('ModelCatalogDialog', () => {
     expect(screen.queryByText('gemini-flash')).toBeNull()
   })
 
-  it('confirms checked models in the order they were checked', () => {
+  it('confirms checked models in the order they were checked', async () => {
     const { onConfirm } = renderCatalog()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'codex/gpt-5' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'gemini-pro' }))
     fireEvent.click(screen.getByText('Tambah 2 model'))
 
-    expect(onConfirm).toHaveBeenCalledWith(['codex/gpt-5', 'gemini-pro'])
+    // The dialog plays its exit animation before reporting the confirm.
+    await vi.waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledWith(['codex/gpt-5', 'gemini-pro'])
+    })
   })
 
   it('keeps the confirm button disabled with nothing checked', () => {

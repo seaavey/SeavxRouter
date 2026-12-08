@@ -33,6 +33,9 @@ export default function TenantKeyDialog({
   );
   const [created, setCreated] = useState<CreatedTenantKey | null>(null);
   const [copied, setCopied] = useState(false);
+  // Internal open state: stay mounted until ResponsiveDialog's exit
+  // animation finishes, then hand the real close back to the parent.
+  const [open, setOpen] = useState(true);
 
   const invalidate = () =>
     void qc.invalidateQueries({ queryKey: ["keys"] });
@@ -65,7 +68,7 @@ export default function TenantKeyDialog({
         </>,
       );
       invalidate();
-      onClose();
+      setOpen(false);
     },
     onError: (e) =>
       toast.error(`Gagal memperbarui key: ${(e as Error).message}`),
@@ -93,8 +96,9 @@ export default function TenantKeyDialog({
 
   return (
     <ResponsiveDialog
-      open
-      onClose={onClose}
+      open={open}
+      onClose={() => setOpen(false)}
+      onClosed={onClose}
       title={
         created
           ? "Key Baru Dibuat"
@@ -129,11 +133,11 @@ export default function TenantKeyDialog({
             >
               {copied ? "Tersalin" : "Salin"}
             </Button>
-            <Button onClick={onClose}>Selesai</Button>
+            <Button onClick={() => setOpen(false)}>Selesai</Button>
           </>
         ) : (
           <>
-            <Button variant="ghost" onClick={onClose} disabled={busy}>
+            <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>
               Batal
             </Button>
             <Button type="submit" form={formId} disabled={!canSubmit}>

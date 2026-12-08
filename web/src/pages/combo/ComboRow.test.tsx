@@ -1,10 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import ComboRow from './ComboRow'
 
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
-function renderRow(overrides: { expanded?: boolean; dirty?: boolean } = {}) {
+function renderRow(
+  overrides: {
+    expanded?: boolean
+    dirty?: boolean
+    stats?: Array<{
+      combo: string
+      member: string
+      attempts: number
+      successes: number
+      failures: number
+      skipped: number
+      last_error?: string
+    }>
+  } = {},
+) {
   const handlers = {
     onToggle: vi.fn(),
     onMove: vi.fn(),
@@ -14,19 +31,24 @@ function renderRow(overrides: { expanded?: boolean; dirty?: boolean } = {}) {
     onEdit: vi.fn(),
     onDelete: vi.fn(),
   }
-  render(
+  const row = (expanded: boolean) => (
     <ul>
       <ComboRow
         name="coding"
         order={['a/one', 'b/two', 'c/three']}
+        stats={overrides.stats}
         dirty={overrides.dirty ?? false}
         saving={false}
-        expanded={overrides.expanded ?? false}
+        expanded={expanded}
         {...handlers}
       />
-    </ul>,
+    </ul>
   )
-  return handlers
+  const { rerender } = render(row(overrides.expanded ?? false))
+  return {
+    ...handlers,
+    rerenderWithExpanded: (expanded: boolean) => rerender(row(expanded)),
+  }
 }
 
 describe('ComboRow', () => {
@@ -36,7 +58,7 @@ describe('ComboRow', () => {
     expect(screen.getByText('coding')).toBeTruthy()
     expect(screen.getByText('3 model')).toBeTruthy()
     expect(screen.getByText('a/one → b/two · +1 lagi')).toBeTruthy()
-    expect(screen.queryByText('Urutan = prioritas fallback')).toBeNull()
+    expect(screen.queryByText('Prioritas fallback')).toBeNull()
     expect(screen.queryByLabelText(/Seret untuk mengubah urutan/)).toBeNull()
 
     const toggle = screen.getByLabelText('Buka combo coding')
@@ -62,7 +84,7 @@ describe('ComboRow', () => {
   it('shows draggable members with move arrows while expanded', () => {
     const handlers = renderRow({ expanded: true })
 
-    expect(screen.getByText('Urutan = prioritas fallback')).toBeTruthy()
+    expect(screen.getByText('Prioritas fallback')).toBeTruthy()
     expect(screen.getByText('a/one')).toBeTruthy()
     expect(screen.getByText('c/three')).toBeTruthy()
     expect(
@@ -79,10 +101,65 @@ describe('ComboRow', () => {
   it('shows save and discard only for an unsaved order', () => {
     const handlers = renderRow({ expanded: true, dirty: true })
 
-    expect(screen.getByText('urutan belum disimpan')).toBeTruthy()
+    expect(screen.getByText('Belum disimpan')).toBeTruthy()
     fireEvent.click(screen.getByText('Simpan urutan'))
     expect(handlers.onSave).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByText(/Batal/))
     expect(handlers.onDiscard).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows per-member outcomes on the member row, plus orphan stats', () => {
+    renderRow({
+      expanded: true,
+      stats: [
+        {
+          combo: 'coding',
+          member: 'a/one',
+          attempts: 3,
+          successes: 2,
+          failures: 1,
+          skipped: 0,
+          last_error: 'upstream timeout',
+        },
+        {
+          combo: 'coding',
+          member: 'old/model',
+          attempts: 1,
+          successes: 0,
+          failures: 1,
+          skipped: 2,
+        },
+      ],
+    })
+
+    // The member's own counters ride on its row, with the last error
+    // under the model name instead of a second duplicated list.
+    expect(screen.getByText(/2 sukses/)).toBeTruthy()
+    expect(screen.getByText('upstream timeout')).toBeTruthy()
+    // Stats for a model no longer in the combo stay visible as one line.
+    expect(screen.getByText('old/model')).toBeTruthy()
+    expect(screen.getByText(/2 dilewati/)).toBeTruthy()
+  })
+
+  it('keeps the expanded region mounted through its collapse animation', () => {
+    vi.useFakeTimers()
+    const { rerenderWithExpanded } = renderRow({ expanded: true })
+    expect(screen.getByText('Prioritas fallback')).toBeTruthy()
+
+    rerenderWithExpanded(false)
+
+    // Still mounted while the height/fade exit animation runs...
+    expect(screen.getByText('Prioritas fallback')).toBeTruthy()
+    expect(screen.getByText('Prioritas fallback').closest('[inert]')).toBeTruthy()
+
+    // ...and gone once the exit tail (320ms) elapses.
+    act(() => {
+      vi.advanceTimersByTime(320)
+    })
+    expect(screen.queryByText('Prioritas fallback')).toBeNull()
+
+    // Reopening mounts the region again right away.
+    rerenderWithExpanded(true)
+    expect(screen.getByText('Prioritas fallback')).toBeTruthy()
   })
 })

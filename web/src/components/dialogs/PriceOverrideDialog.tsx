@@ -29,6 +29,9 @@ export default function PriceOverrideDialog({
   const [input, setInput] = useState(initial ? String(initial.input) : "");
   const [output, setOutput] = useState(initial ? String(initial.output) : "");
   const [cached, setCached] = useState(initial ? String(initial.cached) : "");
+  // Internal open state: stay mounted until ResponsiveDialog's exit
+  // animation finishes, then hand the real close back to the parent.
+  const [open, setOpen] = useState(true);
 
   const numbers = [input, output, cached].map((v) => (v.trim() === "" ? 0 : Number(v)));
   const numbersValid = numbers.every((n) => Number.isFinite(n) && n >= 0);
@@ -53,7 +56,7 @@ export default function PriceOverrideDialog({
           </>
         ),
       );
-      onClose();
+      setOpen(false);
     },
     onError: (e) => toast.error(`Gagal menyimpan harga: ${(e as Error).message}`),
   });
@@ -89,14 +92,15 @@ export default function PriceOverrideDialog({
 
   return (
     <ResponsiveDialog
-      open
-      onClose={onClose}
+      open={open}
+      onClose={() => setOpen(false)}
+      onClosed={onClose}
       title={initial ? `Override harga "${initial.key}"` : "Tambah override harga"}
       description="Harga dalam USD per 1M token. Kunci adalah ID model atau prefix-nya (longest-prefix yang menang). Override berlaku untuk pencatatan biaya mulai sekarang."
       size="sm"
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={save.isPending}>
+          <Button variant="ghost" onClick={() => setOpen(false)} disabled={save.isPending}>
             Batal
           </Button>
           <Button type="submit" form={formId} disabled={!canSubmit}>
