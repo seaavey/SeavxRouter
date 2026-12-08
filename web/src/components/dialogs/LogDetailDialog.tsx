@@ -45,8 +45,14 @@ function prettyPayload(value: unknown): string {
   return JSON.stringify(redact(value), null, 2);
 }
 
+/** Unified servers return empty body fields; legacy servers still send them. */
+function hasPayload(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== "";
+}
+
 /**
- * Dialog detail satu request: metadata ringkas + payload request/response.
+ * Dialog detail satu request: metadata ringkas selalu tampil, payload
+ * request/response hanya bila server legacy masih menyimpannya.
  * Detail diambil sendiri berdasarkan `logId` supaya daftar log tidak perlu
  * memuat body request/response untuk semua baris.
  */
@@ -98,7 +104,7 @@ export default function LogDetailDialog({
                 <p className="mt-1 text-muted">
                   {errorStatus === 410
                     ? "Body request ini sudah tidak disimpan lagi karena berada di luar retensi 1000 request terbaru. Metadata baris ini tetap tersedia di daftar history."
-                    : "Log dengan ID ini tidak ditemukan di server. Mungkin body-nya sudah melewati masa retensi."}
+                    : "Log dengan ID ini tidak ditemukan di server."}
                 </p>
               </div>
             ) : (
@@ -185,10 +191,16 @@ function LogDetailContent({
             value={fmtBytes(detail.response_bytes)}
             mono
           />
+          <Meta label="IP" value={detail.ip} mono />
+          <Meta label="User agent" value={detail.user_agent} />
         </dl>
 
-        <Payload title="Request" body={prettyPayload(detail.request)} />
-        <Payload title="Response" body={prettyPayload(detail.response)} />
+        {hasPayload(detail.request) && (
+          <Payload title="Request" body={prettyPayload(detail.request)} />
+        )}
+        {hasPayload(detail.response) && (
+          <Payload title="Response" body={prettyPayload(detail.response)} />
+        )}
       </div>
     </>
   );

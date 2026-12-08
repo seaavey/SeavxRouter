@@ -97,9 +97,8 @@ export default function LogsPage() {
     rangeFilter !== "all";
 
   // History lengkap dari ledger stats server: satu halaman per query,
-  // difilter dan diurutkan di server. Body detail hanya tersedia untuk
-  // baris yang masih dalam retensi (has_body), sisanya tetap tampil sebagai
-  // metadata.
+  // difilter dan diurutkan di server. Setiap baris bisa dibuka detailnya;
+  // body request/response hanya dikirim server legacy yang masih menyimpannya.
   const historyParams = useMemo<LogHistoryQueryParams>(() => {
     const sort = sorting[0];
     return {
@@ -220,7 +219,7 @@ export default function LogsPage() {
     <div className="space-y-4">
       <PageHeader
         title="Logs"
-        description="Seluruh riwayat request di ledger server. Klik baris untuk detail bila body masih tersedia."
+        description="Seluruh riwayat request di ledger server. Klik baris untuk detail."
         actions={
           <Button variant="ghost" onClick={() => void exportCsv()} disabled={exporting || total === 0}>
             <Download size={14} aria-hidden="true" />
