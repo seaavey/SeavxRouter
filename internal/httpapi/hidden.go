@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,6 +93,13 @@ func (h *HiddenModels) reload() {
 			continue
 		}
 		h.ids[line] = true
+	}
+	if err := scanner.Err(); err != nil {
+		// A failed read (e.g. an over-long line) would leave a partial
+		// blocklist behind; discard it like an unreadable file.
+		slog.Warn("cannot read hidden models file, ignoring it", "path", h.path, "err", err)
+		h.ids = nil
+		h.prefix = nil
 	}
 }
 

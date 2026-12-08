@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -83,6 +84,20 @@ func TestCustomModelsRemove(t *testing.T) {
 	reloaded := NewCustomModels(path)
 	if ids := reloaded.IDs(); !slices.Equal(ids, []string{"runcrate/custom-1", "runcrate/custom-3"}) {
 		t.Fatalf("reloaded IDs = %v", ids)
+	}
+}
+
+func TestCustomModelsDiscardsPartialReadOnScanError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "custom-models.txt")
+	// The over-long second line exceeds bufio.Scanner's token limit, so
+	// the read fails midway; the valid first line must be discarded too.
+	body := "runcrate/custom-1\nruncrate/" + strings.Repeat("x", 70_000) + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := NewCustomModels(path)
+	if ids := c.IDs(); len(ids) != 0 {
+		t.Fatalf("IDs = %v, want [] after a failed read", ids)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -70,6 +71,12 @@ func (c *CustomModels) reloadLocked() {
 		if _, err := ValidateCustomModelID(line); err == nil {
 			c.ids[line] = true
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		// A failed read (e.g. an over-long line) would leave a partial
+		// registry behind; discard it like an unreadable file.
+		slog.Warn("cannot read custom models file, ignoring it", "path", c.path, "err", err)
+		c.ids = nil
 	}
 }
 

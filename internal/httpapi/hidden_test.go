@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,6 +74,17 @@ func TestHiddenModelsReloadsOnChange(t *testing.T) {
 	}
 	if h.Hidden("groq/one") {
 		t.Fatal("stale entry survived reload")
+	}
+}
+
+func TestHiddenModelsDiscardsPartialReadOnScanError(t *testing.T) {
+	dir := t.TempDir()
+	// The over-long second line exceeds bufio.Scanner's token limit, so
+	// the read fails midway; the valid first line must be discarded too.
+	body := "groq/one\n" + strings.Repeat("x", 70_000) + "\n"
+	h := NewHiddenModels(writeHidden(t, dir, body))
+	if h.Hidden("groq/one") {
+		t.Fatal("partial read survived a failed scan")
 	}
 }
 
