@@ -549,6 +549,37 @@ func TestComboBreakerCountsQuotaFailures(t *testing.T) {
 	}
 }
 
+func TestComboBreakerCountsAmbiguousFailures(t *testing.T) {
+	oldThreshold, oldCooldown := comboBreakerThreshold, comboBreakerCooldown
+	comboBreakerThreshold, comboBreakerCooldown = 1, time.Hour
+	t.Cleanup(func() { comboBreakerThreshold, comboBreakerCooldown = oldThreshold, oldCooldown })
+
+	agy := &fakeBackend{
+		models: map[string]bool{"gemini-3.8-flash-high": true},
+		errs: []error{&backend.HTTPError{
+			Status:  http.StatusUnprocessableEntity,
+			Message: "422 Unprocessable Entity: This request is too large for the remaining trial balance or model context. Reduce the conversation context or upgrade your plan.",
+		}},
+	}
+	codex := &fakeBackend{models: map[string]bool{"gpt-5": true}}
+	m := &MultiBackend{
+		Antigravity: agy,
+		Codex:       codex,
+		Combos:      &Combos{entries: map[string][]string{"fast": {"antigravity/gemini-3.8-flash", "codex/gpt-5"}}},
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/fast"}, nil); err != nil {
+			t.Fatalf("request %d: %v", i+1, err)
+		}
+	}
+	if agy.calls != 1 {
+		t.Fatalf("ambiguous failure should open the breaker, agy calls = %d", agy.calls)
+	}
+	if codex.calls != 2 {
+		t.Fatalf("healthy member calls = %d, want 2", codex.calls)
+	}
+}
+
 func TestComboFallsOverOn413(t *testing.T) {
 	agy := &fakeBackend{
 		models: map[string]bool{"gemini-3.8-flash-high": true},

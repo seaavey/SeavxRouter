@@ -78,8 +78,14 @@ func (m *MultiBackend) comboMembersToTry(combo string, members []string) []strin
 
 // noteComboResult feeds one member outcome to its breaker. Failures that say
 // the member cannot serve right now (transport, upstream 5xx, quota, plan or
-// auth rejections) count; request-specific ones (context limit, ambiguous or
-// client rejections) do not, since another request may still succeed.
+// auth rejections) count; request-specific ones (context limit or client
+// rejections) do not, since another request may still succeed. Ambiguous
+// rejections count too: an upstream 422 that cannot say whether the balance
+// or the context was too large (e.g. "too large for the remaining trial
+// balance or model context") will reject every request of the same shape,
+// so without a cooldown each request pays that member's round trip before
+// falling through — the cooldown still half-opens afterwards, so a member
+// that recovers (or a smaller request) is served again.
 func (m *MultiBackend) noteComboResult(combo, member string, err error) {
 	m.recordComboOutcome(combo, member, err, false)
 	if err == nil {
@@ -87,7 +93,7 @@ func (m *MultiBackend) noteComboResult(combo, member string, err error) {
 		return
 	}
 	switch backend.ClassifyError(err) {
-	case backend.ErrorClassTemporary, backend.ErrorClassRateLimited, backend.ErrorClassCapacityExhausted, backend.ErrorClassProviderAuth, backend.ErrorClassProviderAccess:
+	case backend.ErrorClassTemporary, backend.ErrorClassRateLimited, backend.ErrorClassCapacityExhausted, backend.ErrorClassProviderAuth, backend.ErrorClassProviderAccess, backend.ErrorClassAmbiguous:
 		m.breaker.fail(member)
 	}
 }
