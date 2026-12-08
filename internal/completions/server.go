@@ -20,7 +20,7 @@ import (
 
 // UsageRecorder persists token usage for one completed request.
 type UsageRecorder interface {
-	RecordUsage(endpoint, model, provider, user string, usage backend.Usage, status int)
+	RecordUsage(ctx context.Context, endpoint, model, provider, user string, usage backend.Usage, status int)
 }
 
 // PriceTable prices a model in USD per 1M tokens.
@@ -410,6 +410,6 @@ func (s *Server) recordResult(r *http.Request, endpoint, model string, result *b
 		}
 	}
 	if s.usage != nil {
-		s.usage.RecordUsage(endpoint, served, provider, UserFromContext(r.Context()), result.Usage, http.StatusOK)
+		s.usage.RecordUsage(r.Context(), endpoint, served, provider, UserFromContext(r.Context()), result.Usage, http.StatusOK)
 	}
 }

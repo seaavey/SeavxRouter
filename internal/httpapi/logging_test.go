@@ -943,3 +943,163 @@ func TestBackfillStatsMetadata(t *testing.T) {
 		t.Fatalf("ambiguous rows assigned = %d, want 0", assigned)
 	}
 }
+
+// newUnifiedServer returns a Server over its own seavx.db.
+func newUnifiedServer(t *testing.T) (*Server, *KeyStore, *UsageStore) {
+	t.Helper()
+	db, err := OpenSeavxDB(filepath.Join(t.TempDir(), "seavx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	ks := NewKeyStore(db.Write(), db.Read())
+	usage := OpenUnifiedUsageStore(db)
+	t.Cleanup(func() { usage.Close() })
+	return NewServer(&chatStub{}, "master", usage, WithKeys(ks)), ks, usage
+}
+
+func TestLoggedCountsBytesAndSetsRequestID(t *testing.T) {
+	s, _, usage := newUnifiedServer(t)
+	var seen string
+	h := s.logged("chat", func(w http.ResponseWriter, r *http.Request) {
+		seen = w.Header().Get("X-Request-Id")
+		body, _ := io.ReadAll(r.Body)
+		_ = body
+		io.WriteString(w, "hello")
+	})
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader("abcdef"))
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	if seen == "" || rec.Header().Get("X-Request-Id") != seen {
+		t.Fatalf("request id = %q / %q", seen, rec.Header().Get("X-Request-Id"))
+	}
+	if err := usage.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var reqBytes, resBytes int64
+	if err := s.usage.db.QueryRow(`SELECT request_bytes, response_bytes FROM requests WHERE id=?`, seen).Scan(&reqBytes, &resBytes); err != nil {
+		t.Fatal(err)
+	}
+	if reqBytes != 6 || resBytes != 5 {
+		t.Fatalf("bytes = %d/%d", reqBytes, resBytes)
+	}
+}
+
+func TestCountingWriterKeepsFlusher(t *testing.T) {
+	s, _, _ := newUnifiedServer(t)
+	h := s.logged("chat", func(w http.ResponseWriter, r *http.Request) {
+		f, ok := w.(http.Flusher)
+		if !ok {
+			t.Error("counting writer dropped http.Flusher")
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		f.Flush()
+	})
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest("POST", "/v1/chat/completions", nil))
+	if rec.Code != 200 {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+func TestUsageLinksRequestID(t *testing.T) {
+	s, ks, usage := newUnifiedServer(t)
+	key, _, err := ks.Create("tenant", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := withTenantKey(context.Background(), &key)
+	ctx = context.WithValue(ctx, logKey{}, &logEntry{RequestLog: RequestLog{ID: "r9"}})
+	s.RecordUsage(ctx, "chat", "m", "antigravity", "key:tenant", backend.Usage{InputTokens: 1, OutputTokens: 2}, http.StatusOK)
+	if err := usage.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var requestID string
+	var keyID sql.NullInt64
+	if err := s.usage.db.QueryRow(`SELECT request_id, api_key_id FROM usage`).Scan(&requestID, &keyID); err != nil {
+		t.Fatal(err)
+	}
+	if requestID != "r9" {
+		t.Fatalf("request_id = %q, want r9", requestID)
+	}
+	if !keyID.Valid || keyID.Int64 != key.ID {
+		t.Fatalf("api_key_id = %+v, want %d", keyID, key.ID)
+	}
+}
+
+func TestClientRequestIDIgnored(t *testing.T) {
+	s, _, usage := newUnifiedServer(t)
+	h := s.logged("chat", func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+	})
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader("abc"))
+	req.Header.Set("X-Request-Id", "client")
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	got := rec.Header().Get("X-Request-Id")
+	if got == "" || got == "client" {
+		t.Fatalf("request id = %q, want a server-generated id", got)
+	}
+	if err := usage.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := s.usage.db.QueryRow(`SELECT COUNT(*) FROM requests WHERE id=?`, got).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("requests rows for %q = %d, want 1", got, count)
+	}
+	if err := s.usage.db.QueryRow(`SELECT COUNT(*) FROM requests WHERE id='client'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatal("client-supplied request id was stored")
+	}
+}
+
+func TestRequestBytesPartialRead(t *testing.T) {
+	s, _, usage := newUnifiedServer(t)
+	h := s.logged("chat", func(w http.ResponseWriter, r *http.Request) {
+		buf := make([]byte, 4)
+		if _, err := r.Body.Read(buf); err != nil && err != io.EOF {
+			t.Fatal(err)
+		}
+	})
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader("0123456789")))
+	if err := usage.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var reqBytes int64
+	if err := s.usage.db.QueryRow(`SELECT request_bytes FROM requests WHERE id=?`, rec.Header().Get("X-Request-Id")).Scan(&reqBytes); err != nil {
+		t.Fatal(err)
+	}
+	if reqBytes != 4 {
+		t.Fatalf("request_bytes = %d, want 4", reqBytes)
+	}
+}
+
+func TestRemoteIPIgnoresForwardedFor(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "203.0.113.5:9999"
+	r.Header.Set("X-Forwarded-For", "10.0.0.1")
+	if got := remoteIP(r); got != "203.0.113.5" {
+		t.Fatalf("remoteIP = %q", got)
+	}
+	r.RemoteAddr = " 203.0.113.9 "
+	if got := remoteIP(r); got != "203.0.113.9" {
+		t.Fatalf("fallback remoteIP = %q", got)
+	}
+}
+
+func TestTruncateRunes(t *testing.T) {
+	if got := truncateRunes("héllo", 4); got != "héll" {
+		t.Fatalf("truncateRunes = %q", got)
+	}
+	if got := truncateRunes("short", 10); got != "short" {
+		t.Fatalf("truncateRunes = %q", got)
+	}
+}

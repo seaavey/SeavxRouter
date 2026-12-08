@@ -7,13 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"seavxrouter/internal/backend"
 )
@@ -807,13 +810,18 @@ func (e *logEntry) SetError(status int, message string) {
 	}
 }
 
-// logResponseWriter records status and buffered body (non-stream only).
+// logResponseWriter records status, written bytes, and buffered body
+// (non-stream only).
 type logResponseWriter struct {
 	http.ResponseWriter
 	status  int
 	body    bytes.Buffer
 	capture bool
+	written int64
 }
+
+// Unwrap exposes the underlying writer to http.ResponseController.
+func (w *logResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *logResponseWriter) WriteHeader(status int) {
 	w.status = status
@@ -834,7 +842,9 @@ func (w *logResponseWriter) Write(b []byte) (int, error) {
 		}
 		w.body.Write(b[:n])
 	}
-	return w.ResponseWriter.Write(b)
+	n, err := w.ResponseWriter.Write(b)
+	w.written += int64(n)
+	return n, err
 }
 
 func (w *logResponseWriter) Flush() {
@@ -843,17 +853,69 @@ func (w *logResponseWriter) Flush() {
 	}
 }
 
+// countingReadCloser counts the bytes a handler reads from the request body.
+type countingReadCloser struct {
+	rc io.ReadCloser
+	n  int64
+}
+
+func (c *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := c.rc.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func (c *countingReadCloser) Close() error { return c.rc.Close() }
+
+// remoteIP returns the client address without its port. X-Forwarded-For is
+// deliberately ignored: until admin auth exists the header is client-controlled.
+func remoteIP(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+// truncateRunes caps s at max runes without splitting a multi-byte rune.
+func truncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	return string([]rune(s)[:max])
+}
+
 // logged captures the final status and, for completion endpoints, the
-// structured result recorded by the handler. Request bodies are never read
-// here; handlers report the model and stream flag via SetRequestMeta.
+// structured result recorded by the handler. It also assigns the request ID
+// (ignoring any client-supplied one), counts body bytes, and buffers bodies only
+// for the legacy ledgers; unified storage never keeps request or response
+// bodies. Request bodies are never persisted; handlers report the model and
+// stream flag via SetRequestMeta.
 func (s *Server) logged(endpoint string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		entry := &logEntry{
 			RequestLog: RequestLog{ID: backend.UUID(), Endpoint: endpoint, User: usageUser(r)},
 			started:    time.Now(),
 		}
-		lw := &logResponseWriter{ResponseWriter: w, capture: true}
+		if key := tenantKeyFromContext(r.Context()); key != nil {
+			entry.APIKeyID = key.ID
+		}
+		entry.IP = remoteIP(r)
+		entry.UserAgent = truncateRunes(r.UserAgent(), 256)
+		var counted *countingReadCloser
+		if r.Body != nil {
+			counted = &countingReadCloser{rc: r.Body}
+			r.Body = counted
+		}
+		w.Header().Set("X-Request-Id", entry.ID)
+		lw := &logResponseWriter{ResponseWriter: w, capture: s.usage == nil || !s.usage.Unified()}
 		next(lw, r.WithContext(withUser(context.WithValue(r.Context(), logKey{}, entry), r)))
+		if counted != nil {
+			entry.RequestBytes = counted.n
+		}
+		entry.ResponseBytes = lw.written
 		entry.Status = lw.status
 		if entry.statusOverride != 0 {
 			entry.Status = entry.statusOverride
@@ -868,6 +930,12 @@ func (s *Server) logged(endpoint string, next http.HandlerFunc) http.HandlerFunc
 		entry.TS = entry.started.UTC().Format(usageTimestampLayout)
 		if entry.Model != "" {
 			entry.CostUSD = s.pricing.Load().Cost(entry.Model, entry.Usage)
+		}
+		if s.usage != nil && s.usage.Unified() {
+			// SetResult/SetError still fill the body fields for the legacy
+			// ledgers and SSE subscribers; unified storage never keeps them.
+			entry.Request = ""
+			entry.Response = ""
 		}
 		if s.usage != nil {
 			if err := s.usage.RecordLog(entry.RequestLog); err != nil {

@@ -167,8 +167,9 @@ func (s *Server) SetPricing(p *Pricing) {
 
 // RecordUsage persists one completed request's token usage. It satisfies
 // completions.UsageRecorder, which reports already-translated fields rather than
-// a *backend.ChatResult.
-func (s *Server) RecordUsage(endpoint, model, provider, user string, u backend.Usage, status int) {
+// a *backend.ChatResult. The request context links the row to the in-flight log
+// entry and, for tenant keys, the API key that paid for it.
+func (s *Server) RecordUsage(ctx context.Context, endpoint, model, provider, user string, u backend.Usage, status int) {
 	if s.usage == nil {
 		return
 	}
@@ -187,6 +188,12 @@ func (s *Server) RecordUsage(endpoint, model, provider, user string, u backend.U
 		CachedTokens:     u.CacheReadTokens,
 		TotalTokens:      total,
 		CostUSD:          s.pricing.Load().Cost(model, u),
+	}
+	if entry := logFromContext(ctx); entry != nil {
+		e.RequestID = entry.ID
+	}
+	if key := tenantKeyFromContext(ctx); key != nil {
+		e.APIKeyID = key.ID
 	}
 	if err := s.usage.Record(e); err != nil {
 		slog.Warn("usage record failed", "endpoint", endpoint, "model", model, "err", err)

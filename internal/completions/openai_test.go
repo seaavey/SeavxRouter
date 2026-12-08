@@ -390,7 +390,7 @@ type usageStub struct {
 	provider string
 }
 
-func (u *usageStub) RecordUsage(_, model, provider, _ string, _ backend.Usage, _ int) {
+func (u *usageStub) RecordUsage(_ context.Context, _, model, provider, _ string, _ backend.Usage, _ int) {
 	u.model, u.provider = model, provider
 }
 
