@@ -1103,3 +1103,141 @@ func TestTruncateRunes(t *testing.T) {
 		t.Fatalf("truncateRunes = %q", got)
 	}
 }
+
+func TestUnifiedLogHistoryAndDetail(t *testing.T) {
+	_, _, usage := newUnifiedServer(t)
+	for _, e := range []RequestLog{
+		{ID: "a", TS: "2026-12-08T10:00:00Z", Provider: "p", Model: "m", Status: 200, DurationMS: 10, RequestBytes: 11, ResponseBytes: 22, TotalTokens: 3},
+		{ID: "b", TS: "2026-12-08T10:01:00Z", Provider: "p", Model: "m", Status: 500, DurationMS: 30, TotalTokens: 4},
+	} {
+		if err := usage.RecordLog(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := usage.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	summaries, err := usage.QueryLogSummaries(10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summaries) != 2 || summaries[1].RequestBytes != 11 || summaries[1].HasBody {
+		t.Fatalf("summaries = %+v", summaries)
+	}
+
+	detail, err := usage.QueryLog("a")
+	if err != nil || detail == nil {
+		t.Fatalf("detail = %+v, %v", detail, err)
+	}
+	if detail.Request != "" || detail.Response != "" {
+		t.Fatalf("bodies stored: %+v", detail)
+	}
+	if detail.RequestBytes != 11 || detail.ResponseBytes != 22 {
+		t.Fatalf("detail bytes = %+v", detail)
+	}
+
+	stats, err := usage.QueryLogStats(LogStatsFilter{})
+	if err != nil || stats.Requests != 2 || stats.ServerErrors != 1 {
+		t.Fatalf("stats = %+v, %v", stats, err)
+	}
+
+	hist, total, _, err := usage.QueryLogHistory(LogHistoryFilter{}, "", 10, 0)
+	if err != nil || total != 2 || len(hist) != 2 {
+		t.Fatalf("history = %d/%d, %v", total, len(hist), err)
+	}
+	for _, e := range hist {
+		if e.HasBody {
+			t.Fatalf("unified history row has_body = %+v", e)
+		}
+	}
+
+	buckets, err := usage.QueryLogBuckets(LogHistoryFilter{})
+	if err != nil || len(buckets) == 0 {
+		t.Fatalf("buckets = %+v, %v", buckets, err)
+	}
+
+	// QueryLogs stays compatible with the summary rows: metadata only.
+	logs, err := usage.QueryLogs(10, 0)
+	if err != nil || len(logs) != 2 || logs[0].ID != "b" || logs[1].Request != "" {
+		t.Fatalf("logs = %+v, %v", logs, err)
+	}
+}
+
+func TestUnifiedLoggingHandlers(t *testing.T) {
+	s, _, usage := newUnifiedServer(t)
+	if err := usage.RecordLog(RequestLog{
+		ID: "a", TS: "2026-12-08T10:00:00Z", Provider: "p", Model: "m",
+		Status: 200, DurationMS: 10, RequestBytes: 11, ResponseBytes: 22,
+		IP: "127.0.0.1", UserAgent: "test-agent",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := usage.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest("GET", "/v1/logging?include=all", nil)
+	req.Header.Set("Authorization", "Bearer master")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("logging code %d body %s", w.Code, w.Body.String())
+	}
+	var list struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Data) != 1 {
+		t.Fatalf("list = %s", w.Body.String())
+	}
+	raw := list.Data[0]
+	if _, ok := raw["request"]; ok {
+		t.Fatalf("include=all must not expose request bodies in unified mode: %v", raw)
+	}
+	if _, ok := raw["response"]; ok {
+		t.Fatalf("include=all must not expose response bodies in unified mode: %v", raw)
+	}
+	if raw["request_bytes"] != float64(11) || raw["response_bytes"] != float64(22) {
+		t.Fatalf("byte sizes = %v / %v", raw["request_bytes"], raw["response_bytes"])
+	}
+	if raw["has_body"] != false {
+		t.Fatalf("has_body = %v, want false", raw["has_body"])
+	}
+
+	req = httptest.NewRequest("GET", "/v1/logging/a", nil)
+	req.Header.Set("Authorization", "Bearer master")
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("detail code %d body %s", w.Code, w.Body.String())
+	}
+	var detail struct {
+		ID            string          `json:"id"`
+		Request       json.RawMessage `json:"request"`
+		Response      json.RawMessage `json:"response"`
+		RequestBytes  int64           `json:"request_bytes"`
+		ResponseBytes int64           `json:"response_bytes"`
+		IP            string          `json:"ip"`
+		UserAgent     string          `json:"user_agent"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.ID != "a" || string(detail.Request) != `""` || string(detail.Response) != `""` {
+		t.Fatalf("detail = %s", w.Body.String())
+	}
+	if detail.RequestBytes != 11 || detail.ResponseBytes != 22 || detail.IP != "127.0.0.1" || detail.UserAgent != "test-agent" {
+		t.Fatalf("detail metadata = %+v", detail)
+	}
+
+	req = httptest.NewRequest("GET", "/v1/logging/nope", nil)
+	req.Header.Set("Authorization", "Bearer master")
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unknown detail code %d body %s, want 404", w.Code, w.Body.String())
+	}
+}

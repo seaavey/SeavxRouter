@@ -96,10 +96,13 @@ export interface LogEntry {
   duration_ms: number
   stream: boolean
   usage: LogUsage
+  /** Only legacy servers keep request/response bodies. */
   request?: unknown
   response?: unknown
   request_bytes?: number
   response_bytes?: number
+  ip?: string
+  user_agent?: string
   /** Baris ini masih punya body lengkap di tabel detail (retensi body). */
   has_body?: boolean
 }

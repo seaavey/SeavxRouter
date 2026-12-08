@@ -165,6 +165,24 @@ func insertRequest(db execer, e *RequestLog) error {
 const pruneRequestLogsSQL = `DELETE FROM request_logs WHERE rowid IN
 	(SELECT rowid FROM request_logs ORDER BY ts DESC, rowid DESC LIMIT -1 OFFSET ?)`
 
+// statsTable is the table behind aggregate metrics and full history: the
+// never-pruned legacy stats ledger, or the unified requests table.
+func (s *UsageStore) statsTable() string {
+	if s.unified {
+		return "requests"
+	}
+	return "request_stats"
+}
+
+// logsTable is the table behind per-request detail rows: the body-retained
+// legacy log table, or the unified requests table.
+func (s *UsageStore) logsTable() string {
+	if s.unified {
+		return "requests"
+	}
+	return "request_logs"
+}
+
 const requestLogColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
 	request, response, prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens`
 
@@ -176,13 +194,42 @@ func scanRequestLog(row interface{ Scan(...any) error }) (RequestLog, error) {
 	return e, err
 }
 
+// unifiedRequestLogColumns mirrors requestLogColumns over the requests table:
+// bodies are never stored, so they are selected as empty strings, and the
+// metadata only the unified table keeps is appended.
+const unifiedRequestLogColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
+	'' AS request, '' AS response,
+	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens,
+	request_bytes, response_bytes, ip, user_agent`
+
+func scanUnifiedRequestLog(row interface{ Scan(...any) error }) (RequestLog, error) {
+	var e RequestLog
+	err := row.Scan(&e.ID, &e.TS, &e.Endpoint, &e.Provider, &e.Model, &e.Account, &e.User,
+		&e.Status, &e.DurationMS, &e.Stream, &e.Request, &e.Response,
+		&e.InputTokens, &e.OutputTokens, &e.ThinkingTokens, &e.CacheReadTokens, &e.TotalTokens,
+		&e.RequestBytes, &e.ResponseBytes, &e.IP, &e.UserAgent)
+	return e, err
+}
+
 // QueryLogs returns the newest logs first, including request and response bodies.
+// Unified storage keeps no bodies, so there it returns the summary rows.
 func (s *UsageStore) QueryLogs(limit, offset int) ([]RequestLog, error) {
 	if err := s.Flush(); err != nil {
 		return nil, err
 	}
+	if s.unified {
+		summaries, err := s.queryLogSummaries(limit, offset)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]RequestLog, len(summaries))
+		for i := range summaries {
+			out[i] = summaries[i].RequestLog
+		}
+		return out, nil
+	}
 	rows, err := s.read.Query(
-		"SELECT "+requestLogColumns+" FROM request_logs ORDER BY ts DESC, rowid DESC LIMIT ? OFFSET ?",
+		"SELECT "+requestLogColumns+" FROM "+s.logsTable()+" ORDER BY ts DESC, rowid DESC LIMIT ? OFFSET ?",
 		limit, offset,
 	)
 	if err != nil {
@@ -214,13 +261,30 @@ const requestLogSummaryColumns = `id, ts, endpoint, provider, model, account, us
 	length(CAST(request AS BLOB)), length(CAST(response AS BLOB)),
 	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens`
 
+// unifiedLogSummaryColumns is requestLogSummaryColumns over the requests
+// table: the counted wire sizes replace the retained-body lengths.
+const unifiedLogSummaryColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
+	request_bytes, response_bytes,
+	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens`
+
 // QueryLogSummaries returns the newest logs first without body payloads.
 func (s *UsageStore) QueryLogSummaries(limit, offset int) ([]LogSummary, error) {
 	if err := s.Flush(); err != nil {
 		return nil, err
 	}
+	return s.queryLogSummaries(limit, offset)
+}
+
+// queryLogSummaries runs the summary query on an already flushed store.
+func (s *UsageStore) queryLogSummaries(limit, offset int) ([]LogSummary, error) {
+	columns, order := requestLogSummaryColumns, "ts DESC, rowid DESC"
+	if s.unified {
+		// The unified table has no rowid ordering contract; the request ID
+		// breaks ties between equal timestamps.
+		columns, order = unifiedLogSummaryColumns, "ts DESC, id DESC"
+	}
 	rows, err := s.read.Query(
-		"SELECT "+requestLogSummaryColumns+" FROM request_logs ORDER BY ts DESC, rowid DESC LIMIT ? OFFSET ?",
+		"SELECT "+columns+" FROM "+s.logsTable()+" ORDER BY "+order+" LIMIT ? OFFSET ?",
 		limit, offset,
 	)
 	if err != nil {
@@ -237,8 +301,9 @@ func (s *UsageStore) QueryLogSummaries(limit, offset int) ([]LogSummary, error) 
 		if err != nil {
 			return nil, err
 		}
-		// Rows come straight from request_logs, so a body row exists.
-		e.HasBody = e.ID != ""
+		// Legacy rows come straight from request_logs, so a body row exists;
+		// unified storage never keeps bodies.
+		e.HasBody = !s.unified && e.ID != ""
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -249,7 +314,21 @@ func (s *UsageStore) QueryLog(id string) (*RequestLog, error) {
 	if err := s.Flush(); err != nil {
 		return nil, err
 	}
-	e, err := scanRequestLog(s.read.QueryRow("SELECT "+requestLogColumns+" FROM request_logs WHERE id = ?", id))
+	var (
+		e   RequestLog
+		err error
+	)
+	if s.unified {
+		e, err = scanUnifiedRequestLog(s.read.QueryRow(
+			"SELECT "+unifiedRequestLogColumns+" FROM "+s.logsTable()+" WHERE id = ?", id))
+	} else {
+		e, err = scanRequestLog(s.read.QueryRow(
+			"SELECT "+requestLogColumns+" FROM "+s.logsTable()+" WHERE id = ?", id))
+		if err == nil {
+			e.RequestBytes = int64(len(e.Request))
+			e.ResponseBytes = int64(len(e.Response))
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -267,7 +346,7 @@ func (s *UsageStore) HasStatsEntry(id string) (bool, error) {
 		return false, err
 	}
 	var exists int
-	err := s.read.QueryRow("SELECT EXISTS(SELECT 1 FROM request_stats WHERE id = ?)", id).Scan(&exists)
+	err := s.read.QueryRow("SELECT EXISTS(SELECT 1 FROM "+s.statsTable()+" WHERE id = ?)", id).Scan(&exists)
 	return exists != 0, err
 }
 
@@ -420,7 +499,7 @@ func logStatsWhere(f LogStatsFilter) (string, []any) {
 }
 
 // QueryLogStats returns aggregate counts, success rate, average duration, and
-// p95 duration over the matching rows in request_stats.
+// p95 duration over the matching rows in the stats table.
 func (s *UsageStore) QueryLogStats(f LogStatsFilter) (LogStats, error) {
 	if err := s.Flush(); err != nil {
 		return LogStats{}, err
@@ -434,7 +513,7 @@ func (s *UsageStore) QueryLogStats(f LogStatsFilter) (LogStats, error) {
 		COALESCE(SUM(CASE WHEN status BETWEEN 400 AND 499 THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(duration_ms), 0)
-		FROM request_stats`+where, args...).
+		FROM `+s.statsTable()+where, args...).
 		Scan(&st.Requests, &st.Successful, &st.ClientErrors, &st.ServerErrors, &totalDuration)
 	if err != nil {
 		return LogStats{}, fmt.Errorf("summing request stats: %w", err)
@@ -453,7 +532,7 @@ func (s *UsageStore) QueryLogStats(f LogStatsFilter) (LogStats, error) {
 		idx = st.Requests - 1
 	}
 	err = s.read.QueryRow(
-		"SELECT duration_ms FROM request_stats"+where+" ORDER BY duration_ms LIMIT 1 OFFSET ?",
+		"SELECT duration_ms FROM "+s.statsTable()+where+" ORDER BY duration_ms LIMIT 1 OFFSET ?",
 		append(args, idx)...,
 	).Scan(&st.P95DurationMS)
 	if err != nil {
@@ -558,10 +637,17 @@ func logHistoryOrder(sort string) (string, *apiError) {
 	return column + " " + dirSQL + ", rowid " + dirSQL, nil
 }
 
-const logHistoryColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
+// logHistoryColumns is the full-history projection. has_body is a literal 0
+// in unified mode: bodies are never stored there.
+func (s *UsageStore) logHistoryColumns() string {
+	hasBody := "0"
+	if !s.unified {
+		hasBody = `(id <> '' AND EXISTS(SELECT 1 FROM request_logs WHERE request_logs.id = request_stats.id))`
+	}
+	return `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
 	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens,
-	request_bytes, response_bytes,
-	(id <> '' AND EXISTS(SELECT 1 FROM request_logs WHERE request_logs.id = request_stats.id))`
+	request_bytes, response_bytes, ` + hasBody
+}
 
 // QueryLogHistory returns one page of the full history (newest first unless
 // ordered otherwise by the sort spec), the total matching row count, and
@@ -578,12 +664,12 @@ func (s *UsageStore) QueryLogHistory(f LogHistoryFilter, sort string, limit, off
 	where, args := logHistoryWhere(f)
 
 	var total int
-	if err := s.read.QueryRow("SELECT COUNT(*) FROM request_stats"+where, args...).Scan(&total); err != nil {
+	if err := s.read.QueryRow("SELECT COUNT(*) FROM "+s.statsTable()+where, args...).Scan(&total); err != nil {
 		return nil, 0, nil, fmt.Errorf("counting log history: %w", err)
 	}
 
 	rows, err := s.read.Query(
-		"SELECT "+logHistoryColumns+" FROM request_stats"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?",
+		"SELECT "+s.logHistoryColumns()+" FROM "+s.statsTable()+where+" ORDER BY "+order+" LIMIT ? OFFSET ?",
 		append(append([]any{}, args...), limit, offset)...,
 	)
 	if err != nil {
@@ -614,7 +700,7 @@ func (s *UsageStore) QueryLogHistory(f LogHistoryFilter, sort string, limit, off
 	}
 
 	providers := []string{}
-	prows, err := s.read.Query("SELECT DISTINCT provider FROM request_stats WHERE provider <> '' ORDER BY provider")
+	prows, err := s.read.Query("SELECT DISTINCT provider FROM " + s.statsTable() + " WHERE provider <> '' ORDER BY provider")
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("listing log providers: %w", err)
 	}
@@ -658,7 +744,7 @@ func (s *UsageStore) QueryLogBuckets(f LogHistoryFilter) ([]LogBucket, error) {
 		noTime.Start, noTime.End = nil, nil
 		whereNoTime, argsNoTime := logHistoryWhere(noTime)
 		var minTS, maxTS sql.NullString
-		err := s.read.QueryRow("SELECT MIN(ts), MAX(ts) FROM request_stats"+whereNoTime, argsNoTime...).Scan(&minTS, &maxTS)
+		err := s.read.QueryRow("SELECT MIN(ts), MAX(ts) FROM "+s.statsTable()+whereNoTime, argsNoTime...).Scan(&minTS, &maxTS)
 		if err != nil {
 			return nil, fmt.Errorf("bounding log buckets: %w", err)
 		}
@@ -700,7 +786,7 @@ func (s *UsageStore) QueryLogBuckets(f LogHistoryFilter) ([]LogBucket, error) {
 			COALESCE(SUM(CASE WHEN status NOT BETWEEN 200 AND 299 AND status NOT BETWEEN 400 AND 499 AND status < 500 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(total_tokens), 0),
 			COALESCE(AVG(duration_ms), 0)
-		 FROM request_stats`+where+` GROUP BY 1 ORDER BY 1`,
+		 FROM `+s.statsTable()+where+` GROUP BY 1 ORDER BY 1`,
 		append([]any{startUnix, bucketSec}, args...)...,
 	)
 	if err != nil {
@@ -1007,6 +1093,13 @@ func requestLogMeta(e RequestLog) map[string]any {
 		"status":      e.Status,
 		"duration_ms": e.DurationMS,
 		"stream":      e.Stream,
+		// request_bytes/response_bytes are the counted wire sizes in unified
+		// mode and the retained-body lengths in legacy mode. ip/user_agent are
+		// recorded only by unified storage.
+		"request_bytes":  e.RequestBytes,
+		"response_bytes": e.ResponseBytes,
+		"ip":             e.IP,
+		"user_agent":     e.UserAgent,
 		"usage": map[string]any{
 			"prompt_tokens":     e.InputTokens,
 			"completion_tokens": e.OutputTokens,
@@ -1026,8 +1119,6 @@ func requestLogView(e RequestLog) map[string]any {
 
 func requestLogSummaryView(e LogSummary) map[string]any {
 	v := requestLogMeta(e.RequestLog)
-	v["request_bytes"] = e.RequestBytes
-	v["response_bytes"] = e.ResponseBytes
 	v["has_body"] = e.HasBody
 	return v
 }
@@ -1062,7 +1153,9 @@ func (s *Server) handleLogging(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := []map[string]any{}
-	if include == "all" {
+	// Unified storage keeps no bodies, so include=all changes nothing there;
+	// the legacy body-retained list keeps its exact behavior.
+	if include == "all" && !s.usage.Unified() {
 		logs, err := s.usage.QueryLogs(limit, offset)
 		if err != nil {
 			slog.Warn("log query failed", "err", err)
@@ -1278,11 +1371,16 @@ func (s *Server) handleLogStream(w http.ResponseWriter, r *http.Request) {
 		select {
 		case e := <-ch:
 			var view map[string]any
-			if include == "all" {
+			if include == "all" && !s.usage.Unified() {
 				view = requestLogView(e)
 			} else {
-				e.RequestBytes = int64(len(e.Request))
-				e.ResponseBytes = int64(len(e.Response))
+				// Legacy streamed entries carry bodies only, so their byte
+				// counts still derive from them; unified entries already hold
+				// the counted wire bytes.
+				if !s.usage.Unified() {
+					e.RequestBytes = int64(len(e.Request))
+					e.ResponseBytes = int64(len(e.Response))
+				}
 				view = requestLogSummaryView(LogSummary{RequestLog: e})
 			}
 			data, _ := json.Marshal(view)
@@ -1311,7 +1409,12 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	if e == nil {
 		// The full history still lists this request; only its body fell out
 		// of the retention window. Report that distinctly from an ID that
-		// was never recorded.
+		// was never recorded. Unified storage never prunes rows, so there the
+		// detail is either present or unknown.
+		if s.usage.Unified() {
+			writeError(w, &apiError{http.StatusNotFound, "log not found", "invalid_request_error", "log_not_found"})
+			return
+		}
 		known, herr := s.usage.HasStatsEntry(r.PathValue("id"))
 		if herr != nil {
 			slog.Warn("log stats lookup failed", "err", herr)
