@@ -11,9 +11,16 @@ const AUTH_OPTIONS = [
   { value: 'api_key', label: 'API key' },
 ] as const satisfies ReadonlyArray<{ value: AuthFilter; label: string }>
 
+/**
+ * Nilai filter status kartu. `issues` adalah gabungan `limited` dan `error`
+ * agar ringkasan cukup empat kartu; pemanggil yang menafsirkan gabungan ini
+ * saat menyaring baris.
+ */
+export type StatusFilterValue = 'all' | ProviderHealth | 'issues'
+
 /** Satu kartu ringkasan status; sekaligus menjadi filter. */
 export interface StatusSummary {
-  value: 'all' | ProviderHealth
+  value: StatusFilterValue
   label: string
   count: number
   /** Warna aksen angka dan garis atas kartu. */
@@ -46,8 +53,8 @@ export function ProvidersStatusHeader({
   pending = false,
 }: {
   summaries: StatusSummary[]
-  activeStatus: 'all' | ProviderHealth
-  onStatusChange: (value: 'all' | ProviderHealth) => void
+  activeStatus: StatusFilterValue
+  onStatusChange: (value: StatusFilterValue) => void
   query: string
   onQueryChange: (value: string) => void
   authFilter: AuthFilter

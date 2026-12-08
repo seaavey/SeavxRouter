@@ -23,7 +23,6 @@ import { ProviderToolbar, BackLink } from "./ProviderToolbar";
 import { ProviderHeader, OverviewMetrics } from "./Overview";
 import { UsageCard } from "./UsageCard";
 import ModelsCard from "./ModelsCard";
-import ProviderActionsCard from "./ProviderActionsCard";
 import RecentRequestsCard from "./RecentRequestsCard";
 import ProviderDetailSkeleton from "@/components/skeletons/provider-detail/ProviderDetailSkeleton";
 
@@ -266,12 +265,6 @@ export default function ProviderDetailPage() {
         )}
         <AccountTable accounts={accounts} pending={quotaQ.isPending} />
       </Card>
-
-      <ProviderActionsCard
-        name={provider.name}
-        type={provider.type}
-        testModel={models.find((m) => !m.hidden)?.id ?? provider.defaultModel}
-      />
 
       {/* E. Models: tabel katalog gabungan (publik + admin) dengan aksi
           salin dan sembunyikan/tampilkan per baris. `key` me-remount kartu

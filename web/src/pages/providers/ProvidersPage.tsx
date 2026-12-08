@@ -11,13 +11,14 @@ import {
 import { Plus } from "lucide-react";
 import { normalizeList } from "@/lib/apiNormalizers";
 import { adminProvidersQueryOptions, quotaQueryOptions } from "@/lib/queries";
-import { buildProviderRows, type ProviderHealth } from "@/lib/providers";
+import { buildProviderRows } from "@/lib/providers";
 import useDelayedFlag from "@/hooks/useDelayedFlag";
 import useDelayedBusy from "@/hooks/useDelayedBusy";
 import { AddProviderDialog } from "@/components/dialogs";
 import {
   ProvidersStatusHeader,
   type AuthFilter,
+  type StatusFilterValue,
 } from "@/components/ProvidersStatusHeader";
 import { Button, EmptyState, ErrorBox, PageHeader } from "@/components/ui";
 import { useProviderColumns } from "./Columns";
@@ -36,7 +37,7 @@ export default function ProvidersPage() {
 
   const [query, setQuery] = useState("");
   const [authFilter, setAuthFilter] = useState<AuthFilter>("all");
-  const [statusFilter, setStatusFilter] = useState<"all" | ProviderHealth>("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilterValue>("all");
   const [sorting, setSorting] = useState<SortingState>([
     { id: "name", desc: false },
   ]);
@@ -51,7 +52,10 @@ export default function ProvidersPage() {
     const q = query.trim().toLowerCase();
     return rows.filter((r) => {
       if (authFilter !== "all" && r.authType !== authFilter) return false;
-      if (statusFilter !== "all" && r.health !== statusFilter) return false;
+      // Kartu gabungan "Limited · Error" menyaring kedua status bermasalah itu.
+      if (statusFilter === "issues") {
+        if (r.health !== "limited" && r.health !== "error") return false;
+      } else if (statusFilter !== "all" && r.health !== statusFilter) return false;
       if (!q) return true;
       return [r.name, r.defaultModel, r.baseUrl]
         .filter(Boolean)
@@ -200,9 +204,9 @@ export default function ProvidersPage() {
             tint: "var(--color-success-soft)",
           },
           {
-            value: "limited",
-            label: "Limited",
-            count: counts.health.limited,
+            value: "issues",
+            label: "Limited · Error",
+            count: counts.health.limited + counts.health.error,
             accent: "var(--color-warning)",
             tint: "var(--color-warning-soft)",
           },
@@ -212,13 +216,6 @@ export default function ProvidersPage() {
             count: counts.health.no_accounts,
             accent: "var(--color-muted)",
             tint: "var(--color-surface-2)",
-          },
-          {
-            value: "error",
-            label: "Error",
-            count: counts.health.error,
-            accent: "var(--color-danger)",
-            tint: "var(--color-danger-soft)",
           },
         ]}
         activeStatus={statusFilter}

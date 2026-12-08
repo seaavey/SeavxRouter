@@ -63,11 +63,6 @@ export const api = {
     }),
   audit: (limit = 100) =>
     apiFetch<{ data: AuditEntry[] }>(`/v1/admin/audit?limit=${limit}`),
-  deleteProvider: (name: string) =>
-    apiFetch<{ name: string; removed_accounts: number; restart_required: boolean }>(
-      `/v1/admin/providers/${encodeURIComponent(name)}`,
-      { method: 'DELETE' },
-    ),
   adminProviders: () =>
     apiFetch<{ data: AdminProvider[] } | AdminProvider[]>('/v1/admin/providers'),
   adminCombos: () => apiFetch<{ data: AdminCombo[] } | AdminCombo[]>('/v1/admin/combos'),
