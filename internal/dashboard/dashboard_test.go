@@ -116,6 +116,37 @@ func TestOpenValidatesGroupBy(t *testing.T) {
 	}
 }
 
+func TestOpenUnifiedDashboard(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "seavx.db")
+	db, err := httpapi.OpenSeavxDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := httpapi.OpenUnifiedUsageStore(db)
+	if err := store.Record(httpapi.UsageEntry{TS: "2026-12-08T00:00:00Z", TotalTokens: 42}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	dash, err := Open(Options{UsageDB: path, Unified: true, Once: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dash.Close()
+	snap, err := dash.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Total.TotalTokens != 42 {
+		t.Fatalf("total = %+v", snap.Total)
+	}
+}
+
 func TestSetGroupBy(t *testing.T) {
 	d := &Dashboard{groupBy: "day"}
 	if d.SetGroupBy("bogus") {
@@ -137,10 +168,10 @@ func TestDBSize(t *testing.T) {
 	if err := os.WriteFile(path+"-wal", make([]byte, 50), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := dbSize(path); got != 150 {
+	if got := httpapi.DBSize(path); got != 150 {
 		t.Fatalf("dbSize = %d, want 150", got)
 	}
-	if got := dbSize(filepath.Join(t.TempDir(), "missing.db")); got != 0 {
+	if got := httpapi.DBSize(filepath.Join(t.TempDir(), "missing.db")); got != 0 {
 		t.Fatalf("dbSize missing = %d, want 0", got)
 	}
 }

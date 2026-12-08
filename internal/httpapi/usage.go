@@ -325,6 +325,24 @@ func OpenUnifiedUsageStore(db *DB) *UsageStore {
 	return store
 }
 
+// OpenUnifiedUsageStoreReadOnly opens seavx.db for read-only clients such as
+// the tui. It creates no schema and starts no writer: the TUI is a separate
+// process and must only read.
+func OpenUnifiedUsageStoreReadOnly(path string) (*UsageStore, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("usage db %s is not available: %w (start seavxrouter with the unified database enabled or pass -db)", path, err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, fmt.Errorf("opening usage db read-only: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	// closed: true makes the queued write paths return errUsageStoreClosed
+	// instead of hitting the read-only handle. ops and done stay nil: Close
+	// tolerates both and skips the WAL checkpoint because readOnly is set.
+	return &UsageStore{db: db, read: db, unified: true, readOnly: true, owned: true, closed: true}, nil
+}
+
 // redactOldRequests clears request metadata older than the 30-day retention
 // window. Unified mode keeps requests rows forever, but the IP address and
 // user agent must not outlive it. Failures are logged and returned so the

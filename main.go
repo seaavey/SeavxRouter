@@ -218,8 +218,14 @@ func main() {
 
 	if tuiMode {
 		server := resolveServer(*listen, *serverURL, serverStatePath(), defaultTUIServer)
+		unified := !storeDisabled(*dbFlag)
+		tuiDB := *usageDB
+		if unified {
+			tuiDB = *dbFlag
+		}
 		dash, err := dashboard.Open(dashboard.Options{
-			UsageDB: *usageDB,
+			UsageDB: tuiDB,
+			Unified: unified,
 			Refresh: *refresh,
 			GroupBy: *groupBy,
 			Once:    *once,

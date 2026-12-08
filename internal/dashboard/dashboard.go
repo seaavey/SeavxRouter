@@ -27,6 +27,9 @@ var groupBys = []string{"day", "provider", "model", "user", "endpoint", "hour"}
 // Options configures a Dashboard.
 type Options struct {
 	UsageDB string
+	// Unified reads UsageDB as the unified seavx.db (read-only) instead of
+	// the legacy usage database.
+	Unified bool
 	Refresh time.Duration
 	GroupBy string
 	Once    bool
@@ -73,9 +76,21 @@ func Open(opts Options) (*Dashboard, error) {
 	}
 	opts.Server = normalizeServer(opts.Server)
 	if _, err := os.Stat(opts.UsageDB); err != nil {
-		return nil, fmt.Errorf("usage db %s is not available: %w (start seavxrouter with usage tracking enabled or pass -usage-db)", opts.UsageDB, err)
+		hint := "start seavxrouter with usage tracking enabled or pass -usage-db"
+		if opts.Unified {
+			hint = "start seavxrouter with the unified database enabled or pass -db"
+		}
+		return nil, fmt.Errorf("usage db %s is not available: %w (%s)", opts.UsageDB, err, hint)
 	}
-	store, err := httpapi.OpenUsageStore(opts.UsageDB)
+	var (
+		store *httpapi.UsageStore
+		err   error
+	)
+	if opts.Unified {
+		store, err = httpapi.OpenUnifiedUsageStoreReadOnly(opts.UsageDB)
+	} else {
+		store, err = httpapi.OpenUsageStore(opts.UsageDB)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +130,7 @@ func (d *Dashboard) Load() (Snapshot, error) {
 	snap := Snapshot{
 		Generated: now,
 		DBPath:    d.opts.UsageDB,
-		DBSize:    dbSize(d.opts.UsageDB),
+		DBSize:    httpapi.DBSize(d.opts.UsageDB),
 		GroupBy:   d.groupBy,
 		LiveNote:  "db poll",
 	}
@@ -141,18 +156,6 @@ func (d *Dashboard) Load() (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("querying recent requests: %w", err)
 	}
 	return snap, nil
-}
-
-// dbSize reports the database footprint on disk. SQLite keeps recent writes in
-// the WAL file, so counting only the main file would understate the real size.
-func dbSize(path string) int64 {
-	var total int64
-	for _, p := range []string{path, path + "-wal"} {
-		if st, err := os.Stat(p); err == nil {
-			total += st.Size()
-		}
-	}
-	return total
 }
 
 func trimGroups(groupBy string, groups []httpapi.UsageGroup) []httpapi.UsageGroup {
