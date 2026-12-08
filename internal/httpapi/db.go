@@ -1,12 +1,19 @@
 package httpapi
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
+
+	"seavxrouter/internal/backend"
 )
 
 // DB owns one write handle and one read handle over the same seavx.db file.
@@ -181,4 +188,684 @@ func DBSize(path string) int64 {
 		}
 	}
 	return total
+}
+
+// legacyImportKey is the app_secrets row that records the one-time import of
+// the legacy usage.db and keys.db files.
+const legacyImportKey = "legacy_import_v1"
+
+const (
+	legacySourceKeys        = "keys"
+	legacySourceUsage       = "usage"
+	legacySourceRequests    = "requests"
+	legacySourceCompression = "compression"
+	legacySourceAudit       = "audit"
+
+	legacyStatusDone   = "done"
+	legacyStatusAbsent = "absent"
+	legacyStatusFailed = "failed"
+)
+
+// legacySourceNames is the fixed order (and completeness set) of the import.
+var legacySourceNames = []string{
+	legacySourceKeys, legacySourceUsage, legacySourceRequests,
+	legacySourceCompression, legacySourceAudit,
+}
+
+var errInvalidImportMarker = errors.New("invalid legacy import marker")
+
+// importSourceStatus is one source entry in the legacy import marker.
+type importSourceStatus struct {
+	Status  string `json:"status"`
+	Rows    int64  `json:"rows"`
+	Skipped int64  `json:"skipped,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// importStatus is the JSON document stored under app_secrets.legacy_import_v1.
+// A nil source entry means the source is still pending.
+type importStatus struct {
+	Keys        *importSourceStatus `json:"keys,omitempty"`
+	Usage       *importSourceStatus `json:"usage,omitempty"`
+	Requests    *importSourceStatus `json:"requests,omitempty"`
+	Compression *importSourceStatus `json:"compression,omitempty"`
+	Audit       *importSourceStatus `json:"audit,omitempty"`
+	DoneAt      string              `json:"done_at,omitempty"`
+}
+
+func (s *importStatus) get(name string) *importSourceStatus {
+	switch name {
+	case legacySourceKeys:
+		return s.Keys
+	case legacySourceUsage:
+		return s.Usage
+	case legacySourceRequests:
+		return s.Requests
+	case legacySourceCompression:
+		return s.Compression
+	case legacySourceAudit:
+		return s.Audit
+	}
+	return nil
+}
+
+func (s *importStatus) set(name string, st *importSourceStatus) {
+	switch name {
+	case legacySourceKeys:
+		s.Keys = st
+	case legacySourceUsage:
+		s.Usage = st
+	case legacySourceRequests:
+		s.Requests = st
+	case legacySourceCompression:
+		s.Compression = st
+	case legacySourceAudit:
+		s.Audit = st
+	}
+}
+
+// markDoneAtIfComplete stamps done_at once no source is pending or failed.
+// It is called inside the same transaction as the source status that made the
+// import complete.
+func (s *importStatus) markDoneAtIfComplete() {
+	if s.DoneAt != "" {
+		return
+	}
+	for _, name := range legacySourceNames {
+		st := s.get(name)
+		if st == nil || (st.Status != legacyStatusDone && st.Status != legacyStatusAbsent) {
+			return
+		}
+	}
+	s.DoneAt = time.Now().UTC().Format(usageTimestampLayout)
+}
+
+// queryer is satisfied by both *sql.DB and *sql.Tx.
+type queryer interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// loadImportStatus reads and decodes the marker. A missing row is the zero
+// status; malformed JSON returns errInvalidImportMarker so callers can skip
+// instead of re-importing into a possibly populated database.
+func loadImportStatus(q queryer) (importStatus, error) {
+	var raw string
+	err := q.QueryRow(`SELECT value FROM app_secrets WHERE key = ?`, legacyImportKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return importStatus{}, nil
+	}
+	if err != nil {
+		return importStatus{}, err
+	}
+	var st importStatus
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		return importStatus{}, fmt.Errorf("%w: %v", errInvalidImportMarker, err)
+	}
+	return st, nil
+}
+
+// saveImportStatus upserts the marker, keeping the original created_at.
+func saveImportStatus(e execer, st *importStatus) error {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	_, err = e.Exec(`INSERT INTO app_secrets (key, value, created_at) VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		legacyImportKey, string(raw), time.Now().UTC().Format(usageTimestampLayout))
+	return err
+}
+
+// legacyPathDisabled reports the sentinels that turn an import source off.
+// A disabled source keeps its marker status untouched.
+func legacyPathDisabled(path string) bool {
+	switch strings.ToLower(strings.TrimSpace(path)) {
+	case "", "off", "none":
+		return true
+	}
+	return false
+}
+
+// legacySource is one legacy table and where it lands.
+type legacySource struct {
+	name       string
+	path       string
+	target     string
+	importRows func(tx *sql.Tx, legacy *sql.DB, keyIDs map[string]int64) (rows, skipped int64, err error)
+}
+
+// ImportLegacy copies the important subset of the legacy usage.db and keys.db
+// files into seavx.db exactly once. Each source commits in its own
+// BEGIN IMMEDIATE transaction guarded by the legacy_import_v1 marker, so
+// concurrent boots import nothing twice. Per-source data errors are recorded in
+// the marker and retried on the next call; they never stop the server booting.
+// auth.jsonc is never read.
+func ImportLegacy(d *DB, usagePath, keysPath string) error {
+	marker, err := loadImportStatus(d.Write())
+	if err != nil {
+		if errors.Is(err, errInvalidImportMarker) {
+			slog.Warn("legacy import marker is invalid; skipping import", "key", legacyImportKey, "err", err)
+			return nil
+		}
+		return fmt.Errorf("reading legacy import marker: %w", err)
+	}
+	if marker.DoneAt != "" {
+		return nil
+	}
+	if legacyPathDisabled(usagePath) && legacyPathDisabled(keysPath) {
+		return nil
+	}
+	sources := []legacySource{
+		{name: legacySourceKeys, path: keysPath, target: "api_keys", importRows: importKeys},
+		{name: legacySourceUsage, path: usagePath, target: "usage", importRows: importUsage},
+		{name: legacySourceRequests, path: usagePath, target: "requests", importRows: importRequests},
+		{name: legacySourceCompression, path: usagePath, target: "compression", importRows: importCompression},
+		{name: legacySourceAudit, path: usagePath, target: "admin_audit", importRows: importAudit},
+	}
+	for _, src := range sources {
+		if legacyPathDisabled(src.path) {
+			continue
+		}
+		// Reload after every source: an earlier import may have completed one.
+		marker, err := loadImportStatus(d.Write())
+		if err != nil {
+			if errors.Is(err, errInvalidImportMarker) {
+				slog.Warn("legacy import marker is invalid; skipping import", "key", legacyImportKey, "err", err)
+				return nil
+			}
+			return fmt.Errorf("reading legacy import marker: %w", err)
+		}
+		if marker.DoneAt != "" {
+			return nil
+		}
+		if st := marker.get(src.name); st != nil && (st.Status == legacyStatusDone || st.Status == legacyStatusAbsent) {
+			continue
+		}
+		if err := importLegacySource(d, src); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// importLegacySource imports one legacy table. Data errors are soft: they are
+// recorded as failed in the marker and the next source still runs.
+func importLegacySource(d *DB, src legacySource) error {
+	if _, err := os.Stat(src.path); errors.Is(err, os.ErrNotExist) {
+		return recordLegacySource(d, src.name, &importSourceStatus{Status: legacyStatusAbsent})
+	}
+	tmp, err := os.MkdirTemp("", "seavx-import-*")
+	if err != nil {
+		return fmt.Errorf("creating legacy import dir: %w", err)
+	}
+	defer os.RemoveAll(tmp)
+	copied, err := copyLegacyDatabase(src.path, tmp)
+	if err != nil {
+		return recordLegacySource(d, src.name, &importSourceStatus{Status: legacyStatusFailed, Error: err.Error()})
+	}
+	legacy, err := sql.Open("sqlite", copied+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return recordLegacySource(d, src.name, &importSourceStatus{Status: legacyStatusFailed, Error: err.Error()})
+	}
+	defer legacy.Close()
+
+	tx, err := d.Write().BeginTx(context.Background(), nil)
+	if err != nil {
+		return fmt.Errorf("beginning legacy import transaction: %w", err)
+	}
+	finished := false
+	defer func() {
+		if !finished {
+			_ = tx.Rollback()
+		}
+	}()
+
+	marker, err := loadImportStatus(tx)
+	if err != nil {
+		if errors.Is(err, errInvalidImportMarker) {
+			slog.Warn("legacy import marker is invalid; skipping import", "key", legacyImportKey, "err", err)
+			return nil
+		}
+		return fmt.Errorf("reading legacy import marker: %w", err)
+	}
+	if marker.DoneAt != "" {
+		return nil
+	}
+	if st := marker.get(src.name); st != nil && (st.Status == legacyStatusDone || st.Status == legacyStatusAbsent) {
+		return nil
+	}
+
+	var existing int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM " + src.target).Scan(&existing); err != nil {
+		return fmt.Errorf("counting %s rows: %w", src.target, err)
+	}
+	if existing > 0 {
+		slog.Warn("legacy import target already has rows; marking source done",
+			"source", src.name, "target", src.target, "rows", existing)
+		marker.set(src.name, &importSourceStatus{Status: legacyStatusDone})
+		marker.markDoneAtIfComplete()
+		if err := saveImportStatus(tx, &marker); err != nil {
+			return fmt.Errorf("saving legacy import marker: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("committing legacy import marker: %w", err)
+		}
+		finished = true
+		return nil
+	}
+
+	keyIDs, err := loadLegacyKeyIDs(tx)
+	if err != nil {
+		return err
+	}
+	rows, skipped, err := src.importRows(tx, legacy, keyIDs)
+	if err != nil {
+		_ = tx.Rollback()
+		finished = true
+		slog.Warn("legacy import source failed", "source", src.name, "err", err)
+		return recordLegacySource(d, src.name, &importSourceStatus{Status: legacyStatusFailed, Error: err.Error()})
+	}
+	marker.set(src.name, &importSourceStatus{Status: legacyStatusDone, Rows: rows, Skipped: skipped})
+	marker.markDoneAtIfComplete()
+	if err := saveImportStatus(tx, &marker); err != nil {
+		return fmt.Errorf("saving legacy import marker: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing legacy import: %w", err)
+	}
+	finished = true
+	return nil
+}
+
+// recordLegacySource stores one source status in its own short transaction so
+// a rolled-back source cannot lose the record.
+func recordLegacySource(d *DB, name string, st *importSourceStatus) error {
+	tx, err := d.Write().BeginTx(context.Background(), nil)
+	if err != nil {
+		return fmt.Errorf("beginning legacy import marker update: %w", err)
+	}
+	defer tx.Rollback()
+	marker, err := loadImportStatus(tx)
+	if err != nil {
+		if errors.Is(err, errInvalidImportMarker) {
+			slog.Warn("legacy import marker is invalid; skipping update", "key", legacyImportKey, "err", err)
+			return nil
+		}
+		return fmt.Errorf("reading legacy import marker: %w", err)
+	}
+	marker.set(name, st)
+	marker.markDoneAtIfComplete()
+	if err := saveImportStatus(tx, &marker); err != nil {
+		return fmt.Errorf("saving legacy import marker: %w", err)
+	}
+	return tx.Commit()
+}
+
+// copyLegacyDatabase copies the database and its WAL side files into dir so the
+// import never touches the originals; a WAL copy may still need recovery.
+func copyLegacyDatabase(path, dir string) (string, error) {
+	dst := filepath.Join(dir, filepath.Base(path))
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		err := copyLegacyFile(path+suffix, dst+suffix)
+		if err != nil {
+			if suffix != "" && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return "", err
+		}
+	}
+	return dst, nil
+}
+
+// copyLegacyFile streams one file: legacy databases can be large.
+func copyLegacyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// legacyColumns returns the columns present in table (empty when it is
+// missing), used to tolerate files older than the current legacy schema.
+func legacyColumns(q queryer, table string) (map[string]bool, error) {
+	rows, err := q.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols := map[string]bool{}
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			typ     string
+			notnull int
+			dflt    any
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return nil, err
+		}
+		cols[name] = true
+	}
+	return cols, rows.Err()
+}
+
+// legacyExpr selects col with its default when the column is missing or NULL.
+func legacyExpr(cols map[string]bool, col, fallback string) string {
+	if cols[col] {
+		return "COALESCE(" + col + ", " + fallback + ")"
+	}
+	return fallback
+}
+
+// loadLegacyKeyIDs maps api key names to the ids already in seavx.db.
+func loadLegacyKeyIDs(tx *sql.Tx) (map[string]int64, error) {
+	rows, err := tx.Query(`SELECT name, id FROM api_keys`)
+	if err != nil {
+		return nil, fmt.Errorf("listing api keys: %w", err)
+	}
+	defer rows.Close()
+	ids := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var id int64
+		if err := rows.Scan(&name, &id); err != nil {
+			return nil, err
+		}
+		ids[name] = id
+	}
+	return ids, rows.Err()
+}
+
+// keyIDFor maps a legacy user ("key:<name>") to the imported key id, or NULL.
+func keyIDFor(keyIDs map[string]int64, user string) any {
+	name, ok := strings.CutPrefix(user, "key:")
+	if !ok {
+		return nil
+	}
+	if id, ok := keyIDs[name]; ok {
+		return id
+	}
+	return nil
+}
+
+func importKeys(tx *sql.Tx, legacy *sql.DB, _ map[string]int64) (int64, int64, error) {
+	cols, err := legacyColumns(legacy, "api_keys")
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(cols) == 0 {
+		return 0, 0, nil
+	}
+	rows, err := legacy.Query(`SELECT ` + strings.Join([]string{
+		legacyExpr(cols, "id", "NULL"),
+		legacyExpr(cols, "name", "''"),
+		legacyExpr(cols, "key_hash", "''"),
+		legacyExpr(cols, "prefix", "''"),
+		legacyExpr(cols, "created_at", "''"),
+		legacyExpr(cols, "revoked_at", "NULL"),
+		legacyExpr(cols, "budget_usd", "0"),
+		legacyExpr(cols, "limit_token", "0"),
+	}, ", ") + ` FROM api_keys`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	const (
+		insert = `INSERT INTO api_keys (id, name, key_hash, prefix, created_at, revoked_at, budget_usd, limit_token)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+		backfillUsage    = `UPDATE usage SET api_key_id = ? WHERE api_key_id IS NULL AND user = ?`
+		backfillRequests = `UPDATE requests SET api_key_id = ? WHERE api_key_id IS NULL AND user = ?`
+	)
+	var count int64
+	for rows.Next() {
+		var (
+			id         sql.NullInt64
+			name       string
+			keyHash    string
+			prefix     string
+			createdAt  string
+			revoked    sql.NullString
+			budget     float64
+			limitToken int64
+		)
+		if err := rows.Scan(&id, &name, &keyHash, &prefix, &createdAt, &revoked, &budget, &limitToken); err != nil {
+			return 0, 0, err
+		}
+		var idArg any
+		if id.Valid {
+			idArg = id.Int64
+		}
+		if _, err := tx.Exec(insert, idArg, name, keyHash, prefix, createdAt, revoked, budget, limitToken); err != nil {
+			return 0, 0, err
+		}
+		count++
+		// Rows imported before their keys existed get their attribution now.
+		if id.Valid {
+			user := "key:" + name
+			if _, err := tx.Exec(backfillUsage, id.Int64, user); err != nil {
+				return 0, 0, err
+			}
+			if _, err := tx.Exec(backfillRequests, id.Int64, user); err != nil {
+				return 0, 0, err
+			}
+		}
+	}
+	return count, 0, rows.Err()
+}
+
+func importUsage(tx *sql.Tx, legacy *sql.DB, keyIDs map[string]int64) (int64, int64, error) {
+	cols, err := legacyColumns(legacy, "usage")
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(cols) == 0 {
+		return 0, 0, nil
+	}
+	rows, err := legacy.Query(`SELECT ` + strings.Join([]string{
+		legacyExpr(cols, "ts", "''"),
+		legacyExpr(cols, "provider", "''"),
+		legacyExpr(cols, "model", "''"),
+		legacyExpr(cols, "endpoint", "''"),
+		legacyExpr(cols, "user", "''"),
+		legacyExpr(cols, "prompt_tokens", "0"),
+		legacyExpr(cols, "completion_tokens", "0"),
+		legacyExpr(cols, "thinking_tokens", "0"),
+		legacyExpr(cols, "cached_tokens", "0"),
+		legacyExpr(cols, "total_tokens", "0"),
+		legacyExpr(cols, "cost_usd", "0"),
+	}, ", ") + ` FROM usage`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	const insert = `INSERT INTO usage (ts, provider, model, endpoint, user, prompt_tokens,
+		completion_tokens, thinking_tokens, cached_tokens, total_tokens, cost_usd, api_key_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	var count int64
+	for rows.Next() {
+		var (
+			ts, provider, model, endpoint, user string
+			prompt, completion, thinking        int64
+			cached, total                       int64
+			cost                                float64
+		)
+		if err := rows.Scan(&ts, &provider, &model, &endpoint, &user,
+			&prompt, &completion, &thinking, &cached, &total, &cost); err != nil {
+			return 0, 0, err
+		}
+		if _, err := tx.Exec(insert, ts, provider, model, endpoint, user,
+			prompt, completion, thinking, cached, total, cost, keyIDFor(keyIDs, user)); err != nil {
+			return 0, 0, err
+		}
+		count++
+	}
+	return count, 0, rows.Err()
+}
+
+func importRequests(tx *sql.Tx, legacy *sql.DB, keyIDs map[string]int64) (int64, int64, error) {
+	cols, err := legacyColumns(legacy, "request_stats")
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(cols) == 0 {
+		return 0, 0, nil
+	}
+	rows, err := legacy.Query(`SELECT ` + strings.Join([]string{
+		legacyExpr(cols, "ts", "''"),
+		legacyExpr(cols, "provider", "''"),
+		legacyExpr(cols, "model", "''"),
+		legacyExpr(cols, "status", "0"),
+		legacyExpr(cols, "duration_ms", "0"),
+		legacyExpr(cols, "id", "''"),
+		legacyExpr(cols, "endpoint", "''"),
+		legacyExpr(cols, "account", "''"),
+		legacyExpr(cols, "user", "''"),
+		legacyExpr(cols, "stream", "0"),
+		legacyExpr(cols, "prompt_tokens", "0"),
+		legacyExpr(cols, "completion_tokens", "0"),
+		legacyExpr(cols, "thinking_tokens", "0"),
+		legacyExpr(cols, "cached_tokens", "0"),
+		legacyExpr(cols, "total_tokens", "0"),
+		legacyExpr(cols, "request_bytes", "0"),
+		legacyExpr(cols, "response_bytes", "0"),
+		legacyExpr(cols, "cost_usd", "0"),
+	}, ", ") + ` FROM request_stats`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	const insert = `INSERT INTO requests (id, ts, endpoint, provider, model, account, user,
+		api_key_id, status, duration_ms, stream, prompt_tokens, cached_tokens,
+		completion_tokens, thinking_tokens, total_tokens, cost_usd, request_bytes, response_bytes)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO NOTHING`
+	var count, skipped int64
+	for rows.Next() {
+		var (
+			ts, provider, model, id      string
+			endpoint, account, user      string
+			status, durationMs, stream   int64
+			prompt, completion, thinking int64
+			cached, total                int64
+			requestBytes, responseBytes  int64
+			cost                         float64
+		)
+		if err := rows.Scan(&ts, &provider, &model, &status, &durationMs, &id,
+			&endpoint, &account, &user, &stream, &prompt, &completion, &thinking,
+			&cached, &total, &requestBytes, &responseBytes, &cost); err != nil {
+			return 0, 0, err
+		}
+		if id == "" {
+			id = backend.UUID()
+		}
+		res, err := tx.Exec(insert, id, ts, endpoint, provider, model, account, user,
+			keyIDFor(keyIDs, user), status, durationMs, stream, prompt, cached,
+			completion, thinking, total, cost, requestBytes, responseBytes)
+		if err != nil {
+			return 0, 0, err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return 0, 0, err
+		}
+		if affected == 0 {
+			skipped++
+			continue
+		}
+		count++
+	}
+	return count, skipped, rows.Err()
+}
+
+func importCompression(tx *sql.Tx, legacy *sql.DB, _ map[string]int64) (int64, int64, error) {
+	cols, err := legacyColumns(legacy, "compression")
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(cols) == 0 {
+		return 0, 0, nil
+	}
+	rows, err := legacy.Query(`SELECT ` + strings.Join([]string{
+		legacyExpr(cols, "id", "NULL"),
+		legacyExpr(cols, "ts", "''"),
+		legacyExpr(cols, "endpoint", "''"),
+		legacyExpr(cols, "tool_results", "0"),
+		legacyExpr(cols, "compressed", "0"),
+		legacyExpr(cols, "bytes_before", "0"),
+		legacyExpr(cols, "bytes_after", "0"),
+	}, ", ") + ` FROM compression`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	const insert = `INSERT INTO compression (id, ts, endpoint, tool_results, compressed, bytes_before, bytes_after)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`
+	var count int64
+	for rows.Next() {
+		var (
+			id                      sql.NullInt64
+			ts, endpoint            string
+			toolResults, compressed int64
+			bytesBefore, bytesAfter int64
+		)
+		if err := rows.Scan(&id, &ts, &endpoint, &toolResults, &compressed, &bytesBefore, &bytesAfter); err != nil {
+			return 0, 0, err
+		}
+		var idArg any
+		if id.Valid {
+			idArg = id.Int64
+		}
+		if _, err := tx.Exec(insert, idArg, ts, endpoint, toolResults, compressed, bytesBefore, bytesAfter); err != nil {
+			return 0, 0, err
+		}
+		count++
+	}
+	return count, 0, rows.Err()
+}
+
+func importAudit(tx *sql.Tx, legacy *sql.DB, _ map[string]int64) (int64, int64, error) {
+	cols, err := legacyColumns(legacy, "admin_audit")
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(cols) == 0 {
+		return 0, 0, nil
+	}
+	rows, err := legacy.Query(`SELECT ` + strings.Join([]string{
+		legacyExpr(cols, "ts", "''"),
+		legacyExpr(cols, "actor", "''"),
+		legacyExpr(cols, "action", "''"),
+		legacyExpr(cols, "target", "''"),
+		legacyExpr(cols, "detail", "''"),
+	}, ", ") + ` FROM admin_audit`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	const insert = `INSERT INTO admin_audit (ts, actor, action, target, detail) VALUES (?, ?, ?, ?, ?)`
+	var count int64
+	for rows.Next() {
+		var ts, actor, action, target, detail string
+		if err := rows.Scan(&ts, &actor, &action, &target, &detail); err != nil {
+			return 0, 0, err
+		}
+		if _, err := tx.Exec(insert, ts, actor, action, target, detail); err != nil {
+			return 0, 0, err
+		}
+		count++
+	}
+	return count, 0, rows.Err()
 }
