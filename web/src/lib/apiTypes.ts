@@ -36,6 +36,8 @@ export interface ProviderQuota {
   provider: string
   default_model?: string
   accounts: AccountQuota[]
+  /** True while the operator has this provider disabled in the panel. */
+  disabled?: boolean
 }
 export interface QuotaResponse {
   object: string
@@ -221,6 +223,8 @@ export interface AdminProvider {
   models?: number
   base_url?: string
   default_model?: string
+  /** True while the operator has this provider disabled (out of rotation). */
+  disabled?: boolean
   [k: string]: unknown
 }
 export interface AdminModel {

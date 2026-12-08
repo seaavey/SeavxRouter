@@ -1,18 +1,65 @@
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, ChevronRight, RefreshCw } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Power,
+  PowerOff,
+  RefreshCw,
+} from "lucide-react";
+import { Button, ResponsiveDialog } from "@/components/ui";
+import { formatProviderName } from "@/lib/providers";
 
-/** Toolbar atas halaman detail: kembali ke daftar, muat ulang, dan lihat logs. */
+/**
+ * Toolbar halaman detail: kembali ke daftar, muat ulang, lihat logs, dan
+ * toggle enable/disable provider. Menonaktifkan butuh konfirmasi (model
+ * hilang dari katalog publik saat itu juga); mengaktifkan langsung
+ * berlaku tanpa dialog.
+ */
 export function ProviderToolbar({
+  providerName,
+  providerDisabled,
+  togglingProvider = false,
+  onToggleProvider,
   onRefresh,
   refreshing,
 }: {
+  providerName: string;
+  providerDisabled: boolean;
+  togglingProvider?: boolean;
+  onToggleProvider: (disabled: boolean) => void;
   onRefresh: () => void;
   refreshing: boolean;
 }) {
+  const [confirmDisable, setConfirmDisable] = useState(false);
+  const label = formatProviderName(providerName);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <BackLink />
       <div className="flex items-center gap-1.5">
+        {providerDisabled ? (
+          <button
+            type="button"
+            onClick={() => onToggleProvider(false)}
+            disabled={togglingProvider}
+            title="Aktifkan provider ini kembali"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-success transition-colors hover:bg-success-soft focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50"
+          >
+            <Power size={12} aria-hidden="true" />
+            {togglingProvider ? "Memproses…" : "Aktifkan provider"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmDisable(true)}
+            disabled={togglingProvider}
+            title="Nonaktifkan provider ini dari rotasi"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-danger transition-colors hover:bg-danger-soft focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50"
+          >
+            <PowerOff size={12} aria-hidden="true" />
+            Nonaktifkan provider
+          </button>
+        )}
         <button
           type="button"
           onClick={onRefresh}
@@ -36,6 +83,34 @@ export function ProviderToolbar({
           <ChevronRight size={12} aria-hidden="true" />
         </Link>
       </div>
+      <ResponsiveDialog
+        open={confirmDisable}
+        title={`Nonaktifkan provider "${label}"?`}
+        description="Model provider ini akan hilang dari katalog publik dan request ke modelnya ditolak. Kredensial dan akun tetap aman, dan provider bisa diaktifkan lagi kapan saja tanpa restart."
+        onClose={() => setConfirmDisable(false)}
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              data-autofocus
+              onClick={() => setConfirmDisable(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="dangerSolid"
+              disabled={togglingProvider}
+              onClick={() => {
+                onToggleProvider(true);
+                setConfirmDisable(false);
+              }}
+            >
+              {togglingProvider ? "Memproses…" : "Nonaktifkan"}
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }

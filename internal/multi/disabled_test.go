@@ -1,0 +1,212 @@
+package multi
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"seavxrouter/internal/auth"
+	"seavxrouter/internal/backend"
+)
+
+func TestCanonicalProviderName(t *testing.T) {
+	cases := map[string]string{
+		"codex":       "codex",
+		" Codex ":     "codex",
+		"CF":          "cloudflare",
+		"cf":          "cloudflare",
+		"cloudflare":  "cloudflare",
+		"antigravity": "antigravity",
+	}
+	for in, want := range cases {
+		if got := CanonicalProviderName(in); got != want {
+			t.Fatalf("CanonicalProviderName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestFileDisabledProvidersPersistsAndReloads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "disabled-providers.txt")
+	s := NewFileDisabledProviders(path)
+	if s.Disabled("codex") {
+		t.Fatal("missing file must not report any provider disabled")
+	}
+	if err := s.SetDisabled("Codex", "builtin", true); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Disabled("codex") || !s.Disabled("CODEX") {
+		t.Fatal("disabled state not visible after SetDisabled")
+	}
+	reloaded := NewFileDisabledProviders(path)
+	if !reloaded.Disabled("codex") {
+		t.Fatal("reloaded store lost the disabled provider")
+	}
+	if names := reloaded.Names(); len(names) != 1 || names[0] != "codex" {
+		t.Fatalf("Names() = %v, want [codex]", names)
+	}
+	// The cf alias folds to the canonical cloudflare name.
+	if err := s.SetDisabled("cf", "builtin", true); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Disabled("cloudflare") {
+		t.Fatal("disabling cf must disable cloudflare")
+	}
+	// Re-enabling removes the line again.
+	if err := s.SetDisabled("codex", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if s.Disabled("codex") || NewFileDisabledProviders(path).Disabled("codex") {
+		t.Fatal("re-enabled provider still disabled after reload")
+	}
+	// Delete drops the state entirely (custom provider deletion path).
+	if err := s.Delete("cloudflare"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Disabled("cloudflare") || NewFileDisabledProviders(path).Disabled("cloudflare") {
+		t.Fatal("deleted provider state still present after reload")
+	}
+}
+
+func disabledRouter(t *testing.T) (*MultiBackend, *fakeBackend, *fakeBackend) {
+	t.Helper()
+	agy := &fakeBackend{models: map[string]bool{"gemini-x": true}, def: "gemini-x"}
+	codex := &fakeBackend{models: map[string]bool{"gpt-x": true}, def: "gpt-x"}
+	store := NewFileDisabledProviders(filepath.Join(t.TempDir(), "disabled-providers.txt"))
+	if err := store.SetDisabled("antigravity", "builtin", true); err != nil {
+		t.Fatal(err)
+	}
+	m := &MultiBackend{Antigravity: agy, Codex: codex, Disabled: store}
+	return m, agy, codex
+}
+
+func TestDisabledProviderExcludedFromRouting(t *testing.T) {
+	m, agy, codex := disabledRouter(t)
+	ctx := context.Background()
+
+	// Catalog: the disabled provider's models vanish.
+	models, err := m.Models(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mo := range models {
+		if strings.Contains(mo.ID, "gemini-x") {
+			t.Fatalf("disabled provider model in catalog: %+v", models)
+		}
+	}
+	if len(models) != 1 || models[0].ID != "gpt-x" {
+		t.Fatalf("models = %+v, want only the codex model gpt-x (unprefixed, no collision)", models)
+	}
+
+	// Explicit prefixed request is rejected as disabled, never rerouted.
+	if _, _, _, err := m.resolveNamed(ctx, "antigravity/gemini-x"); err == nil || !strings.Contains(err.Error(), "is disabled") {
+		t.Fatalf("resolveNamed disabled = %v, want is disabled error", err)
+	}
+	if m.HasModel(ctx, "antigravity/gemini-x") {
+		t.Fatal("HasModel must be false for a disabled provider model")
+	}
+	if _, err := m.Chat(ctx, &backend.ChatRequest{Model: "antigravity/gemini-x"}, nil); err == nil {
+		t.Fatal("Chat to a disabled provider must fail")
+	}
+	if agy.calls != 0 {
+		t.Fatalf("disabled backend called %d times, want 0", agy.calls)
+	}
+
+	// Default resolution skips the disabled provider.
+	if got := m.Default(); got != "gpt-x" {
+		t.Fatalf("Default() = %q, want codex default gpt-x", got)
+	}
+
+	// Bare-ID fallback skips the disabled provider and lands on codex.
+	if _, _, provider, err := m.resolveNamed(ctx, "gpt-x"); err != nil || provider != "codex" {
+		t.Fatalf("bare resolve provider = %q err=%v, want codex", provider, err)
+	}
+	if got := m.Provider(ctx, "antigravity/gemini-x"); got != "" {
+		t.Fatalf("Provider() for disabled model = %q, want empty", got)
+	}
+
+	// Enumeration still lists the provider, flagged disabled.
+	found := false
+	for _, e := range m.Providers() {
+		if e.Name == "antigravity" {
+			found = true
+			if !e.Disabled {
+				t.Fatal("Providers() must flag the disabled provider")
+			}
+		}
+		if e.Name == "codex" && e.Disabled {
+			t.Fatal("codex must not be flagged disabled")
+		}
+	}
+	if !found {
+		t.Fatal("disabled provider missing from Providers() enumeration")
+	}
+	if codex.calls != 0 {
+		t.Fatalf("codex called %d times during setup checks, want 0 (rejection paths only)", codex.calls)
+	}
+}
+
+func TestDisabledProviderComboSkipsMember(t *testing.T) {
+	m, agy, codex := disabledRouter(t)
+	m.Combos = &Combos{entries: map[string][]string{"x": {"antigravity/gemini-x", "codex/gpt-x"}}}
+
+	res, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/x"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Content != "ok" || res.Provider != "codex" {
+		t.Fatalf("combo result = %+v, want success via codex", res)
+	}
+	if agy.calls != 0 || codex.calls != 1 {
+		t.Fatalf("calls antigravity=%d codex=%d, want 0/1", agy.calls, codex.calls)
+	}
+}
+
+func TestDisabledProviderCustomModelsExcluded(t *testing.T) {
+	m, _, _ := disabledRouter(t)
+	registry := NewCustomModels(filepath.Join(t.TempDir(), "custom-models.txt"))
+	if _, err := registry.Add("antigravity/custom-1"); err != nil {
+		t.Fatal(err)
+	}
+	m.CustomModels = registry
+	ctx := context.Background()
+
+	if m.HasModel(ctx, "antigravity/custom-1") {
+		t.Fatal("custom model of a disabled provider must not resolve")
+	}
+	models, err := m.Models(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mo := range models {
+		if mo.ID == "antigravity/custom-1" {
+			t.Fatalf("disabled custom model in catalog: %+v", models)
+		}
+	}
+}
+
+type quotaFakeBackend struct {
+	fakeBackend
+	provider string
+}
+
+func (q *quotaFakeBackend) Quota() auth.ProviderQuota {
+	return auth.ProviderQuota{Provider: q.provider, Accounts: []auth.AccountQuota{{Provider: q.provider, Status: "ready"}}}
+}
+
+func TestQuotaStillReportsDisabledProviders(t *testing.T) {
+	agy := &quotaFakeBackend{fakeBackend: fakeBackend{models: map[string]bool{"gemini-x": true}}, provider: "antigravity"}
+	store := NewFileDisabledProviders(filepath.Join(t.TempDir(), "disabled-providers.txt"))
+	if err := store.SetDisabled("antigravity", "builtin", true); err != nil {
+		t.Fatal(err)
+	}
+	m := &MultiBackend{Antigravity: agy, Disabled: store}
+
+	quota := m.Quota()
+	if len(quota) != 1 {
+		t.Fatalf("quota = %+v, want the disabled provider still reported", quota)
+	}
+	if !quota[0].Disabled {
+		t.Fatalf("quota.Disabled = false, want true for %+v", quota[0])
+	}
+}

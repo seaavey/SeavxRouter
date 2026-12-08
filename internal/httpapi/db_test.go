@@ -23,7 +23,7 @@ func TestOpenSeavxDBCreatesSchemaAndHandles(t *testing.T) {
 	}
 	defer db.Close()
 
-	want := []string{"api_keys", "usage", "requests", "compression", "admin_audit", "app_secrets"}
+	want := []string{"api_keys", "usage", "requests", "compression", "admin_audit", "app_secrets", "providers"}
 	for _, table := range want {
 		var n int
 		if err := db.Write().QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n); err != nil {

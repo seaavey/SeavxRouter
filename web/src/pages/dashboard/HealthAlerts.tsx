@@ -33,6 +33,9 @@ export function deriveHealthAlerts(input: {
   const alerts: HealthAlert[] = [];
 
   for (const provider of input.quota ?? []) {
+    // A provider the operator took out of rotation stays quiet: its
+    // expiring tokens need no action while it serves no requests.
+    if (provider.disabled) continue;
     for (const account of provider.accounts ?? []) {
       const label = account.email ?? account.account_id ?? provider.provider;
       if (account.status === "limited") {

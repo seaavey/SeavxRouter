@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"seavxrouter/internal/auth"
+	"seavxrouter/internal/multi"
 	"seavxrouter/internal/providers/upstream"
 )
 
@@ -184,10 +186,82 @@ func (s *Server) handleAdminDeleteProvider(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.audit("provider.delete", name, "")
+	// Drop any recorded disabled state so a later re-add starts enabled.
+	// The deletion already succeeded, so a forget failure is only logged.
+	if d, ok := s.backend.(providerDisabler); ok {
+		if err := d.ForgetDisabledProvider(name); err != nil {
+			slog.Warn("cannot forget disabled state for deleted provider", "provider", name, "err", err)
+		}
+	}
 	writeJSON(w, map[string]any{
 		"object":           "admin_provider",
 		"name":             name,
 		"removed_accounts": removed,
 		"restart_required": true,
+	})
+}
+
+// handleAdminSetProviderDisabled toggles a configured provider out of (or
+// back into) rotation. The change applies from the next routed request —
+// no restart — and is persisted by the backend's DisabledProviderStore
+// (seavx.db providers table in unified mode, disabled-providers.txt in
+// legacy mode). Credentials and accounts are untouched either way.
+//
+//	PATCH /v1/admin/providers/{name}  {"disabled": true|false}
+func (s *Server) handleAdminSetProviderDisabled(w http.ResponseWriter, r *http.Request) {
+	name := multi.CanonicalProviderName(r.PathValue("name"))
+	var req struct {
+		Disabled *bool `json:"disabled"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "body JSON tidak valid atau field disabled bukan boolean", "invalid_request_error", "invalid_request"})
+		return
+	}
+	if req.Disabled == nil {
+		writeError(w, &apiError{http.StatusBadRequest, "field disabled wajib diisi (true atau false)", "invalid_request_error", "invalid_request"})
+		return
+	}
+
+	// Serialize with the other admin write paths sharing the store.
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+
+	lister, hasLister := s.backend.(providerLister)
+	disabler, hasDisabler := s.backend.(providerDisabler)
+	if !hasLister || !hasDisabler {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "provider toggles are not configured on this server", "server_error", "provider_toggle_unavailable"})
+		return
+	}
+	providerType := ""
+	found := false
+	for _, e := range lister.Providers() {
+		if multi.CanonicalProviderName(e.Name) == name {
+			found = true
+			if e.Custom {
+				providerType = "custom"
+			} else {
+				providerType = "builtin"
+			}
+			break
+		}
+	}
+	if !found {
+		writeError(w, &apiError{http.StatusNotFound, "provider " + name + " is not configured on this server", "invalid_request_error", "provider_not_found"})
+		return
+	}
+	if err := disabler.SetProviderDisabled(name, providerType, *req.Disabled); err != nil {
+		slog.Error("cannot set provider disabled state", "provider", name, "disabled", *req.Disabled, "err", err)
+		writeError(w, &apiError{http.StatusInternalServerError, "cannot persist provider state: " + err.Error(), "server_error", "internal_error"})
+		return
+	}
+	action := "provider.enable"
+	if *req.Disabled {
+		action = "provider.disable"
+	}
+	s.audit(action, name, name)
+	writeJSON(w, map[string]any{
+		"object":   "admin_provider",
+		"name":     name,
+		"disabled": *req.Disabled,
 	})
 }

@@ -62,6 +62,14 @@ type customModelAdder interface {
 	CustomModelIDs() []string
 }
 
+// providerDisabler is the subset of multi.MultiBackend the provider
+// toggle handler needs to disable/enable configured providers.
+type providerDisabler interface {
+	SetProviderDisabled(name, providerType string, disabled bool) error
+	IsProviderDisabled(name string) bool
+	ForgetDisabledProvider(name string) error
+}
+
 // WithListenAddr records the listen address reported by GET /v1/admin/status.
 func WithListenAddr(addr string) ServerOption {
 	return func(s *Server) { s.listenAddr = addr }
@@ -173,6 +181,10 @@ type adminProvider struct {
 	Models       int                 `json:"models"`
 	ModelsError  string              `json:"models_error,omitempty"`
 	BaseURL      string              `json:"base_url,omitempty"`
+	// Disabled is always present: a disabled entry reports models 0 and
+	// no models_error (its catalog is not fetched) while accounts and
+	// default_model keep reporting its health.
+	Disabled bool `json:"disabled"`
 }
 
 func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
@@ -206,7 +218,7 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func(i int, e multi.ProviderEntry) {
 			defer wg.Done()
-			p := adminProvider{Name: e.Name, Accounts: []auth.AccountQuota{}}
+			p := adminProvider{Name: e.Name, Accounts: []auth.AccountQuota{}, Disabled: e.Disabled}
 			if e.Custom {
 				p.Type = "custom"
 			} else {
@@ -223,13 +235,17 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 				if eng, ok := e.Backend.(*upstream.Engine); ok {
 					p.BaseURL = eng.BaseURL
 				}
-				models, err := e.Backend.Models(ctx)
-				if err != nil {
-					p.ModelsError = err.Error()
-				} else {
-					for _, m := range models {
-						if s.hidden == nil || !s.hidden.Hidden(m.ID) {
-							p.Models++
+				// A disabled provider's catalog is not fetched: it
+				// reports models 0 with no error while off.
+				if !e.Disabled {
+					models, err := e.Backend.Models(ctx)
+					if err != nil {
+						p.ModelsError = err.Error()
+					} else {
+						for _, m := range models {
+							if s.hidden == nil || !s.hidden.Hidden(m.ID) {
+								p.Models++
+							}
 						}
 					}
 				}
@@ -562,10 +578,22 @@ func (s *Server) adminModelList(ctx context.Context) ([]adminModel, []string, st
 			data = append(data, adminModel{ID: m.ID, Name: m.Name, Hidden: s.hidden.Hidden(m.ID), Custom: customSet[m.ID], OwnedBy: s.adminOwnedBy(ctx, m.ID)})
 		}
 	}
+	// Models belonging to a disabled provider stay out of the operator
+	// catalog too; they reappear when the provider is re-enabled. Bare
+	// IDs without a provider segment cannot be attributed, so they are
+	// left alone here.
+	disabledModel := func(id string) bool {
+		segment, _, ok := strings.Cut(id, "/")
+		if !ok {
+			return false
+		}
+		d, ok := s.backend.(providerDisabler)
+		return ok && d.IsProviderDisabled(segment)
+	}
 	blocklisted := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		blocklisted[id] = true
-		if strings.HasSuffix(id, "/") || seen[id] {
+		if strings.HasSuffix(id, "/") || seen[id] || disabledModel(id) {
 			continue
 		}
 		data = append(data, adminModel{ID: id, Hidden: true, Custom: customSet[id], OwnedBy: s.adminOwnedBy(ctx, id)})
@@ -573,7 +601,7 @@ func (s *Server) adminModelList(ctx context.Context) ([]adminModel, []string, st
 	// Registered custom models whose provider failed to load (or that are
 	// otherwise absent above) still belong in the operator list.
 	for id := range customSet {
-		if !seen[id] && !blocklisted[id] {
+		if !seen[id] && !blocklisted[id] && !disabledModel(id) {
 			data = append(data, adminModel{ID: id, Custom: true, OwnedBy: s.adminOwnedBy(ctx, id)})
 		}
 	}
@@ -581,8 +609,9 @@ func (s *Server) adminModelList(ctx context.Context) ([]adminModel, []string, st
 	return data, ids, modelsErr
 }
 
-// handleAdminModelAction applies one model action: hide, unhide or list.
-// The action envelope leaves room for future actions without new routes.
+// handleAdminModelAction applies one model action: hide, unhide,
+// hide_except, add, remove or list. The action envelope leaves room for
+// future actions without new routes.
 func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) {
 	if s.hidden == nil || s.hidden.Path() == "" {
 		writeError(w, &apiError{http.StatusServiceUnavailable, "hidden models are not configured on this server", "server_error", "hidden_models_unavailable"})
@@ -591,6 +620,10 @@ func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		Action string `json:"action"`
 		ID     string `json:"id"`
+		// IDs is the hide_except keep-list. A pointer distinguishes a
+		// missing field (rejected) from an explicit empty list (hide
+		// every known model).
+		IDs *[]string `json:"ids"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_json"})
@@ -658,14 +691,124 @@ func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) 
 		}
 		s.audit("model."+action, id, "")
 		s.writeAdminModel(w, id)
+	case "hide_except":
+		s.handleAdminHideExceptModels(w, r, req.IDs)
 	case "add":
 		s.handleAdminAddCustomModel(w, r, req.ID)
 	case "remove":
 		s.handleAdminRemoveCustomModel(w, r, req.ID)
 	default:
-		writeError(w, &apiError{http.StatusBadRequest, "unknown action (want hide, unhide, add, remove or list)", "invalid_request_error", "invalid_action"})
+		writeError(w, &apiError{http.StatusBadRequest, "unknown action (want hide, unhide, hide_except, add, remove or list)", "invalid_request_error", "invalid_action"})
 		return
 	}
+}
+
+// handleAdminHideExceptModels implements the hide_except action: the
+// blocklist is replaced by a snapshot of every model in the current admin
+// catalog except the keep-list. A keeper is either a full model ID or a
+// provider prefix ("respan/") matching the model's attributed owner, so
+// bare antigravity/codex IDs can be kept by provider too. The snapshot is
+// deliberately not a stored dynamic rule: the resulting hidden-models.txt
+// shows exactly what is hidden, per-model unhide keeps working, and models
+// a provider adds later simply appear until hide_except runs again.
+// Disabled providers are absent from the catalog, so their models are not
+// in the snapshot and reappear when the provider is re-enabled.
+func (s *Server) handleAdminHideExceptModels(w http.ResponseWriter, r *http.Request, rawIDs *[]string) {
+	if rawIDs == nil {
+		writeError(w, &apiError{http.StatusBadRequest, `"ids" is required for hide_except: provide the keep-list (an empty list hides every known model)`, "invalid_request_error", "invalid_request"})
+		return
+	}
+	// Serialize the catalog snapshot and the blocklist replacement with
+	// the other admin model writes.
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+	data, _, modelsErr := s.adminModelList(r.Context())
+	if modelsErr != "" {
+		// A snapshot taken from a failed catalog fetch would silently
+		// unhide everything the fetch missed; refuse instead and write
+		// nothing.
+		writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot load the model catalog: %s", modelsErr), "server_error", "model_catalog_unavailable"})
+		return
+	}
+	kept, snapshot, unknown, ok := hideExceptPlan(data, *rawIDs)
+	if !ok {
+		writeError(w, &apiError{http.StatusBadRequest, fmt.Sprintf("unknown model or provider prefix %q", unknown), "invalid_request_error", "invalid_model_id"})
+		return
+	}
+	if err := s.saveHiddenModels(snapshot); err != nil {
+		writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save hidden models: %v", err), "server_error", "hidden_models_save_failed"})
+		return
+	}
+	detail := "(none)"
+	if len(kept) > 0 {
+		detail = strings.Join(kept, ",")
+	}
+	s.audit("model.hide_except", "", detail)
+	writeJSON(w, map[string]any{
+		"object":       "admin_model",
+		"action":       "hide_except",
+		"hidden_count": len(snapshot),
+		"kept":         kept,
+	})
+}
+
+// hideExceptPlan canonicalizes the hide_except keep-list against the admin
+// catalog and computes the replacement blocklist: every catalog ID except
+// the kept models. Keepers are trimmed and deduplicated; model IDs keep
+// their case, while provider prefixes are lowercased with "cf/" folding to
+// "cloudflare/". ok is false (with the offending canonical keeper in
+// unknown) when a keeper is blank, an unknown model ID, or a provider
+// prefix no catalog model is attributed to.
+func hideExceptPlan(catalog []adminModel, rawIDs []string) (kept []string, snapshot []string, unknown string, ok bool) {
+	byID := make(map[string]bool, len(catalog))
+	owned := make(map[string]bool, len(catalog))
+	for _, m := range catalog {
+		byID[m.ID] = true
+		owned[m.OwnedBy] = true
+	}
+	keptModels := map[string]bool{}
+	seenKeeper := map[string]bool{}
+	kept = []string{}
+	for _, raw := range rawIDs {
+		keeper := strings.TrimSpace(raw)
+		if keeper == "" {
+			return nil, nil, keeper, false
+		}
+		if strings.HasSuffix(keeper, "/") {
+			name := multi.CanonicalProviderName(strings.TrimSuffix(keeper, "/"))
+			canonical := name + "/"
+			if seenKeeper[canonical] {
+				continue
+			}
+			if !owned[name] {
+				return nil, nil, canonical, false
+			}
+			seenKeeper[canonical] = true
+			kept = append(kept, canonical)
+			for _, m := range catalog {
+				if m.OwnedBy == name {
+					keptModels[m.ID] = true
+				}
+			}
+			continue
+		}
+		if seenKeeper[keeper] {
+			continue
+		}
+		if !byID[keeper] {
+			return nil, nil, keeper, false
+		}
+		seenKeeper[keeper] = true
+		kept = append(kept, keeper)
+		keptModels[keeper] = true
+	}
+	snapshot = []string{}
+	for _, m := range catalog {
+		if !keptModels[m.ID] {
+			snapshot = append(snapshot, m.ID)
+		}
+	}
+	return kept, snapshot, "", true
 }
 
 // handleAdminAddCustomModel registers one operator-defined model ID that the

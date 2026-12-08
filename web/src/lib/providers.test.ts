@@ -81,6 +81,25 @@ describe('buildProviderRows authType', () => {
   })
 })
 
+describe('buildProviderRows disabled', () => {
+  it('maps the disabled flag from the admin list and from quota', () => {
+    const rows = buildProviderRows(
+      [
+        { name: 'antigravity', type: 'builtin', disabled: true },
+        { name: 'codex', type: 'builtin' },
+      ],
+      [{ provider: 'kiro', disabled: true, accounts: [] }],
+    )
+    const byName = Object.fromEntries(rows.map((r) => [r.name, r.disabled]))
+    expect(byName).toEqual({ antigravity: true, codex: false, kiro: true })
+  })
+
+  it('defaults to enabled when neither source reports the flag', () => {
+    const [row] = buildProviderRows([{ name: 'codex', type: 'builtin' }])
+    expect(row.disabled).toBe(false)
+  })
+})
+
 describe('accountsForRow', () => {
   it('memakai akun dari /v1/quota bila ada', () => {
     const [row] = buildProviderRows(

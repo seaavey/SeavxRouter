@@ -4,6 +4,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import useDelayedBusy from "@/hooks/useDelayedBusy";
 import useDelayedFlag from "@/hooks/useDelayedFlag";
 import useProviderDetail from "@/hooks/useProviderDetail";
+import useProviderEnabled from "@/hooks/useProviderEnabled";
 import useProviderLogs from "@/hooks/useProviderLogs";
 import useProviderUsage from "@/hooks/useProviderUsage";
 import AccountStatsStrip from "@/components/AccountStatsStrip";
@@ -31,6 +32,7 @@ export default function ProviderDetailPage() {
   const qc = useQueryClient();
 
   const detail = useProviderDetail(name);
+  const setProviderEnabled = useProviderEnabled();
   const usage = useProviderUsage(name);
   const {
     provider,
@@ -138,7 +140,16 @@ export default function ProviderDetailPage() {
   if (refreshSkeleton) {
     return (
       <div className="space-y-5">
-        <ProviderToolbar onRefresh={refresh} refreshing={refreshing} />
+        <ProviderToolbar
+          providerName={provider.name}
+          providerDisabled={provider.disabled}
+          togglingProvider={setProviderEnabled.isPending}
+          onToggleProvider={(disabled) =>
+            setProviderEnabled.mutate({ name: provider.name, disabled })
+          }
+          onRefresh={refresh}
+          refreshing={refreshing}
+        />
         <ProviderDetailSkeleton toolbar={false} label="Memuat ulang provider…" />
       </div>
     );
@@ -209,7 +220,16 @@ export default function ProviderDetailPage() {
 
   return (
     <div className="space-y-5">
-      <ProviderToolbar onRefresh={refresh} refreshing={refreshing} />
+      <ProviderToolbar
+        providerName={provider.name}
+        providerDisabled={provider.disabled}
+        togglingProvider={setProviderEnabled.isPending}
+        onToggleProvider={(disabled) =>
+          setProviderEnabled.mutate({ name: provider.name, disabled })
+        }
+        onRefresh={refresh}
+        refreshing={refreshing}
+      />
 
       <ProviderHeader
         provider={provider}

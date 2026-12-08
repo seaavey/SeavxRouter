@@ -1,6 +1,7 @@
 # Design: Provider Disable/Enable and `hide_except`
 
-Status: Proposed (spec only — no implementation in this change)
+Status: Implemented (Part 1 provider disable/enable and Part 2
+`hide_except`)
 Date: 2026-12-08
 Part of a three-spec split; see
 [`2026-12-08-seavx-db-admin-auth-design.md`](2026-12-08-seavx-db-admin-auth-design.md)

@@ -303,3 +303,29 @@ func (h *hiddenBackend) CustomModelIDs() []string {
 	}
 	return nil
 }
+
+// SetProviderDisabled delegates the provider toggle to the wrapped
+// backend (multi.MultiBackend), keeping it reachable through this wrapper.
+func (h *hiddenBackend) SetProviderDisabled(name, providerType string, disabled bool) error {
+	if d, ok := h.BackendAPI.(providerDisabler); ok {
+		return d.SetProviderDisabled(name, providerType, disabled)
+	}
+	return errors.New("provider toggles are not configured on this server")
+}
+
+// IsProviderDisabled delegates the disabled-state lookup likewise.
+func (h *hiddenBackend) IsProviderDisabled(name string) bool {
+	if d, ok := h.BackendAPI.(providerDisabler); ok {
+		return d.IsProviderDisabled(name)
+	}
+	return false
+}
+
+// ForgetDisabledProvider delegates dropping toggle state likewise. A
+// backend without toggle support has nothing to forget.
+func (h *hiddenBackend) ForgetDisabledProvider(name string) error {
+	if d, ok := h.BackendAPI.(providerDisabler); ok {
+		return d.ForgetDisabledProvider(name)
+	}
+	return nil
+}

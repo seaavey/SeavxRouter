@@ -65,6 +65,11 @@ export const api = {
     apiFetch<{ data: AuditEntry[] }>(`/v1/admin/audit?limit=${limit}`),
   adminProviders: () =>
     apiFetch<{ data: AdminProvider[] } | AdminProvider[]>('/v1/admin/providers'),
+  setProviderDisabled: (name: string, disabled: boolean) =>
+    apiFetch<{ name: string; disabled: boolean }>(
+      `/v1/admin/providers/${encodeURIComponent(name)}`,
+      { method: 'PATCH', body: JSON.stringify({ disabled }) },
+    ),
   adminCombos: () => apiFetch<{ data: AdminCombo[] } | AdminCombo[]>('/v1/admin/combos'),
   createCombo: (name: string, models: string[]) =>
     apiFetch<unknown>('/v1/admin/combos', {
@@ -83,6 +88,11 @@ export const api = {
     apiFetch<unknown>('/v1/admin/models', {
       method: 'POST',
       body: JSON.stringify({ action: hidden ? 'hide' : 'unhide', id }),
+    }),
+  hideExceptModels: (ids: string[]) =>
+    apiFetch<{ action: string; hidden_count: number; kept: string[] }>('/v1/admin/models', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'hide_except', ids }),
     }),
   /** Daftarkan model custom (id penuh "provider/model") ke katalog server. */
   addCustomModel: (id: string) =>

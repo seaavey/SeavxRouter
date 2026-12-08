@@ -133,7 +133,12 @@ export function useProviderColumns({
       }),
       columnHelper.accessor("health", {
         header: "Status",
-        cell: (info) => <HealthBadge health={info.getValue()} />,
+        cell: (info) =>
+          info.row.original.disabled ? (
+            <Badge tone="neutral">Disabled</Badge>
+          ) : (
+            <HealthBadge health={info.getValue()} />
+          ),
       }),
       columnHelper.display({
         id: "actions",

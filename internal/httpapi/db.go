@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"seavxrouter/internal/backend"
+	"seavxrouter/internal/multi"
 )
 
 // DB owns one write handle and one read handle over the same seavx.db file.
@@ -81,6 +82,124 @@ const appSecretsSchema = `CREATE TABLE IF NOT EXISTS app_secrets (
 	created_at TEXT NOT NULL
 )`
 
+// providersSchema is the operator-state overlay for provider toggles: one
+// row per provider the operator has ever toggled. Which providers exist is
+// not stored here (that comes from the configured engines and auth.jsonc
+// accounts); a missing row means enabled. See the provider-controls spec.
+const providersSchema = `CREATE TABLE IF NOT EXISTS providers (
+	name        TEXT PRIMARY KEY,
+	type        TEXT NOT NULL DEFAULT '',
+	disabled    INTEGER NOT NULL DEFAULT 0,
+	disabled_at TEXT,
+	updated_at  TEXT NOT NULL,
+	updated_by  TEXT NOT NULL DEFAULT ''
+)`
+
+// dbDisabledProviders is the unified-mode DisabledProviderStore backed by
+// the providers table. Disabled() serves only the in-memory snapshot
+// loaded at construction and refreshed after every successful write — the
+// routing hot path never queries the database.
+type dbDisabledProviders struct {
+	db       *DB
+	mu       sync.RWMutex
+	disabled map[string]bool
+}
+
+// NewDBDisabledProviders loads the disabled snapshot from seavx.db. A
+// failed initial load logs a warning and treats every provider as enabled:
+// routing must not go down because a side table is unreadable.
+func NewDBDisabledProviders(d *DB) multi.DisabledProviderStore {
+	s := &dbDisabledProviders{db: d, disabled: map[string]bool{}}
+	rows, err := d.Read().Query(`SELECT name FROM providers WHERE disabled != 0`)
+	if err != nil {
+		slog.Warn("cannot load disabled providers, treating all providers as enabled", "err", err)
+		return s
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err == nil {
+			s.disabled[multi.CanonicalProviderName(name)] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("cannot load disabled providers, treating all providers as enabled", "err", err)
+		s.disabled = map[string]bool{}
+	}
+	return s
+}
+
+// Disabled reports the cached state for a canonical provider name. It never
+// queries the database.
+func (s *dbDisabledProviders) Disabled(name string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.disabled[multi.CanonicalProviderName(name)]
+}
+
+// SetDisabled upserts the toggle row and refreshes the cache. disabled_at
+// records the first disable time and survives repeated disables; enabling
+// clears it while keeping the row. updated_by is "master" because the
+// master key is the only admin identity today.
+func (s *dbDisabledProviders) SetDisabled(name, providerType string, disabled bool) error {
+	name = multi.CanonicalProviderName(name)
+	if name == "" {
+		return errors.New("provider name is empty")
+	}
+	now := time.Now().UTC().Format(usageTimestampLayout)
+	var err error
+	if disabled {
+		_, err = s.db.Write().Exec(`
+			INSERT INTO providers (name, type, disabled, disabled_at, updated_at, updated_by)
+			VALUES (?, ?, 1, ?, ?, 'master')
+			ON CONFLICT(name) DO UPDATE SET
+				type = excluded.type,
+				disabled = 1,
+				disabled_at = COALESCE(providers.disabled_at, excluded.disabled_at),
+				updated_at = excluded.updated_at,
+				updated_by = excluded.updated_by`,
+			name, providerType, now, now)
+	} else {
+		_, err = s.db.Write().Exec(`
+			INSERT INTO providers (name, type, disabled, disabled_at, updated_at, updated_by)
+			VALUES (?, ?, 0, NULL, ?, 'master')
+			ON CONFLICT(name) DO UPDATE SET
+				type = excluded.type,
+				disabled = 0,
+				disabled_at = NULL,
+				updated_at = excluded.updated_at,
+				updated_by = excluded.updated_by`,
+			name, providerType, now)
+	}
+	if err != nil {
+		return fmt.Errorf("setting provider disabled state: %w", err)
+	}
+	s.mu.Lock()
+	if s.disabled == nil {
+		s.disabled = map[string]bool{}
+	}
+	if disabled {
+		s.disabled[name] = true
+	} else {
+		delete(s.disabled, name)
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+// Delete removes the provider's toggle row (called when a custom provider
+// is deleted, so a later re-add starts enabled) and drops it from the cache.
+func (s *dbDisabledProviders) Delete(name string) error {
+	name = multi.CanonicalProviderName(name)
+	if _, err := s.db.Write().Exec(`DELETE FROM providers WHERE name = ?`, name); err != nil {
+		return fmt.Errorf("deleting provider disabled state: %w", err)
+	}
+	s.mu.Lock()
+	delete(s.disabled, name)
+	s.mu.Unlock()
+	return nil
+}
+
 // DefaultDBPath mirrors DefaultUsageDBPath: keep unified state under ~/.seavx.
 func DefaultDBPath() string {
 	home, err := os.UserHomeDir()
@@ -141,6 +260,7 @@ func ensureSeavxSchema(db *sql.DB) error {
 		{"compression", compressionSchema},
 		{"admin audit", auditSchema},
 		{"app secrets", appSecretsSchema},
+		{"providers", providersSchema},
 	} {
 		if _, err := db.Exec(table.schema); err != nil {
 			return fmt.Errorf("creating %s table: %w", table.name, err)

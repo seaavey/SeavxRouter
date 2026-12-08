@@ -297,6 +297,9 @@ func main() {
 	multi := &multi.MultiBackend{
 		Combos:       multi.NewCombos(combosPath),
 		CustomModels: multi.NewCustomModels(filepath.Join(filepath.Dir(*authFile), "custom-models.txt")),
+		// Legacy-mode toggle store; unified mode replaces it with the
+		// seavx.db-backed store once the database is open (before serving).
+		Disabled: multi.NewFileDisabledProviders(filepath.Join(filepath.Dir(*authFile), "disabled-providers.txt")),
 	}
 	var warmup []func()
 	if len(accounts.antigravity) > 0 {
@@ -447,6 +450,7 @@ func main() {
 			os.Exit(1)
 		}
 		slog.Info("unified database enabled", "db", *dbFlag)
+		multi.Disabled = httpapi.NewDBDisabledProviders(seavxDB)
 		// Registered before the usage-store defer so the store stops its
 		// writer before the database handles close.
 		defer seavxDB.Close()

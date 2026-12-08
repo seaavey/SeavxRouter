@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Copy, FlaskConical } from "lucide-react";
+import { Copy, EyeOff, FlaskConical } from "lucide-react";
 import { api } from "@/lib/apiEndpoints"
 import { normalizeList } from "@/lib/apiNormalizers"
 import { type AdminModel } from "@/lib/apiTypes";
@@ -14,11 +14,14 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   EmptyState,
   ErrorBox,
   PageHeader,
+  ResponsiveDialog,
   SearchInput,
   Select,
+  fmtNum,
 } from "@/components/ui";
 import TableSkeleton from "@/components/skeletons/shared/TableSkeleton";
 import PricingCard from "./PricingCard";
@@ -27,7 +30,8 @@ import { priceForModel } from "./pricingLookup";
 type StatusFilter = "all" | "visible" | "hidden" | "custom";
 
 /**
- * Global model catalog across providers: visibility (hide/unhide), custom
+ * Global model catalog across providers: visibility (hide/unhide), the
+ * checked-keepers hide_except bulk action ("Sembunyikan sisanya"), custom
  * registrations, effective price per model, copy-id, and a shortcut into
  * the Playground. Per-provider management stays on the provider detail
  * page; this page is the cross-provider view.
@@ -67,6 +71,68 @@ export default function ModelsPage() {
     });
   }, [models, query, providerFilter, statusFilter]);
 
+  // Keeper selection for hide_except: checked models stay visible and
+  // every other catalog model is hidden by one snapshot write (the
+  // "Sembunyikan sisanya" action below). Changing search/filters drops the
+  // selection, mirroring the provider-detail table, so keepers are never
+  // applied unseen outside the current view.
+  const [keepIds, setKeepIds] = useState<ReadonlySet<string>>(new Set());
+  const [confirmHideExcept, setConfirmHideExcept] = useState(false);
+
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    setKeepIds(new Set());
+  };
+  const changeProviderFilter = (value: string) => {
+    setProviderFilter(value);
+    setKeepIds(new Set());
+  };
+  const changeStatusFilter = (value: StatusFilter) => {
+    setStatusFilter(value);
+    setKeepIds(new Set());
+  };
+
+  const toggleKeeper = (id: string, checked: boolean) => {
+    setKeepIds((prev) => {
+      const next = new Set(prev);
+      if (checked) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+  };
+  const toggleAllFilteredKeepers = (checked: boolean) => {
+    setKeepIds((prev) => {
+      const next = new Set(prev);
+      for (const m of filtered) {
+        if (checked) {
+          next.add(m.id);
+        } else {
+          next.delete(m.id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const hideExcept = useMutation({
+    mutationFn: (ids: string[]) => api.hideExceptModels(ids),
+    onSuccess: (data) => {
+      void qc.invalidateQueries({ queryKey: ["admin-models"] });
+      void qc.invalidateQueries({ queryKey: ["models"] });
+      void qc.invalidateQueries({ queryKey: ["admin-providers"] });
+      setKeepIds(new Set());
+      setConfirmHideExcept(false);
+      toast.success(
+        `${fmtNum(data.hidden_count)} model disembunyikan; ${fmtNum(data.kept.length)} model tetap tampil.`,
+      );
+    },
+    onError: (e) =>
+      toast.error(`Gagal menyembunyikan model lainnya: ${(e as Error).message}`),
+  });
+
   const visibility = useMutation({
     mutationFn: (m: AdminModel) => api.setModelVisibility(m.id, !m.hidden),
     onSuccess: (_d, m) => {
@@ -99,6 +165,13 @@ export default function ModelsPage() {
   const hiddenCount = models.filter((m) => m.hidden).length;
   const customCount = models.filter((m) => m.custom).length;
 
+  const keeperModels = models.filter((m) => keepIds.has(m.id));
+  const hideRestCount = models.length - keeperModels.length;
+  const allFilteredKept =
+    filtered.length > 0 && filtered.every((m) => keepIds.has(m.id));
+  const someFilteredKept =
+    filtered.some((m) => keepIds.has(m.id)) && !allFilteredKept;
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -113,14 +186,14 @@ export default function ModelsPage() {
           <div className="flex flex-wrap items-center gap-2">
             <SearchInput
               value={query}
-              onChange={setQuery}
+              onChange={changeQuery}
               placeholder="Cari model…"
               ariaLabel="Cari model"
               className="w-52 max-w-full"
             />
             <Select
               value={providerFilter}
-              onChange={(e) => setProviderFilter(e.target.value)}
+              onChange={(e) => changeProviderFilter(e.target.value)}
               aria-label="Filter provider"
             >
               <option value="all">Semua provider</option>
@@ -132,7 +205,9 @@ export default function ModelsPage() {
             </Select>
             <Select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+              onChange={(e) =>
+                changeStatusFilter(e.target.value as StatusFilter)
+              }
               aria-label="Filter status"
             >
               <option value="all">Semua status</option>
@@ -140,12 +215,20 @@ export default function ModelsPage() {
               <option value="hidden">Tersembunyi</option>
               <option value="custom">Custom</option>
             </Select>
+            <Button
+              onClick={() => setConfirmHideExcept(true)}
+              disabled={models.length === 0}
+              title="Sembunyikan semua model kecuali yang dicentang tetap tampil"
+            >
+              <EyeOff size={13} aria-hidden="true" />
+              Sembunyikan sisanya
+            </Button>
           </div>
         }
         bodyClassName="!px-0 !py-0"
       >
         {modelsQ.isPending ? (
-          <TableSkeleton rows={8} cols={5} />
+          <TableSkeleton rows={8} cols={6} />
         ) : modelsQ.isError ? (
           <div className="px-4 py-3">
             <ErrorBox error={modelsQ.error} onRetry={() => void modelsQ.refetch()} />
@@ -162,7 +245,17 @@ export default function ModelsPage() {
             <table className="w-full text-left text-[13px]">
               <thead>
                 <tr className="border-b border-border text-[11px] text-faint">
-                  <th className="px-4 py-2 font-medium">Model</th>
+                  <th className="py-2 pr-2 pl-4 font-medium">
+                    <Checkbox
+                      aria-label="Pilih semua model untuk tetap tampil"
+                      checked={allFilteredKept}
+                      indeterminate={someFilteredKept}
+                      onChange={(e) =>
+                        toggleAllFilteredKeepers(e.target.checked)
+                      }
+                    />
+                  </th>
+                  <th className="px-2 py-2 font-medium">Model</th>
                   <th className="px-3 py-2 font-medium">Provider</th>
                   <th className="px-3 py-2 font-medium">Status</th>
                   <th className="px-3 py-2 text-right font-medium">Input /1M</th>
@@ -175,7 +268,16 @@ export default function ModelsPage() {
                   const price = priceForModel(m.id, pricingEntries);
                   return (
                     <tr key={m.id} className="border-b border-border/60 last:border-0">
-                      <td className="px-4 py-2">
+                      <td className="py-2 pr-2 pl-4">
+                        <Checkbox
+                          aria-label={`Tetap tampilkan ${m.id}`}
+                          checked={keepIds.has(m.id)}
+                          onChange={(e) =>
+                            toggleKeeper(m.id, e.target.checked)
+                          }
+                        />
+                      </td>
+                      <td className="px-2 py-2">
                         <span className="font-mono text-[12.5px]">{m.id}</span>
                         {m.name && m.name !== m.id && (
                           <span className="block text-[11.5px] text-faint">{m.name}</span>
@@ -244,6 +346,72 @@ export default function ModelsPage() {
         pricingFile={pricingQ.data?.pricing_file}
         pending={pricingQ.isPending}
       />
+
+      <ResponsiveDialog
+        open={confirmHideExcept}
+        title="Sembunyikan semua selain pilihan?"
+        description="Katalog publik hanya menyisakan model yang dicentang. Model lain disembunyikan sekaligus dan bisa ditampilkan lagi per model kapan saja."
+        onClose={() => setConfirmHideExcept(false)}
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              data-autofocus
+              onClick={() => setConfirmHideExcept(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="dangerSolid"
+              disabled={hideExcept.isPending}
+              onClick={() =>
+                hideExcept.mutate(keeperModels.map((m) => m.id))
+              }
+            >
+              {hideExcept.isPending ? "Memproses…" : "Sembunyikan sisanya"}
+            </Button>
+          </>
+        }
+      >
+        {keeperModels.length === 0 ? (
+          <p className="text-[13px] text-muted">
+            Tidak ada model yang dipertahankan — semua{" "}
+            <strong className="text-ink">{fmtNum(models.length)} model</strong>{" "}
+            akan disembunyikan dari katalog publik.
+          </p>
+        ) : (
+          <>
+            <p className="text-[13px] text-muted">
+              <strong className="text-ink">
+                {fmtNum(keeperModels.length)} model
+              </strong>{" "}
+              berikut tetap tampil:
+            </p>
+            <ul className="mt-2 space-y-1">
+              {keeperModels.slice(0, 10).map((m) => (
+                <li
+                  key={m.id}
+                  className="font-mono text-[12.5px] break-all text-ink"
+                >
+                  {m.id}
+                </li>
+              ))}
+              {keeperModels.length > 10 && (
+                <li className="text-[12.5px] text-faint">
+                  +{fmtNum(keeperModels.length - 10)} model lainnya
+                </li>
+              )}
+            </ul>
+            <p className="mt-3 text-[13px] text-muted">
+              <strong className="text-ink">
+                {fmtNum(hideRestCount)} model lainnya
+              </strong>{" "}
+              akan disembunyikan dari katalog publik.
+            </p>
+          </>
+        )}
+      </ResponsiveDialog>
     </div>
   );
 }

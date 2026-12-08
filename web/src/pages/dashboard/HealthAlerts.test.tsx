@@ -78,6 +78,22 @@ describe("deriveHealthAlerts", () => {
     expect(ids).not.toContain("keys-db-off");
   });
 
+  it("skips alerts for disabled providers", () => {
+    const alerts = deriveHealthAlerts({
+      now: NOW,
+      quota: [
+        {
+          provider: "codex",
+          disabled: true,
+          accounts: [
+            { provider: "codex", email: "a@example.com", status: "ready", access_token_expires_at: "2026-12-01T00:00:00Z" },
+          ],
+        },
+      ],
+    });
+    expect(alerts).toEqual([]);
+  });
+
   it("tidak menghasilkan alert saat sehat", () => {
     const alerts = deriveHealthAlerts({
       now: NOW,

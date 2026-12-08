@@ -28,6 +28,9 @@ export interface ProviderRow {
   defaultModel?: string
   baseUrl?: string
   health: ProviderHealth
+  /** Operator toggle, kept separate from health: a disabled provider can
+   * still be operationally healthy, it is simply out of rotation. */
+  disabled: boolean
 }
 
 /**
@@ -121,6 +124,7 @@ export function buildProviderRows(
         defaultModel: admin?.default_model ?? q?.default_model,
         baseUrl: admin?.base_url,
         health,
+        disabled: admin?.disabled === true || q?.disabled === true,
       }
     })
 }

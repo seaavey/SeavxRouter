@@ -243,6 +243,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/admin/combos/{name}", s.auth(s.requireMaster(s.handleAdminDeleteCombo)))
 	mux.HandleFunc("GET /v1/admin/audit", s.auth(s.requireMaster(s.handleAdminAudit)))
 	mux.HandleFunc("DELETE /v1/admin/providers/{name}", s.auth(s.requireMaster(s.handleAdminDeleteProvider)))
+	mux.HandleFunc("PATCH /v1/admin/providers/{name}", s.auth(s.requireMaster(s.handleAdminSetProviderDisabled)))
 	mux.HandleFunc("GET /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModels)))
 	mux.HandleFunc("POST /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModelAction)))
 	// The admin SPA lives only under /admin/ (its router uses basepath

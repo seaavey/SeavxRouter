@@ -35,6 +35,10 @@ type ProviderQuota struct {
 	Provider     string         `json:"provider"`
 	DefaultModel string         `json:"default_model,omitempty"`
 	Accounts     []AccountQuota `json:"accounts"`
+	// Disabled marks a provider the operator has taken out of rotation. It
+	// is reported so the panel can label the provider and fall silent
+	// about its alerts while it stays off; quota keeps reporting.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // AccountStatus renders one account's quota state, given the set of accounts

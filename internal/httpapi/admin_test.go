@@ -32,6 +32,7 @@ func newAdminServer(t *testing.T) (*Server, *KeyStore, *UsageStore, string, stri
 		Custom:       map[string]backend.BackendAPI{"runcrate": provider},
 		Combos:       multi.NewCombos(combosPath),
 		CustomModels: multi.NewCustomModels(filepath.Join(dir, "custom-models.txt")),
+		Disabled:     multi.NewFileDisabledProviders(filepath.Join(dir, "disabled-providers.txt")),
 	}
 	s := NewServer(router, "admin", usage,
 		WithKeys(keys),

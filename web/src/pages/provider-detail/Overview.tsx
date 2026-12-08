@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import ProviderAvatar from "@/components/ProviderAvatar";
 import {
   AnimatedNumber,
+  Badge,
   Skeleton,
   fmtDuration,
   fmtNum,
@@ -46,6 +47,7 @@ export function ProviderHeader({
           <h1 className="text-[20px] leading-7 font-semibold tracking-tight text-ink">
             {formatProviderName(provider.name)}
           </h1>
+          {provider.disabled && <Badge tone="neutral">Disabled</Badge>}
           <span className="font-mono text-[12px] text-faint">
             {provider.name}
           </span>
