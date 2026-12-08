@@ -92,15 +92,23 @@ func OpenKeyStore(path string) (*KeyStore, error) {
 		return nil, fmt.Errorf("opening api key db: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(apiKeysSchema); err != nil {
+	if err := ensureKeySchema(db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("creating api key table: %w", err)
-	}
-	if err := ensureKeyLimitColumn(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrating api key table: %w", err)
+		return nil, err
 	}
 	return &KeyStore{db: db}, nil
+}
+
+// ensureKeySchema creates the api_keys table and applies its column
+// migrations. It is shared by the legacy KeyStore and the unified database.
+func ensureKeySchema(db *sql.DB) error {
+	if _, err := db.Exec(apiKeysSchema); err != nil {
+		return fmt.Errorf("creating api key table: %w", err)
+	}
+	if err := ensureKeyLimitColumn(db); err != nil {
+		return fmt.Errorf("migrating api key table: %w", err)
+	}
+	return nil
 }
 
 // ensureKeyLimitColumn adds limit_token to databases created before token
