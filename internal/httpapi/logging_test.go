@@ -86,8 +86,10 @@ func TestRequestLogging(t *testing.T) {
 	}
 	var fullList struct {
 		Data []struct {
-			Request  json.RawMessage `json:"request"`
-			Response struct {
+			Request       json.RawMessage `json:"request"`
+			RequestBytes  int64           `json:"request_bytes"`
+			ResponseBytes int64           `json:"response_bytes"`
+			Response      struct {
 				Content string `json:"content"`
 			} `json:"response"`
 		} `json:"data"`
@@ -98,6 +100,11 @@ func TestRequestLogging(t *testing.T) {
 	if len(fullList.Data) != 1 || string(fullList.Data[0].Request) != `""` ||
 		fullList.Data[0].Response.Content != "hi there" {
 		t.Fatalf("include=all request body must be omitted: %s", w.Body.String())
+	}
+	// QueryLogs must derive the byte counts from the retained bodies, like
+	// QueryLog does; the request body is never stored, the response is.
+	if fullList.Data[0].RequestBytes != 0 || fullList.Data[0].ResponseBytes == 0 {
+		t.Fatalf("include=all bytes = %d/%d", fullList.Data[0].RequestBytes, fullList.Data[0].ResponseBytes)
 	}
 
 	w = httptest.NewRecorder()
@@ -1001,6 +1008,9 @@ func TestCountingWriterKeepsFlusher(t *testing.T) {
 	h(rec, httptest.NewRequest("POST", "/v1/chat/completions", nil))
 	if rec.Code != 200 {
 		t.Fatalf("status = %d", rec.Code)
+	}
+	if !rec.Flushed {
+		t.Fatal("Flush did not reach the underlying writer")
 	}
 }
 

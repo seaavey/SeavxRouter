@@ -80,17 +80,22 @@ ones also control how the running router reaches its local server:
 | --- | --- |
 | `~/.seavx/auth.jsonc` | Provider credentials, mode `0600`. |
 | `~/.seavx/combos.jsonc` | Cross-provider model combos, mode `0600`. |
-| `~/.seavx/usage.db` | SQLite usage ledger and recent request logs. |
-| `~/.seavx/keys.db` | SQLite tenant API keys, monthly budgets, and token caps. |
+| `~/.seavx/seavx.db` | Unified SQLite state: usage, request metadata, tenant keys, compression stats, admin audit. |
+| `~/.seavx/usage.db` | Legacy SQLite usage ledger and recent request logs; imported into `seavx.db` once on first boot. |
+| `~/.seavx/keys.db` | Legacy SQLite tenant API keys, monthly budgets, and token caps; imported into `seavx.db` once. |
 | `~/.seavx/hidden-models.txt` | Optional model blocklist. |
 | `~/.seavx/cache/models.json` | Cached models.dev pricing catalog. |
 | `~/.seavx/server.url` | URL of the running server, used by the TUI. |
 | `~/.config/systemd/user/seavxrouter.service` | Optional systemd user unit written by `seavxrouter service install`, mode `0600`. |
 
 Set `-auth-file` to move `auth.jsonc`; `hidden-models.txt` and `combos.jsonc`
-always sit next to it. Set `-usage-db` and `-keys-db` to relocate or disable
-their databases (`off` disables). Keys stay usable with usage tracking off, but
-budgets and token caps are not enforced in that case.
+always sit next to it. `-db` selects the unified database (default
+`~/.seavx/seavx.db`); `off`, `none`, or an empty value falls back to the legacy
+split files. In unified mode `-usage-db` and `-keys-db` are import sources only
+(a non-default path logs a warning), though `off` still disables that subsystem.
+Keys stay usable with usage tracking off, but budgets and token caps are not
+enforced in that case. Rolling back with `-db off` shows only the pre-switch
+legacy data; rows written while unified are never written back.
 
 ## Model combos
 
@@ -144,11 +149,15 @@ with a built-in fallback. Override or extend with a JSON file:
 ```
 
 Prices are USD per one million tokens. Disable tracking with `-usage-db off`.
+Set `-db off` only to roll back to the legacy split files (pre-switch data
+only); in unified mode the legacy databases are imported once and then left
+untouched.
 
 ## Request logs and compression
 
 The newest 1,000 requests are retained with response bodies (up to 10 MB each),
-status, latency, provider, model, serving account, user, and token usage. Request
+status, latency, provider, model, serving account, user, and token usage. In
+unified mode only the metadata row is kept: bodies are never stored. Request
 bodies are read for routing hints but never persisted. The `account` field names
 the credential that answered: the account email when known, else the upstream
 account ID, else a short fingerprint of the API key. Read logs through

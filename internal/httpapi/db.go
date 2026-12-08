@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"seavxrouter/internal/backend"
@@ -23,6 +24,9 @@ type DB struct {
 	path  string
 	write *sql.DB
 	read  *sql.DB
+
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // seavxUsageSchema is the unified usage table: the legacy columns plus the
@@ -170,12 +174,17 @@ func (d *DB) Read() *sql.DB { return d.read }
 func (d *DB) Path() string { return d.path }
 
 // Close truncates the WAL and closes both handles, reporting every error.
+// It is idempotent: the work runs once and later calls return the same result
+// (nil after a clean close), matching sql.DB.Close.
 func (d *DB) Close() error {
-	readErr := d.read.Close()
-	var busy, log, checkpointed int
-	checkpointErr := d.write.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed)
-	writeErr := d.write.Close()
-	return errors.Join(readErr, checkpointErr, writeErr)
+	d.closeOnce.Do(func() {
+		readErr := d.read.Close()
+		var busy, log, checkpointed int
+		checkpointErr := d.write.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed)
+		writeErr := d.write.Close()
+		d.closeErr = errors.Join(readErr, checkpointErr, writeErr)
+	})
+	return d.closeErr
 }
 
 // DBSize sums the main database and its WAL file, mirroring what the

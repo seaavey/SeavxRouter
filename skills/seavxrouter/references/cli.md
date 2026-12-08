@@ -101,12 +101,21 @@ orphaned outside systemd's control.
 | `-combos` | next to `-auth-file` | JSONC combo table; defaults to `combos.jsonc` beside the credentials file. |
 | `-api-key` | empty | Require this bearer token on `/v1/*`. Empty disables auth. Also the master key for key management. |
 | `-default-model` | empty | Model used when a request omits `model`. |
-| `-usage-db` | `~/.seavx/usage.db` | SQLite usage database; `off` disables tracking. |
-| `-keys-db` | `~/.seavx/keys.db` | SQLite tenant API keys and budgets; `off` disables. |
+| `-usage-db` | `~/.seavx/usage.db` | Legacy SQLite usage database; imported into `-db` when unified, `off` disables tracking. |
+| `-keys-db` | `~/.seavx/keys.db` | Legacy SQLite tenant API keys and budgets; imported into `-db` when unified, `off` disables. |
+| `-db` | `~/.seavx/seavx.db` | Unified SQLite state (usage, logs, keys, audit). `off`, `none`, or empty selects the legacy split files. |
 | `-compress` | `on` | Compress large tool results (`on`/`off`). |
 | `-compress-min-bytes` | `2000` | Minimum tool-result size before compression. |
 | `-pricing` | empty | JSON price overrides in USD per 1M tokens. |
 | `-api-base` | Antigravity API | Antigravity API base URL. |
+
+Unified storage is the default: usage, request metadata, tenant keys,
+compression stats, and the audit trail all live in `~/.seavx/seavx.db`, and the
+legacy `usage.db`/`keys.db` files are imported once on first boot. In unified
+mode `-usage-db` and `-keys-db` are import sources only (a non-default path logs
+a warning), while `off`/`none`/empty still disables that subsystem. Use
+`-db off` to roll back to the legacy files: anything written while unified is
+not written back to them.
 
 ## TUI flags
 
@@ -116,7 +125,8 @@ orphaned outside systemd's control.
 | `-group-by` | `day` | `day`, `hour`, `provider`, `model`, `user`, or `endpoint`. |
 | `-refresh` | `2s` | Refresh interval. |
 | `-server` | auto | Server URL for the SSE live-log feed; `off` disables it. |
-| `-usage-db` | `~/.seavx/usage.db` | Database to read. |
+| `-usage-db` | `~/.seavx/usage.db` | Legacy database to read when `-db` is off. |
+| `-db` | `~/.seavx/seavx.db` | Unified database to read; `off` reads `-usage-db` instead. |
 
 Keys: `q`/`Ctrl-C` quit, `j`/`k` or arrows move, `Enter` opens detail, `Esc`
 goes back, `r` reloads, `p` pauses, `1`-`6` switch grouping (day, provider,

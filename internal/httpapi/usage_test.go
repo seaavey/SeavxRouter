@@ -55,12 +55,19 @@ func TestRedactOldRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]string{"old": "", "edge": "1.2.3.4", "new": "1.2.3.4"} {
-		var ip string
-		if err := db.Write().QueryRow(`SELECT ip FROM requests WHERE id=?`, id).Scan(&ip); err != nil {
+		var ip, userAgent string
+		if err := db.Write().QueryRow(`SELECT ip, user_agent FROM requests WHERE id=?`, id).Scan(&ip, &userAgent); err != nil {
 			t.Fatal(err)
 		}
 		if ip != want {
 			t.Fatalf("%s ip = %q, want %q", id, ip, want)
+		}
+		wantUA := "ua"
+		if id == "old" {
+			wantUA = ""
+		}
+		if userAgent != wantUA {
+			t.Fatalf("%s user_agent = %q, want %q", id, userAgent, wantUA)
 		}
 	}
 	var n int

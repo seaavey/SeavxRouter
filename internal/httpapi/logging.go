@@ -243,6 +243,10 @@ func (s *UsageStore) QueryLogs(limit, offset int) ([]RequestLog, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Legacy rows keep the bodies, not the counted sizes; derive them
+		// here exactly like QueryLog does.
+		e.RequestBytes = int64(len(e.Request))
+		e.ResponseBytes = int64(len(e.Response))
 		out = append(out, e)
 	}
 	return out, rows.Err()

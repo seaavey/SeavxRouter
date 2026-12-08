@@ -82,6 +82,19 @@ func TestOpenSeavxDBEnforcesForeignKey(t *testing.T) {
 	}
 }
 
+func TestDBCloseIsIdempotent(t *testing.T) {
+	db, err := OpenSeavxDB(filepath.Join(t.TempDir(), "seavx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("first Close = %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("second Close = %v, want nil", err)
+	}
+}
+
 // seedLegacyKeys creates a legacy keys.db from the real legacy schema so the
 // import tests run against the same shape as an old installation.
 func seedLegacyKeys(t *testing.T, path string, stmts ...string) {
@@ -197,6 +210,51 @@ func TestImportLegacyPreservesKeysAndDerivesAttribution(t *testing.T) {
 	}
 	if reqBytes != 3 || resBytes != 4 {
 		t.Fatalf("bytes = %d/%d", reqBytes, resBytes)
+	}
+}
+
+// TestImportLegacyCopiesCompressionAndAudit guards that the compression and
+// admin audit history survive the one-time import with their fields intact.
+func TestImportLegacyCopiesCompressionAndAudit(t *testing.T) {
+	tmp := t.TempDir()
+	usagePath := filepath.Join(tmp, "usage.db")
+	seedLegacyUsage(t, usagePath,
+		compressionSchema,
+		auditSchema,
+		`INSERT INTO compression (ts, endpoint, tool_results, compressed, bytes_before, bytes_after)
+			VALUES ('2026-01-02T00:00:00Z','chat',5,4,1000,250)`,
+		`INSERT INTO admin_audit (ts, actor, action, target, detail)
+			VALUES ('2026-01-02T00:00:01Z','admin','provider.toggle','nvidia','enabled')`,
+	)
+	db := openSeavxForImport(t, tmp)
+	if err := ImportLegacy(db, usagePath, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		ts, endpoint            string
+		toolResults, compressed int64
+		bytesBefore, bytesAfter int64
+	)
+	if err := db.Write().QueryRow(
+		`SELECT ts, endpoint, tool_results, compressed, bytes_before, bytes_after FROM compression`,
+	).Scan(&ts, &endpoint, &toolResults, &compressed, &bytesBefore, &bytesAfter); err != nil {
+		t.Fatal(err)
+	}
+	if ts != "2026-01-02T00:00:00Z" || endpoint != "chat" || toolResults != 5 ||
+		compressed != 4 || bytesBefore != 1000 || bytesAfter != 250 {
+		t.Fatalf("compression = %q/%q/%d/%d/%d/%d", ts, endpoint, toolResults, compressed, bytesBefore, bytesAfter)
+	}
+
+	var auditTS, actor, action, target, detail string
+	if err := db.Write().QueryRow(
+		`SELECT ts, actor, action, target, detail FROM admin_audit`,
+	).Scan(&auditTS, &actor, &action, &target, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if auditTS != "2026-01-02T00:00:01Z" || actor != "admin" || action != "provider.toggle" ||
+		target != "nvidia" || detail != "enabled" {
+		t.Fatalf("audit = %q/%q/%q/%q/%q", auditTS, actor, action, target, detail)
 	}
 }
 
