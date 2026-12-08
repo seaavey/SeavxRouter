@@ -25,6 +25,50 @@ func newTestUsageStore(t *testing.T) *UsageStore {
 	return store
 }
 
+func newUnifiedStore(t *testing.T) (*DB, *UsageStore) {
+	t.Helper()
+	db, err := OpenSeavxDB(filepath.Join(t.TempDir(), "seavx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := OpenUnifiedUsageStore(db)
+	t.Cleanup(func() {
+		store.Close()
+		db.Close()
+	})
+	return db, store
+}
+
+func TestRedactOldRequests(t *testing.T) {
+	db, store := newUnifiedStore(t)
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	for id, ts := range map[string]string{
+		"old":  now.AddDate(0, 0, -31).Format(usageTimestampLayout),
+		"edge": now.AddDate(0, 0, -30).Add(time.Second).Format(usageTimestampLayout),
+		"new":  now.Add(-time.Hour).Format(usageTimestampLayout),
+	} {
+		if _, err := db.Write().Exec(`INSERT INTO requests (id, ts, ip, user_agent) VALUES (?,?, '1.2.3.4','ua')`, id, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.redactOldRequests(now); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"old": "", "edge": "1.2.3.4", "new": "1.2.3.4"} {
+		var ip string
+		if err := db.Write().QueryRow(`SELECT ip FROM requests WHERE id=?`, id).Scan(&ip); err != nil {
+			t.Fatal(err)
+		}
+		if ip != want {
+			t.Fatalf("%s ip = %q, want %q", id, ip, want)
+		}
+	}
+	var n int
+	if err := db.Write().QueryRow(`SELECT COUNT(*) FROM requests`).Scan(&n); err != nil || n != 3 {
+		t.Fatalf("rows = %d, %v", n, err)
+	}
+}
+
 func TestUnifiedStoreWritesRequestsAndUsage(t *testing.T) {
 	db, err := OpenSeavxDB(filepath.Join(t.TempDir(), "seavx.db"))
 	if err != nil {

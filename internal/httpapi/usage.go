@@ -318,8 +318,25 @@ func OpenUnifiedUsageStore(db *DB) *UsageStore {
 		ops:     make(chan ledgerOp, ledgerQueueDepth),
 		done:    make(chan struct{}),
 	}
+	// Redact once on open so a restart applies the retention window even when
+	// the process never reaches the first hourly tick.
+	_ = store.redactOldRequests(time.Now())
 	go store.writer()
 	return store
+}
+
+// redactOldRequests clears request metadata older than the 30-day retention
+// window. Unified mode keeps requests rows forever, but the IP address and
+// user agent must not outlive it. Failures are logged and returned so the
+// caller (or a test) can still observe them.
+func (s *UsageStore) redactOldRequests(now time.Time) error {
+	cutoff := now.UTC().AddDate(0, 0, -30).Format(usageTimestampLayout)
+	_, err := s.db.Exec(`UPDATE requests SET ip = '', user_agent = ''
+		WHERE ts < ? AND (ip <> '' OR user_agent <> '')`, cutoff)
+	if err != nil {
+		slog.Warn("request metadata redaction failed", "err", err)
+	}
+	return err
 }
 
 // Unified reports whether the store writes the unified seavx.db schema.
@@ -449,6 +466,14 @@ func (s *UsageStore) writer() {
 	lastPrune := time.Now()
 	timer := time.NewTimer(ledgerFlushEvery)
 	defer timer.Stop()
+	// Only unified stores have a requests table to redact; the nil channel
+	// keeps the case disabled for the legacy writer.
+	var redact <-chan time.Time
+	if s.unified {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		redact = ticker.C
+	}
 
 	commit := func() {
 		if len(batch) == 0 && len(acks) == 0 {
@@ -497,6 +522,10 @@ func (s *UsageStore) writer() {
 		case <-timer.C:
 			commit()
 			timer.Reset(ledgerFlushEvery)
+		case <-redact:
+			// The writer holds no transaction here, so the redaction runs
+			// between batches on the same single write connection.
+			_ = s.redactOldRequests(time.Now())
 		}
 	}
 }
