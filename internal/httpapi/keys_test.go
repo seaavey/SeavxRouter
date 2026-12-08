@@ -101,6 +101,32 @@ func TestKeyStoreCRUD(t *testing.T) {
 	}
 }
 
+func TestNewKeyStoreUsesSharedDBAndDoesNotCloseIt(t *testing.T) {
+	db, err := OpenSeavxDB(filepath.Join(t.TempDir(), "seavx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ks := NewKeyStore(db.Write(), db.Read())
+	created, plaintext, err := ks.Create("acme", 5, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == 0 || plaintext == "" {
+		t.Fatalf("created = %+v", created)
+	}
+	got, err := ks.Lookup(plaintext)
+	if err != nil || got == nil || got.Name != "acme" {
+		t.Fatalf("Lookup = %+v, %v", got, err)
+	}
+	if err := ks.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Write().Ping(); err != nil {
+		t.Fatalf("shared db closed: %v", err)
+	}
+}
+
 func TestKeyStoreMigratesLimitTokenColumn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
 	db, err := sql.Open("sqlite", path)

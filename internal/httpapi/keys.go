@@ -46,9 +46,13 @@ type CreatedAPIKey struct {
 	Key string `json:"key"`
 }
 
-// KeyStore persists tenant API keys in SQLite.
+// KeyStore persists tenant API keys in SQLite. The write handle is used for
+// mutations and the read handle for queries; they are the same *sql.DB for the
+// legacy single-file store and separate handles of one seavx.db otherwise.
 type KeyStore struct {
-	db *sql.DB
+	db     *sql.DB
+	read   *sql.DB
+	ownsDB bool
 }
 
 const apiKeysSchema = `CREATE TABLE IF NOT EXISTS api_keys (
@@ -96,7 +100,14 @@ func OpenKeyStore(path string) (*KeyStore, error) {
 		db.Close()
 		return nil, err
 	}
-	return &KeyStore{db: db}, nil
+	return &KeyStore{db: db, read: db, ownsDB: true}, nil
+}
+
+// NewKeyStore wraps handles owned by a shared seavx.db. It does no schema
+// work: OpenSeavxDB already ran ensureKeySchema. Close leaves the handles
+// alone because the owner of DB closes them.
+func NewKeyStore(write, read *sql.DB) *KeyStore {
+	return &KeyStore{db: write, read: read}
 }
 
 // ensureKeySchema creates the api_keys table and applies its column
@@ -142,8 +153,12 @@ func ensureKeyLimitColumn(db *sql.DB) error {
 	return err
 }
 
-// Close truncates the WAL before closing, mirroring UsageStore.Close.
+// Close truncates the WAL before closing, mirroring UsageStore.Close. Stores
+// that only borrow shared handles have nothing to close.
 func (s *KeyStore) Close() error {
+	if !s.ownsDB {
+		return nil
+	}
 	var busy, log, checkpointed int
 	_ = s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed)
 	return s.db.Close()
@@ -182,7 +197,7 @@ func (s *KeyStore) Create(name string, budgetUSD float64, limitToken int64) (API
 
 // List returns every key, newest last, without hashes.
 func (s *KeyStore) List() ([]APIKey, error) {
-	rows, err := s.db.Query("SELECT " + apiKeyColumns + " FROM api_keys ORDER BY id")
+	rows, err := s.read.Query("SELECT " + apiKeyColumns + " FROM api_keys ORDER BY id")
 	if err != nil {
 		return nil, fmt.Errorf("listing api keys: %w", err)
 	}
@@ -200,7 +215,7 @@ func (s *KeyStore) List() ([]APIKey, error) {
 
 // Get returns one key by ID, including revoked keys.
 func (s *KeyStore) Get(id int64) (*APIKey, error) {
-	k, err := scanAPIKey(s.db.QueryRow("SELECT "+apiKeyColumns+" FROM api_keys WHERE id = ?", id))
+	k, err := scanAPIKey(s.read.QueryRow("SELECT "+apiKeyColumns+" FROM api_keys WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrKeyNotFound
 	}
@@ -252,7 +267,7 @@ func (s *KeyStore) Lookup(token string) (*APIKey, error) {
 	if token == "" {
 		return nil, nil
 	}
-	k, err := scanAPIKey(s.db.QueryRow(
+	k, err := scanAPIKey(s.read.QueryRow(
 		"SELECT "+apiKeyColumns+" FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL",
 		hashKeyToken(token),
 	))
