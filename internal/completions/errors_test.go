@@ -61,6 +61,21 @@ func TestWriteErrorPreservesUnknown422AsClientError(t *testing.T) {
 	}
 }
 
+func TestWriteErrorKeepsUnsupportedCapabilityAsClientError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	err := &backend.HTTPError{
+		Status:  http.StatusBadRequest,
+		Message: "400 Bad Request: messages[3].role must be one of system, user, assistant (tool calling is not supported)",
+	}
+	writeError(rec, err)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "invalid_request") {
+		t.Fatalf("body = %s, want invalid_request metadata", rec.Body.String())
+	}
+}
+
 func TestFailureStatusMapsQuotaTo429(t *testing.T) {
 	for _, err := range []error{
 		errors.New("quota: 402 Payment Required"),

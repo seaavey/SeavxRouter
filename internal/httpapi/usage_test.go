@@ -98,6 +98,37 @@ func TestUsageStoreRecordAndQuery(t *testing.T) {
 	}
 }
 
+func TestUsageStorePromptTokensIncludeCached(t *testing.T) {
+	store := newTestUsageStore(t)
+	entries := []UsageEntry{
+		// OpenAI-style: cached is already part of prompt_tokens.
+		{Provider: "openai", PromptTokens: 10, CompletionTokens: 5, CachedTokens: 4, TotalTokens: 15},
+		// Some upstreams report cache reads outside prompt_tokens while
+		// total_tokens still includes them.
+		{Provider: "anthropic", PromptTokens: 2, CompletionTokens: 3, CachedTokens: 100, TotalTokens: 105},
+	}
+	for _, e := range entries {
+		if err := store.Record(e); err != nil {
+			t.Fatalf("Record: %v", err)
+		}
+	}
+
+	totals, groups, err := store.Query(UsageFilter{GroupBy: "provider"})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	want := UsageTotals{Requests: 2, PromptTokens: 112, CompletionTokens: 8, CachedTokens: 104, TotalTokens: 120}
+	if totals != want {
+		t.Fatalf("totals = %+v, want %+v", totals, want)
+	}
+	if got := totals.PromptTokens + totals.CompletionTokens; got != totals.TotalTokens {
+		t.Fatalf("input+output = %d, total = %d", got, totals.TotalTokens)
+	}
+	if len(groups) != 2 || groups[0].PromptTokens != 102 || groups[1].PromptTokens != 10 {
+		t.Fatalf("provider groups = %+v", groups)
+	}
+}
+
 func TestUsageHandler(t *testing.T) {
 	store := newTestUsageStore(t)
 	if err := store.Record(UsageEntry{TS: "2026-11-12T10:00:00Z", Provider: "codex", Model: "m", Endpoint: "chat", User: "alice", PromptTokens: 4, CompletionTokens: 6, TotalTokens: 10}); err != nil {

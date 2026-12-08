@@ -48,7 +48,9 @@ jobs:
           ext=""
           if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
           mkdir -p dist
-          go build -trimpath -ldflags="-s -w" -o "dist/seavxrouter-${{ matrix.suffix }}${ext}" .
+          go build -trimpath \
+            -ldflags="-s -w -X seavxrouter/internal/version.Version=${GITHUB_REF_NAME} -X seavxrouter/internal/version.Commit=${GITHUB_SHA}" \
+            -o "dist/seavxrouter-${{ matrix.suffix }}${ext}" .
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

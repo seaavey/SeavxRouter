@@ -7,12 +7,15 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"seavxrouter/internal/auth"
 	"seavxrouter/internal/backend"
 	"seavxrouter/internal/completions"
 	"seavxrouter/internal/compress"
+	"seavxrouter/internal/webui"
 )
 
 // Server exposes OpenAI-, Anthropic- and Responses-compatible HTTP endpoints
@@ -28,6 +31,28 @@ type Server struct {
 	pricing    atomic.Pointer[Pricing]
 	wire       *completions.Server
 	hidden     *HiddenModels
+	// startedAt is when the server was built, for uptime in /v1/admin/status.
+	startedAt time.Time
+	// listenAddr is the -listen value, reported by /v1/admin/status.
+	listenAddr string
+	// combos backs the /v1/admin/combos endpoints; nil means unconfigured.
+	combos comboStore
+	// favicons resolves provider icons for the admin panel, cached per domain.
+	favicons *faviconProxy
+	// authStore backs POST /v1/admin/providers (add custom provider); nil
+	// means the endpoint answers 503.
+	authStore *auth.AuthStore
+	// Runtime paths/values reported by GET /v1/admin/status. Empty means
+	// unknown (tests and older wiring); the panel renders "—".
+	defaultModel string
+	authFile     string
+	usageDBPath  string
+	keysDBPath   string
+	pricingFile  string
+	// adminMu serializes the admin write paths (combo create/delete and
+	// model hide/unhide), which each do a file read-modify-write. Without
+	// it, concurrent writes can silently lose each other's update.
+	adminMu sync.Mutex
 }
 
 // ServerOption customizes a Server built by NewServer.
@@ -59,8 +84,40 @@ func WithKeys(ks *KeyStore) ServerOption {
 	return func(s *Server) { s.keys = ks }
 }
 
+// WithAuthStore enables adding custom providers via POST /v1/admin/providers.
+// Without it that endpoint answers 503.
+func WithAuthStore(store auth.AuthStore) ServerOption {
+	return func(s *Server) { s.authStore = &store }
+}
+
+// WithDefaultModel records the -default-model flag for admin status.
+func WithDefaultModel(model string) ServerOption {
+	return func(s *Server) { s.defaultModel = model }
+}
+
+// WithAuthFile records the credentials file path for admin status.
+func WithAuthFile(path string) ServerOption {
+	return func(s *Server) { s.authFile = path }
+}
+
+// WithUsageDBPath records the usage SQLite path for admin status/storage.
+func WithUsageDBPath(path string) ServerOption {
+	return func(s *Server) { s.usageDBPath = path }
+}
+
+// WithKeysDBPath records the keys SQLite path for admin status/storage.
+func WithKeysDBPath(path string) ServerOption {
+	return func(s *Server) { s.keysDBPath = path }
+}
+
+// WithPricingFile records the -pricing file: overrides set from the panel
+// are persisted there. Empty means overrides are live-only.
+func WithPricingFile(path string) ServerOption {
+	return func(s *Server) { s.pricingFile = path }
+}
+
 func NewServer(b backend.BackendAPI, apiKey string, usage *UsageStore, opts ...ServerOption) *Server {
-	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault()}
+	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault(), startedAt: time.Now(), favicons: newFaviconProxy()}
 	s.pricing.Store(DefaultPricing())
 	for _, opt := range opts {
 		opt(s)
@@ -147,9 +204,38 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/quota", s.auth(s.requireMaster(s.handleQuota)))
 	mux.HandleFunc("GET /v1/usage", s.auth(s.requireMaster(s.handleUsage)))
 	mux.HandleFunc("GET /v1/compression", s.auth(s.requireMaster(s.handleCompression)))
+	mux.HandleFunc("POST /v1/admin/compression", s.auth(s.requireMaster(s.handleAdminCompression)))
+	mux.HandleFunc("GET /v1/admin/pricing", s.auth(s.requireMaster(s.handleAdminPricing)))
+	mux.HandleFunc("POST /v1/admin/pricing", s.auth(s.requireMaster(s.handleAdminSetPricing)))
 	mux.HandleFunc("GET /v1/logging", s.auth(s.requireMaster(s.handleLogging)))
+	mux.HandleFunc("GET /v1/logging/stats", s.auth(s.requireMaster(s.handleLogStats)))
+	mux.HandleFunc("GET /v1/logging/history", s.auth(s.requireMaster(s.handleLogHistory)))
+	mux.HandleFunc("GET /v1/logging/buckets", s.auth(s.requireMaster(s.handleLogBuckets)))
 	mux.HandleFunc("GET /v1/logging/stream", s.auth(s.requireMaster(s.handleLogStream)))
 	mux.HandleFunc("GET /v1/logging/{id}", s.auth(s.requireMaster(s.handleLog)))
+	mux.HandleFunc("GET /v1/admin/status", s.auth(s.requireMaster(s.handleAdminStatus)))
+	mux.HandleFunc("GET /v1/admin/providers", s.auth(s.requireMaster(s.handleAdminProviders)))
+	mux.HandleFunc("POST /v1/admin/providers", s.auth(s.requireMaster(s.handleAdminCreateProvider)))
+	mux.HandleFunc("GET /v1/admin/favicon", s.auth(s.requireMaster(s.handleAdminFavicon)))
+	mux.HandleFunc("GET /v1/admin/combos", s.auth(s.requireMaster(s.handleAdminCombos)))
+	mux.HandleFunc("POST /v1/admin/combos", s.auth(s.requireMaster(s.handleAdminCreateCombo)))
+	mux.HandleFunc("PATCH /v1/admin/combos/{name}", s.auth(s.requireMaster(s.handleAdminUpdateCombo)))
+	mux.HandleFunc("DELETE /v1/admin/combos/{name}", s.auth(s.requireMaster(s.handleAdminDeleteCombo)))
+	mux.HandleFunc("GET /v1/admin/audit", s.auth(s.requireMaster(s.handleAdminAudit)))
+	mux.HandleFunc("DELETE /v1/admin/providers/{name}", s.auth(s.requireMaster(s.handleAdminDeleteProvider)))
+	mux.HandleFunc("GET /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModels)))
+	mux.HandleFunc("POST /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModelAction)))
+	// The admin SPA lives only under /admin/ (its router uses basepath
+	// /admin). The bare root redirects there so the panel has one
+	// canonical URL; the API calls the panel makes still require the
+	// master key. The SPA itself is served without auth, like /healthz.
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/", http.StatusFound)
+	})
+	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/", http.StatusFound)
+	})
+	mux.Handle("GET /admin/", webui.Handler())
 	mux.HandleFunc("POST /v1/chat/completions", s.auth(s.limits(s.logged("chat", s.wire.HandleChat))))
 	mux.HandleFunc("POST /v1/messages", s.auth(s.limits(s.logged("messages", s.wire.HandleAnthropicMessages))))
 	mux.HandleFunc("POST /v1/responses", s.auth(s.limits(s.logged("responses", s.wire.HandleResponses))))

@@ -38,6 +38,7 @@ func TestAggregateComboFailureKinds(t *testing.T) {
 		{"ambiguous", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 422, Message: "This request is too large for the remaining trial balance or model context"}}}, ComboFailureMixed, false},
 		{"quota plus upstream outage", []ComboAttempt{{Model: "a", Err: errors.New("quota exhausted")}, {Model: "b", Err: errors.New("unclassified provider failure")}}, ComboFailureMixed, false},
 		{"terminal", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 400, Message: "invalid field"}}}, ComboFailureTerminal, false},
+		{"unsupported capability", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 400, Message: "messages[3].role must be one of system, user, assistant (tool calling is not supported)"}}}, ComboFailureMixed, false},
 		{"auth only", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 401, Message: "unauthorized"}}, {Model: "b", Err: &backend.HTTPError{Status: 401, Message: "invalid token"}}}, ComboFailureMixed, false},
 		{"auth plus quota", []ComboAttempt{{Model: "a", Err: &backend.HTTPError{Status: 401, Message: "unauthorized"}}, {Model: "b", Err: errors.New("quota exhausted")}}, ComboFailureMixed, false},
 		{"resolution plus auth", []ComboAttempt{{Model: "a", Err: errors.New("provider not configured")}, {Model: "b", Err: &backend.HTTPError{Status: 401, Message: "unauthorized"}}}, ComboFailureMixed, false},
@@ -50,6 +51,19 @@ func TestAggregateComboFailureKinds(t *testing.T) {
 				t.Fatalf("got %+v", f)
 			}
 		})
+	}
+}
+
+func TestAggregateComboFailureUnsupportedCapabilityIsNotClientError(t *testing.T) {
+	// Every member rejecting tool calling is a provider capability gap, not a
+	// malformed request: the client must not receive a 400 it cannot fix.
+	attempts := []ComboAttempt{
+		{Model: "a", Err: &backend.HTTPError{Status: http.StatusBadRequest, Message: "400 Bad Request: messages[3].role must be one of system, user, assistant (tool calling is not supported)"}},
+		{Model: "b", Err: &backend.HTTPError{Status: http.StatusBadRequest, Message: "400 Bad Request: messages[1].content must be a string (multimodal content not supported)"}},
+	}
+	failure := aggregateComboFailure("x", attempts)
+	if failure.Class != ComboFailureMixed || failure.QuotaOnly {
+		t.Fatalf("aggregate = %+v", failure)
 	}
 }
 

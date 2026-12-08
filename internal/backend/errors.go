@@ -20,6 +20,23 @@ type HTTPError struct {
 
 func (e *HTTPError) Error() string { return e.Message }
 
+// StreamError is a failure a provider reports inside an already accepted
+// response: an SSE error event, or an error field in a 200 JSON body. The HTTP
+// exchange itself succeeded, so there is no status to classify. Unless the
+// message names a known quota, rate-limit, context or auth problem, the abort
+// is upstream-side and must allow fallback to the next combo member or retry.
+type StreamError struct {
+	Provider string
+	Message  string
+}
+
+func (e *StreamError) Error() string {
+	if e.Provider == "" {
+		return e.Message
+	}
+	return e.Provider + ": " + e.Message
+}
+
 func (e *HTTPError) Is(target error) bool {
 	var other *HTTPError
 	return e == other || errors.As(target, &other) && e.Status == other.Status && e.Message == other.Message
@@ -40,11 +57,15 @@ const (
 	ErrorClassCapacityExhausted ErrorClass = "provider_capacity_exhausted"
 	ErrorClassContextLimit      ErrorClass = "context_limit"
 	ErrorClassClient            ErrorClass = "client_error"
-	ErrorClassProviderAuth      ErrorClass = "provider_authentication_failure"
-	ErrorClassProviderAccess    ErrorClass = "provider_access_failure"
-	ErrorClassTemporary         ErrorClass = "temporary_upstream_failure"
-	ErrorClassAmbiguous         ErrorClass = "ambiguous_provider_rejection"
-	ErrorClassUnknown           ErrorClass = "unclassified"
+	// ErrorClassUnsupportedCapability is a provider rejecting a request
+	// feature it does not implement (tool calling, multimodal content). The
+	// request may be valid for another provider, so combos fall over.
+	ErrorClassUnsupportedCapability ErrorClass = "unsupported_provider_capability"
+	ErrorClassProviderAuth          ErrorClass = "provider_authentication_failure"
+	ErrorClassProviderAccess        ErrorClass = "provider_access_failure"
+	ErrorClassTemporary             ErrorClass = "temporary_upstream_failure"
+	ErrorClassAmbiguous             ErrorClass = "ambiguous_provider_rejection"
+	ErrorClassUnknown               ErrorClass = "unclassified"
 )
 
 // ClassifyError preserves typed upstream status through wrapping. Status takes
@@ -54,6 +75,8 @@ func ClassifyError(err error) ErrorClass {
 		return ErrorClassUnknown
 	}
 	msg := strings.ToLower(err.Error())
+	var streamErr *StreamError
+	hasStreamErr := errors.As(err, &streamErr)
 	var he *HTTPError
 	wrappedHTTPError := errors.As(err, &he)
 	if wrappedHTTPError {
@@ -63,6 +86,9 @@ func ClassifyError(err error) ErrorClass {
 		case http.StatusPaymentRequired:
 			return ErrorClassCapacityExhausted
 		case http.StatusUnprocessableEntity:
+			if isUnsupportedCapabilityMessage(msg) {
+				return ErrorClassUnsupportedCapability
+			}
 			if isAmbiguousTrialBalance422(msg) {
 				return ErrorClassAmbiguous
 			}
@@ -71,7 +97,23 @@ func ClassifyError(err error) ErrorClass {
 			}
 			return ErrorClassClient
 		case http.StatusBadRequest:
+			if isUnsupportedCapabilityMessage(msg) {
+				return ErrorClassUnsupportedCapability
+			}
 			return ErrorClassClient
+		case http.StatusRequestEntityTooLarge:
+			// A body one provider rejects may fit another with a higher
+			// gateway limit, so this must never stop a combo.
+			return ErrorClassContextLimit
+		case http.StatusConflict:
+			// A conflict is provider-specific (trial/plan eligibility, request
+			// shape a different provider may accept), never a reason to stop a
+			// combo: fall over to the next member. Context overflow is the one
+			// exception and keeps its own class.
+			if isContextLimitMessage(msg) {
+				return ErrorClassContextLimit
+			}
+			return ErrorClassProviderAccess
 		case http.StatusUnauthorized:
 			return ErrorClassProviderAuth
 		case http.StatusForbidden:
@@ -104,13 +146,29 @@ func ClassifyError(err error) ErrorClass {
 	if isContextLimitMessage(msg) {
 		return ErrorClassContextLimit
 	}
-	if containsAny(msg, "unauthorized", "invalid_token", "invalid token") {
+	if containsAny(msg, "unauthorized", "invalid_token", "invalid token", "invalid api key", "invalid_api_key") {
 		return ErrorClassProviderAuth
 	}
-	if containsAny(msg, "internal server error", "bad gateway", "service unavailable", "gateway timeout", "timeout", "timed out", "connection reset", "connection refused", "broken pipe", "unexpected eof", "temporarily unavailable", "overloaded", "transport is closing") || msg == "eof" {
+	if containsAny(msg, "internal server error", "bad gateway", "service unavailable", "gateway timeout", "timeout", "timed out", "deadline exceeded", "connection reset", "connection refused", "connection aborted", "broken pipe", "unexpected eof", "temporarily unavailable", "overloaded", "transport is closing", "network is unreachable", "no route to host", "tls:", "bad record mac", "http2: ") || msg == "eof" {
+		return ErrorClassTemporary
+	}
+	if hasStreamErr {
+		// The provider aborted an accepted stream without a status or a
+		// recognizable cause. Treat it as transient so a combo can fall over
+		// instead of dead-ending on the first member's hiccup.
 		return ErrorClassTemporary
 	}
 	return ErrorClassUnknown
+}
+
+// isUnsupportedCapabilityMessage recognizes a provider saying it cannot
+// implement a feature the request uses. That is provider-specific rather than
+// a malformed request, so a combo may try a member that supports it.
+func isUnsupportedCapabilityMessage(msg string) bool {
+	if !containsAny(msg, "not supported", "unsupported", "not implemented", "does not support", "doesn't support") {
+		return false
+	}
+	return containsAny(msg, "tool calling", "tool call", "tool_calls", "tools", "function calling", "multimodal", "image input", "content must be a string")
 }
 
 func isAmbiguousTrialBalance422(msg string) bool {
@@ -127,7 +185,7 @@ func isAmbiguousTrialBalance422(msg string) bool {
 }
 
 func isContextLimitMessage(msg string) bool {
-	return containsAny(msg, "context length", "context_length_exceeded", "maximum context", "max context", "too many tokens", "prompt is too long")
+	return containsAny(msg, "context length", "context_length_exceeded", "maximum context", "max context", "too many tokens", "prompt is too long", "request entity too large", "request body too large", "payload too large")
 }
 
 func containsAny(msg string, needles ...string) bool {
@@ -159,7 +217,15 @@ func IsRetryableError(err error) bool {
 	}
 }
 
-func IsFailoverError(err error) bool { return IsRetryableError(err) }
+// IsFailoverError reports whether a combo may try another member. Capability
+// rejections are provider-specific, so they fail over even though retrying the
+// same provider would be pointless.
+func IsFailoverError(err error) bool {
+	if ClassifyError(err) == ErrorClassUnsupportedCapability {
+		return true
+	}
+	return IsRetryableError(err)
+}
 
 func IsAuthError(err error) bool { return ClassifyError(err) == ErrorClassProviderAuth }
 

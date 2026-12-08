@@ -83,6 +83,16 @@ func (c *Combos) Names() []string {
 	return names
 }
 
+// Reload forces a re-read of the combos file, bypassing the mtime check.
+// The admin API calls it after saving so a subsequent read never sees a
+// stale table when two writes land in the same mtime tick.
+func (c *Combos) Reload() {
+	if c == nil {
+		return
+	}
+	c.reload()
+}
+
 // refresh reloads when the file's mtime changed.
 func (c *Combos) refresh() {
 	if c.path == "" {

@@ -13,6 +13,7 @@ import (
 	"seavxrouter/internal/auth"
 	"seavxrouter/internal/backend"
 	"seavxrouter/internal/completions"
+	"seavxrouter/internal/multi"
 )
 
 // hiddenModelsFile returns the path of the hidden-model list, next to the
@@ -247,4 +248,50 @@ func (h *hiddenBackend) Quota() []auth.ProviderQuota {
 		return qr.Quota()
 	}
 	return []auth.ProviderQuota{}
+}
+
+// Providers preserves provider enumeration: Providers() is not part of
+// backend.BackendAPI, so embedding alone would hide it from
+// /v1/admin/providers.
+func (h *hiddenBackend) Providers() []multi.ProviderEntry {
+	if pl, ok := h.BackendAPI.(providerLister); ok {
+		return pl.Providers()
+	}
+	return nil
+}
+
+// ComboStats delegates combo outcome counters to the wrapped backend.
+func (h *hiddenBackend) ComboStats() []multi.ComboMemberStats {
+	if cs, ok := h.BackendAPI.(interface {
+		ComboStats() []multi.ComboMemberStats
+	}); ok {
+		return cs.ComboStats()
+	}
+	return nil
+}
+
+// AddCustomModel delegates custom-model registration to the wrapped backend
+// (multi.MultiBackend), keeping the method reachable through this wrapper.
+func (h *hiddenBackend) AddCustomModel(id string) (bool, error) {
+	if a, ok := h.BackendAPI.(customModelAdder); ok {
+		return a.AddCustomModel(id)
+	}
+	return false, errors.New("custom models are not configured on this server")
+}
+
+// RemoveCustomModel delegates custom-model removal to the wrapped backend
+// (multi.MultiBackend), keeping the method reachable through this wrapper.
+func (h *hiddenBackend) RemoveCustomModel(id string) (bool, error) {
+	if a, ok := h.BackendAPI.(customModelAdder); ok {
+		return a.RemoveCustomModel(id)
+	}
+	return false, errors.New("custom models are not configured on this server")
+}
+
+// CustomModelIDs delegates the custom-model listing likewise.
+func (h *hiddenBackend) CustomModelIDs() []string {
+	if a, ok := h.BackendAPI.(customModelAdder); ok {
+		return a.CustomModelIDs()
+	}
+	return nil
 }

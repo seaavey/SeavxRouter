@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,8 +17,6 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
-
-	"seavxrouter/internal/backend"
 )
 
 // usageTimestampLayout is fixed-width UTC so TEXT comparison stays a valid
@@ -193,13 +190,64 @@ func OpenUsageStore(path string) (*UsageStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating request log table: %w", err)
 	}
-	if err := ensureColumn(db, "request_logs", "account", "ALTER TABLE request_logs ADD COLUMN account TEXT NOT NULL DEFAULT ''"); err != nil {
+	for _, mig := range []struct{ column, addSQL string }{
+		{"account", "ALTER TABLE request_logs ADD COLUMN account TEXT NOT NULL DEFAULT ''"},
+		// Databases created before request/response capture lack these columns;
+		// without them inserts and /v1/logging?include=all fail.
+		{"request", "ALTER TABLE request_logs ADD COLUMN request TEXT NOT NULL DEFAULT ''"},
+		{"response", "ALTER TABLE request_logs ADD COLUMN response TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := ensureColumn(db, "request_logs", mig.column, mig.addSQL); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("migrating request log table: %w", err)
+		}
+	}
+	if _, err := db.Exec(requestStatsSchema); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("migrating request log table: %w", err)
+		return nil, fmt.Errorf("creating request stats table: %w", err)
+	}
+	// Databases whose stats table predates the history columns: add them so
+	// the full-history list can serve metadata for every recorded request.
+	for _, mig := range []struct{ column, addSQL string }{
+		{"id", "ALTER TABLE request_stats ADD COLUMN id TEXT NOT NULL DEFAULT ''"},
+		{"endpoint", "ALTER TABLE request_stats ADD COLUMN endpoint TEXT NOT NULL DEFAULT ''"},
+		{"account", "ALTER TABLE request_stats ADD COLUMN account TEXT NOT NULL DEFAULT ''"},
+		{"user", "ALTER TABLE request_stats ADD COLUMN user TEXT NOT NULL DEFAULT ''"},
+		{"stream", "ALTER TABLE request_stats ADD COLUMN stream INTEGER NOT NULL DEFAULT 0"},
+		{"prompt_tokens", "ALTER TABLE request_stats ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0"},
+		{"completion_tokens", "ALTER TABLE request_stats ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0"},
+		{"thinking_tokens", "ALTER TABLE request_stats ADD COLUMN thinking_tokens INTEGER NOT NULL DEFAULT 0"},
+		{"cached_tokens", "ALTER TABLE request_stats ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0"},
+		{"total_tokens", "ALTER TABLE request_stats ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0"},
+		{"request_bytes", "ALTER TABLE request_stats ADD COLUMN request_bytes INTEGER NOT NULL DEFAULT 0"},
+		{"response_bytes", "ALTER TABLE request_stats ADD COLUMN response_bytes INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := ensureColumn(db, "request_stats", mig.column, mig.addSQL); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("migrating request stats table: %w", err)
+		}
+	}
+	// Backfill once for databases created before request_stats existed. The
+	// uncorrelated NOT EXISTS makes restarts a no-op after the first row lands.
+	if _, err := db.Exec(`INSERT INTO request_stats (ts, provider, model, status, duration_ms)
+		SELECT ts, provider, model, status, duration_ms FROM request_logs
+		WHERE NOT EXISTS (SELECT 1 FROM request_stats)`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("backfilling request stats: %w", err)
+	}
+	// Fill metadata columns on rows recorded before they existed, matching
+	// against the bodies retained in request_logs (unambiguous matches only).
+	if err := backfillStatsMetadata(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("backfilling request stats metadata: %w", err)
 	}
 	if _, err := db.Exec(compressionSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("creating compression table: %w", err)
+	}
+	if _, err := db.Exec(auditSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating audit table: %w", err)
 	}
 	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts)"); err != nil {
 		db.Close()
@@ -212,6 +260,24 @@ func OpenUsageStore(path string) (*UsageStore, error) {
 	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS request_logs_ts ON request_logs(ts)"); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("creating request log index: %w", err)
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS request_stats_ts ON request_stats(ts)"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating request stats index: %w", err)
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS request_stats_provider_ts ON request_stats(provider, ts)"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating request stats provider index: %w", err)
+	}
+	// p95 sorts by duration over the whole (never-pruned) ledger; without an
+	// index SQLite builds a temp B-tree on every stats request.
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS request_stats_duration ON request_stats(duration_ms)"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating request stats duration index: %w", err)
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS request_stats_provider_duration ON request_stats(provider, duration_ms)"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating request stats provider duration index: %w", err)
 	}
 	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS compression_ts ON compression(ts)"); err != nil {
 		db.Close()
@@ -422,13 +488,23 @@ func (s *UsageStore) commitBatch(batch []ledgerOp, lastPrune *time.Time) error {
 	return tx.Commit()
 }
 
-// writeOne is the synchronous fallback used when the queue is full.
+// writeOne is the synchronous fallback used when the queue is full. The log
+// path keeps its own transaction so request_logs and request_stats still land
+// together: a failed stats insert must not leave a detail-only row behind.
 func (s *UsageStore) writeOne(op ledgerOp) error {
 	switch {
 	case op.usage != nil:
 		return insertUsage(s.db, op.usage)
 	case op.log != nil:
-		return insertRequestLog(s.db, op.log)
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		if err := insertRequestLog(tx, op.log); err != nil {
+			tx.Rollback()
+			return err
+		}
+		return tx.Commit()
 	case op.compression != nil:
 		return insertCompression(s.db, op.compression)
 	}
@@ -495,8 +571,12 @@ func usageGroupExpr(groupBy string) (string, bool) {
 	return "", false
 }
 
+// Prompt tokens are derived from the recorded total so cached input is always
+// part of input: some upstreams report cache reads outside prompt_tokens, and
+// their total_tokens still includes them. This keeps input + output == total
+// for every provider and makes cached_tokens a subset of input.
 const usageSumColumns = `COUNT(*),
-	COALESCE(SUM(prompt_tokens), 0),
+	COALESCE(SUM(CASE WHEN total_tokens >= completion_tokens AND total_tokens > 0 THEN total_tokens - completion_tokens ELSE prompt_tokens END), 0),
 	COALESCE(SUM(completion_tokens), 0),
 	COALESCE(SUM(thinking_tokens), 0),
 	COALESCE(SUM(cached_tokens), 0),
@@ -635,47 +715,6 @@ func (s *UsageStore) QueryCompressionTotals(start *time.Time) (CompressionTotals
 		t.SavedPercent = float64(t.BytesSaved) * 100 / float64(t.BytesBefore)
 	}
 	return t, nil
-}
-
-// recordResult persists one successful request and completes the request log
-// entry attached by the logging middleware. No-op when tracking is disabled.
-func (s *Server) recordResult(r *http.Request, endpoint, model string, result *backend.ChatResult) {
-	u := result.Usage
-	if entry := logFromContext(r.Context()); entry != nil {
-		entry.Model = model
-		entry.Provider = s.ownerOf(r.Context(), model)
-		entry.Usage = u
-		resp := struct {
-			Content      string             `json:"content,omitempty"`
-			ToolCalls    []backend.ToolCall `json:"tool_calls,omitempty"`
-			FinishReason string             `json:"finish_reason,omitempty"`
-		}{Content: result.Content, ToolCalls: result.ToolCalls, FinishReason: result.FinishReason}
-		if b, err := json.Marshal(resp); err == nil {
-			entry.Response = string(b)
-		}
-	}
-	if s.usage == nil {
-		return
-	}
-	total := u.TotalTokens
-	if total == 0 {
-		total = u.InputTokens + u.OutputTokens
-	}
-	e := UsageEntry{
-		Provider:         s.ownerOf(r.Context(), model),
-		Model:            model,
-		Endpoint:         endpoint,
-		User:             usageUser(r),
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		ThinkingTokens:   u.ThinkingTokens,
-		CachedTokens:     u.CacheReadTokens,
-		TotalTokens:      total,
-		CostUSD:          s.pricing.Load().Cost(model, u),
-	}
-	if err := s.usage.Record(e); err != nil {
-		slog.Warn("usage record failed", "endpoint", endpoint, "model", model, "err", err)
-	}
 }
 
 func parseUsageTime(v string) (*time.Time, error) {

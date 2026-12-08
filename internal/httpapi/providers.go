@@ -1,0 +1,193 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"seavxrouter/internal/auth"
+	"seavxrouter/internal/providers/upstream"
+)
+
+// customProviderNameRE mirrors main.go: lowercase, starts with a letter,
+// a-z 0-9 _ - only, max 32 chars.
+var customProviderNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// reservedCustomNames matches the names the CLI refuses to let a custom
+// provider take.
+var reservedCustomNames = map[string]bool{
+	"cf": true, "auto": true, "default": true, "combo": true,
+}
+
+// builtinProviderNames lists the providers that already exist as built-ins, so
+// a custom provider cannot shadow them. Mirrors main.go isBuiltinProvider.
+var builtinProviderNames = map[string]bool{
+	"antigravity": true, "codex": true, "codebuddy": true, "qoder": true,
+	"kiro": true, "verboo": true, "nvidia": true, "groq": true,
+	"cloudflare": true, "ccode": true, "opencode": true,
+}
+
+// normalizeCustomProviderName validates a custom provider name, matching the
+// CLI (main.go normalizeCustomProviderName).
+func normalizeCustomProviderName(raw string) (string, error) {
+	name := strings.ToLower(strings.TrimSpace(raw))
+	if !customProviderNameRE.MatchString(name) {
+		return "", errors.New("nama provider harus diawali huruf dan hanya memakai a-z, 0-9, _ atau - (maks 32 karakter)")
+	}
+	if builtinProviderNames[name] {
+		return "", errors.New("nama provider ini sudah bawaan; gunakan login provider tersebut")
+	}
+	if reservedCustomNames[name] {
+		return "", errors.New("nama provider ini dicadangkan")
+	}
+	return name, nil
+}
+
+// normalizeCustomBaseURL trims the trailing slash and requires http(s) with a
+// host and no query/fragment (mirrors main.go normalizeCustomBaseURL).
+func normalizeCustomBaseURL(raw string) (string, error) {
+	base := strings.TrimRight(strings.TrimSpace(raw), "/")
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", errors.New("base URL tidak valid: gunakan http(s)://host[/path]")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("base URL tidak boleh memuat query string atau fragment")
+	}
+	return base, nil
+}
+
+// handleAdminCreateProvider validates an API key against a custom
+// OpenAI-compatible endpoint (listing models and running one tiny chat), then
+// stores the account in auth.jsonc. Nothing is written unless the probe passes.
+//
+// The new provider only becomes active after the server is restarted, exactly
+// like `seavxrouter provider add`; the response says so via "restart_required".
+func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Request) {
+	if s.authStore == nil {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "menambah provider belum diaktifkan di server ini", "server_error", "providers_unavailable"})
+		return
+	}
+	var req struct {
+		Name     string `json:"name"`
+		BaseURL  string `json:"base_url"`
+		APIKey   string `json:"api_key"`
+		Type     string `json:"type"`
+		ProbeMod string `json:"probe_model"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "body JSON tidak valid", "invalid_request_error", "invalid_json"})
+		return
+	}
+
+	name, err := normalizeCustomProviderName(req.Name)
+	if err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, err.Error(), "invalid_request_error", "invalid_provider_name"})
+		return
+	}
+	base, err := normalizeCustomBaseURL(req.BaseURL)
+	if err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, err.Error(), "invalid_request_error", "invalid_base_url"})
+		return
+	}
+	key := strings.TrimSpace(req.APIKey)
+	if key == "" {
+		writeError(w, &apiError{http.StatusBadRequest, "API key wajib diisi", "invalid_request_error", "missing_api_key"})
+		return
+	}
+	switch req.Type {
+	case "", "openai", "anthropic":
+	default:
+		writeError(w, &apiError{http.StatusBadRequest, "tipe API harus openai atau anthropic", "invalid_request_error", "invalid_type"})
+		return
+	}
+
+	// Refuse to silently repoint an existing provider at a different endpoint.
+	existing, err := s.authStore.Load()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		writeError(w, &apiError{http.StatusInternalServerError, "tidak dapat membaca kredensial: " + err.Error(), "server_error", "auth_load_failed"})
+		return
+	}
+	for _, a := range existing {
+		if a.Provider != name {
+			continue
+		}
+		if a.BaseURL != "" && a.BaseURL != base {
+			writeError(w, &apiError{http.StatusConflict, "provider " + name + " sudah menunjuk ke " + a.BaseURL + "; hapus dulu sebelum menambah ulang", "invalid_request_error", "provider_conflict"})
+			return
+		}
+	}
+
+	// Validation is mandatory: the key must authenticate, the endpoint must
+	// return a non-empty model catalog, and one tiny chat completion must pass.
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	models, note, probeErr := upstream.ProbeKey(ctx, name, base, key, strings.TrimSpace(req.ProbeMod))
+	cancel()
+	if probeErr != nil {
+		writeError(w, &apiError{http.StatusUnprocessableEntity, "API key gagal diverifikasi: " + probeErr.Error(), "invalid_request_error", "probe_failed"})
+		return
+	}
+
+	acct := &auth.Auth{Provider: name, AccessToken: key, BaseURL: base}
+	if err := s.authStore.Save([]*auth.Auth{acct}); err != nil {
+		writeError(w, &apiError{http.StatusInternalServerError, "tidak dapat menyimpan kredensial: " + err.Error(), "server_error", "auth_save_failed"})
+		return
+	}
+
+	s.audit("provider.create", name, base)
+
+	writeJSON(w, map[string]any{
+		"name":             name,
+		"base_url":         base,
+		"models":           models,
+		"model_count":      len(models),
+		"note":             note,
+		"restart_required": true,
+	})
+}
+
+// handleAdminDeleteProvider removes a custom provider's stored accounts.
+// Built-in providers are refused: their accounts belong to the login flows,
+// and removing them from the panel would strand the operator. Like adding,
+// the removal takes effect after a restart (the running engines keep their
+// in-memory accounts until then), which the response states explicitly.
+func (s *Server) handleAdminDeleteProvider(w http.ResponseWriter, r *http.Request) {
+	if s.authStore == nil {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "provider management is not enabled on this server", "server_error", "providers_unavailable"})
+		return
+	}
+	name, err := normalizeCustomProviderName(r.PathValue("name"))
+	if err != nil {
+		// Built-in and reserved names land here too; distinguish them so
+		// the operator gets an actionable refusal instead of a syntax error.
+		raw := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
+		if builtinProviderNames[raw] || reservedCustomNames[raw] {
+			writeError(w, &apiError{http.StatusBadRequest, "built-in providers cannot be removed from the admin panel; use the CLI", "invalid_request_error", "builtin_provider"})
+			return
+		}
+		writeError(w, &apiError{http.StatusBadRequest, err.Error(), "invalid_request_error", "invalid_provider_name"})
+		return
+	}
+	removed, err := s.authStore.RemoveProvider(name)
+	if err != nil {
+		writeError(w, &apiError{http.StatusInternalServerError, "cannot remove provider credentials: " + err.Error(), "server_error", "auth_save_failed"})
+		return
+	}
+	if removed == 0 {
+		writeError(w, &apiError{http.StatusNotFound, "no stored account for custom provider " + name, "invalid_request_error", "provider_not_found"})
+		return
+	}
+	s.audit("provider.delete", name, "")
+	writeJSON(w, map[string]any{
+		"object":           "admin_provider",
+		"name":             name,
+		"removed_accounts": removed,
+		"restart_required": true,
+	})
+}

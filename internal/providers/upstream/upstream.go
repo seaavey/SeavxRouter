@@ -507,7 +507,7 @@ func (e *Engine) chatOnce(ctx context.Context, a *auth.Auth, data []byte, onDelt
 				var ch chunk
 				if json.Unmarshal(payload, &ch) == nil {
 					if ch.Error != nil && ch.Error.Message != "" {
-						return nil, started, fmt.Errorf("%s: %s", e.Name, ch.Error.Message)
+						return nil, started, &backend.StreamError{Provider: e.Name, Message: ch.Error.Message}
 					}
 					for _, c := range ch.Choices {
 						if c.Delta.Content != "" {
@@ -581,7 +581,7 @@ func decodeJSONResponse(body io.Reader, onDelta func(backend.ChatDelta)) (*backe
 		return nil, false, err
 	}
 	if full.Error != nil && full.Error.Message != "" {
-		return nil, false, fmt.Errorf("%s", full.Error.Message)
+		return nil, false, &backend.StreamError{Message: full.Error.Message}
 	}
 	var (
 		text   strings.Builder

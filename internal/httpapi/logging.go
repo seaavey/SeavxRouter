@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,6 +63,36 @@ const requestLogSchema = `CREATE TABLE IF NOT EXISTS request_logs (
 	total_tokens INTEGER NOT NULL DEFAULT 0
 )`
 
+// requestStatsSchema is the compact, never-pruned ledger behind the aggregate
+// metrics and the full-history log list. request_logs keeps only the newest
+// bodies; this table keeps one small row per request (metadata only, no
+// bodies) so success rate, latency, and history cover all recorded traffic.
+// Rows recorded before the metadata columns existed carry empty defaults.
+const requestStatsSchema = `CREATE TABLE IF NOT EXISTS request_stats (
+	ts TEXT NOT NULL,
+	provider TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	status INTEGER NOT NULL DEFAULT 0,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	id TEXT NOT NULL DEFAULT '',
+	endpoint TEXT NOT NULL DEFAULT '',
+	account TEXT NOT NULL DEFAULT '',
+	user TEXT NOT NULL DEFAULT '',
+	stream INTEGER NOT NULL DEFAULT 0,
+	prompt_tokens INTEGER NOT NULL DEFAULT 0,
+	completion_tokens INTEGER NOT NULL DEFAULT 0,
+	thinking_tokens INTEGER NOT NULL DEFAULT 0,
+	cached_tokens INTEGER NOT NULL DEFAULT 0,
+	total_tokens INTEGER NOT NULL DEFAULT 0,
+	request_bytes INTEGER NOT NULL DEFAULT 0,
+	response_bytes INTEGER NOT NULL DEFAULT 0
+)`
+
+const insertRequestStatSQL = `INSERT INTO request_stats (ts, provider, model, status, duration_ms,
+	id, endpoint, account, user, stream, prompt_tokens, completion_tokens,
+	thinking_tokens, cached_tokens, total_tokens, request_bytes, response_bytes)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
 // RecordLog queues one request log. Retention pruning runs in batches with the
 // other queued writes instead of on every request.
 func (s *UsageStore) RecordLog(e RequestLog) error {
@@ -81,6 +112,15 @@ func insertRequestLog(db execer, e *RequestLog) error {
 		e.Request, e.Response,
 		e.InputTokens, e.OutputTokens, e.ThinkingTokens, e.CacheReadTokens, e.TotalTokens,
 	)
+	if err != nil {
+		return err
+	}
+	// Same transaction as the detail row: a request is either fully recorded
+	// in both ledgers or not recorded at all.
+	_, err = db.Exec(insertRequestStatSQL, e.TS, e.Provider, e.Model, e.Status, e.DurationMS,
+		e.ID, e.Endpoint, e.Account, e.User, e.Stream,
+		e.InputTokens, e.OutputTokens, e.ThinkingTokens, e.CacheReadTokens, e.TotalTokens,
+		len(e.Request), len(e.Response))
 	return err
 }
 
@@ -125,10 +165,13 @@ func (s *UsageStore) QueryLogs(limit, offset int) ([]RequestLog, error) {
 
 // LogSummary is a list row: request/response bodies are replaced by their sizes
 // so a dozen screenshot-sized bodies do not dominate the response payload.
+// HasBody reports whether the full row still exists in request_logs (history
+// rows from request_stats whose bodies were pruned report false).
 type LogSummary struct {
 	RequestLog
 	RequestBytes  int64
 	ResponseBytes int64
+	HasBody       bool
 }
 
 const requestLogSummaryColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
@@ -158,6 +201,8 @@ func (s *UsageStore) QueryLogSummaries(limit, offset int) ([]LogSummary, error) 
 		if err != nil {
 			return nil, err
 		}
+		// Rows come straight from request_logs, so a body row exists.
+		e.HasBody = e.ID != ""
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -176,6 +221,483 @@ func (s *UsageStore) QueryLog(id string) (*RequestLog, error) {
 		return nil, err
 	}
 	return &e, nil
+}
+
+// HasStatsEntry reports whether the never-pruned ledger holds a row for this
+// ID. Used to distinguish "body pruned by retention" (410) from "unknown ID"
+// (404) when a detail lookup misses request_logs.
+func (s *UsageStore) HasStatsEntry(id string) (bool, error) {
+	if err := s.Flush(); err != nil {
+		return false, err
+	}
+	var exists int
+	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM request_stats WHERE id = ?)", id).Scan(&exists)
+	return exists != 0, err
+}
+
+// backfillStatsMetadata fills the metadata columns (id, endpoint, tokens,
+// …) on stats rows recorded before those columns existed, by matching them
+// against the still-retained request_logs bodies. A row is only matched when
+// the match is unambiguous on both sides — identical (ts, provider, model,
+// status, duration) tuples with several candidates stay empty rather than
+// risk pointing a history row at the wrong body.
+func backfillStatsMetadata(db *sql.DB) error {
+	type tuple struct {
+		ts         string
+		provider   string
+		model      string
+		status     int
+		durationMs int64
+	}
+	statsRows, err := db.Query("SELECT rowid, ts, provider, model, status, duration_ms FROM request_stats WHERE id = ''")
+	if err != nil {
+		return err
+	}
+	pending := map[tuple][]int64{}
+	for statsRows.Next() {
+		var (
+			rowid int64
+			key   tuple
+		)
+		if err := statsRows.Scan(&rowid, &key.ts, &key.provider, &key.model, &key.status, &key.durationMs); err != nil {
+			statsRows.Close()
+			return err
+		}
+		pending[key] = append(pending[key], rowid)
+	}
+	if err := statsRows.Err(); err != nil {
+		statsRows.Close()
+		return err
+	}
+	statsRows.Close()
+	if len(pending) == 0 {
+		return nil
+	}
+
+	type candidate struct {
+		id            string
+		endpoint      string
+		account       string
+		user          string
+		stream        int
+		promptTokens  int
+		completionTok int
+		thinkingTok   int
+		cachedTok     int
+		totalTok      int
+		requestBytes  int64
+		responseBytes int64
+	}
+	logRows, err := db.Query(`SELECT mode.rowid, mode.id, mode.ts, mode.provider, mode.model, mode.status, mode.duration_ms,
+		mode.endpoint, mode.account, mode.user, mode.stream,
+		mode.prompt_tokens, mode.completion_tokens, mode.thinking_tokens, mode.cached_tokens, mode.total_tokens,
+		length(CAST(mode.request AS BLOB)), length(CAST(mode.response AS BLOB))
+		FROM request_logs mode
+		WHERE mode.id NOT IN (SELECT id FROM request_stats WHERE id <> '')`)
+	if err != nil {
+		return err
+	}
+	candidates := map[tuple][]candidate{}
+	for logRows.Next() {
+		var (
+			rowid int64
+			key   tuple
+			cand  candidate
+		)
+		if err := logRows.Scan(&rowid, &cand.id, &key.ts, &key.provider, &key.model, &key.status, &key.durationMs,
+			&cand.endpoint, &cand.account, &cand.user, &cand.stream,
+			&cand.promptTokens, &cand.completionTok, &cand.thinkingTok, &cand.cachedTok, &cand.totalTok,
+			&cand.requestBytes, &cand.responseBytes); err != nil {
+			logRows.Close()
+			return err
+		}
+		candidates[key] = append(candidates[key], cand)
+	}
+	if err := logRows.Err(); err != nil {
+		logRows.Close()
+		return err
+	}
+	logRows.Close()
+
+	for key, rowids := range pending {
+		cands := candidates[key]
+		if len(rowids) != 1 || len(cands) != 1 {
+			continue
+		}
+		cand := cands[0]
+		if _, err := db.Exec(`UPDATE request_stats SET id = ?, endpoint = ?, account = ?, user = ?, stream = ?,
+			prompt_tokens = ?, completion_tokens = ?, thinking_tokens = ?, cached_tokens = ?, total_tokens = ?,
+			request_bytes = ?, response_bytes = ? WHERE rowid = ?`,
+			cand.id, cand.endpoint, cand.account, cand.user, cand.stream,
+			cand.promptTokens, cand.completionTok, cand.thinkingTok, cand.cachedTok, cand.totalTok,
+			cand.requestBytes, cand.responseBytes, rowids[0]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LogStats aggregates the compact stats ledger. It covers every recorded
+// request, not just the bodies still present in request_logs.
+type LogStats struct {
+	Requests      int     `json:"requests"`
+	Successful    int     `json:"successful"`
+	ClientErrors  int     `json:"client_errors"`
+	ServerErrors  int     `json:"server_errors"`
+	Other         int     `json:"other"`
+	SuccessRate   float64 `json:"success_rate"`
+	AvgDurationMS int64   `json:"avg_duration_ms"`
+	P95DurationMS int64   `json:"p95_duration_ms"`
+}
+
+// LogStatsFilter narrows the aggregate by time range, provider, or model.
+type LogStatsFilter struct {
+	Start    *time.Time
+	End      *time.Time
+	Provider string
+	Model    string
+}
+
+func logStatsWhere(f LogStatsFilter) (string, []any) {
+	conds := []string{}
+	args := []any{}
+	if f.Start != nil {
+		conds = append(conds, "ts >= ?")
+		args = append(args, f.Start.UTC().Format(usageTimestampLayout))
+	}
+	if f.End != nil {
+		conds = append(conds, "ts <= ?")
+		args = append(args, f.End.UTC().Format(usageTimestampLayout))
+	}
+	if f.Provider != "" {
+		conds = append(conds, "provider = ?")
+		args = append(args, f.Provider)
+	}
+	if f.Model != "" {
+		conds = append(conds, "model = ?")
+		args = append(args, f.Model)
+	}
+	if len(conds) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+// QueryLogStats returns aggregate counts, success rate, average duration, and
+// p95 duration over the matching rows in request_stats.
+func (s *UsageStore) QueryLogStats(f LogStatsFilter) (LogStats, error) {
+	if err := s.Flush(); err != nil {
+		return LogStats{}, err
+	}
+	where, args := logStatsWhere(f)
+
+	var st LogStats
+	var totalDuration int64
+	err := s.db.QueryRow(`SELECT COUNT(*),
+		COALESCE(SUM(CASE WHEN status BETWEEN 200 AND 299 THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN status BETWEEN 400 AND 499 THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(duration_ms), 0)
+		FROM request_stats`+where, args...).
+		Scan(&st.Requests, &st.Successful, &st.ClientErrors, &st.ServerErrors, &totalDuration)
+	if err != nil {
+		return LogStats{}, fmt.Errorf("summing request stats: %w", err)
+	}
+	if st.Requests == 0 {
+		return LogStats{}, nil
+	}
+	st.Other = st.Requests - st.Successful - st.ClientErrors - st.ServerErrors
+	st.SuccessRate = float64(st.Successful) * 100 / float64(st.Requests)
+	st.AvgDurationMS = int64(math.Round(float64(totalDuration) / float64(st.Requests)))
+
+	// Nearest-rank percentile, matching the panel's previous calculation:
+	// index floor(n * 0.95), clamped to the last row.
+	idx := int(float64(st.Requests) * 0.95)
+	if idx >= st.Requests {
+		idx = st.Requests - 1
+	}
+	err = s.db.QueryRow(
+		"SELECT duration_ms FROM request_stats"+where+" ORDER BY duration_ms LIMIT 1 OFFSET ?",
+		append(args, idx)...,
+	).Scan(&st.P95DurationMS)
+	if err != nil {
+		return LogStats{}, fmt.Errorf("reading request stats p95: %w", err)
+	}
+	return st, nil
+}
+
+// LogHistoryFilter narrows the full-history list and bucket aggregation.
+// Unlike the body-retained window, this runs over the never-pruned stats
+// ledger, so it covers every recorded request.
+type LogHistoryFilter struct {
+	Start    *time.Time
+	End      *time.Time
+	Provider string
+	Model    string
+	User     string
+	// Status is a bucket filter: "2xx", "4xx", or "5xx" ("" means all).
+	Status string
+	// Query matches id/provider/model/account/user/endpoint substrings.
+	Query string
+}
+
+func escapeLikePattern(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return "%" + s + "%"
+}
+
+func logHistoryWhere(f LogHistoryFilter) (string, []any) {
+	conds := []string{}
+	args := []any{}
+	if f.Start != nil {
+		conds = append(conds, "ts >= ?")
+		args = append(args, f.Start.UTC().Format(usageTimestampLayout))
+	}
+	if f.End != nil {
+		conds = append(conds, "ts <= ?")
+		args = append(args, f.End.UTC().Format(usageTimestampLayout))
+	}
+	if f.Provider != "" {
+		conds = append(conds, "provider = ?")
+		args = append(args, f.Provider)
+	}
+	if f.Model != "" {
+		conds = append(conds, "model = ?")
+		args = append(args, f.Model)
+	}
+	if f.User != "" {
+		conds = append(conds, "user = ?")
+		args = append(args, f.User)
+	}
+	switch f.Status {
+	case "2xx":
+		conds = append(conds, "status BETWEEN 200 AND 299")
+	case "4xx":
+		conds = append(conds, "status BETWEEN 400 AND 499")
+	case "5xx":
+		conds = append(conds, "status >= 500")
+	}
+	if f.Query != "" {
+		pattern := escapeLikePattern(f.Query)
+		conds = append(conds, "(id LIKE ? ESCAPE '\\' OR provider LIKE ? ESCAPE '\\' OR model LIKE ? ESCAPE '\\' OR account LIKE ? ESCAPE '\\' OR user LIKE ? ESCAPE '\\' OR endpoint LIKE ? ESCAPE '\\')")
+		for range 6 {
+			args = append(args, pattern)
+		}
+	}
+	if len(conds) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+// logHistoryOrder validates a "column:dir" sort spec and renders the ORDER BY
+// clause. The rowid tie-break keeps paging stable over equal timestamps.
+func logHistoryOrder(sort string) (string, *apiError) {
+	key, dir := "timestamp", "desc"
+	if sort != "" {
+		parts := strings.Split(sort, ":")
+		if len(parts) != 2 {
+			return "", &apiError{http.StatusBadRequest, "invalid sort (want column:dir)", "invalid_request_error", "invalid_sort"}
+		}
+		key, dir = parts[0], strings.ToLower(parts[1])
+	}
+	column, ok := map[string]string{
+		"timestamp":   "ts",
+		"id":          "id",
+		"provider":    "provider",
+		"model":       "model",
+		"status":      "status",
+		"duration_ms": "duration_ms",
+		"tokens":      "total_tokens",
+	}[key]
+	if !ok || (dir != "asc" && dir != "desc") {
+		return "", &apiError{http.StatusBadRequest, "invalid sort (want column:dir)", "invalid_request_error", "invalid_sort"}
+	}
+	dirSQL := "DESC"
+	if dir == "asc" {
+		dirSQL = "ASC"
+	}
+	return column + " " + dirSQL + ", rowid " + dirSQL, nil
+}
+
+const logHistoryColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
+	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens,
+	request_bytes, response_bytes,
+	(id <> '' AND EXISTS(SELECT 1 FROM request_logs WHERE request_logs.id = request_stats.id))`
+
+// QueryLogHistory returns one page of the full history (newest first unless
+// ordered otherwise by the sort spec), the total matching row count, and
+// every distinct provider in the ledger (for filter dropdowns, including
+// retired ones).
+func (s *UsageStore) QueryLogHistory(f LogHistoryFilter, sort string, limit, offset int) ([]LogSummary, int, []string, error) {
+	if err := s.Flush(); err != nil {
+		return nil, 0, nil, err
+	}
+	order, apiErr := logHistoryOrder(sort)
+	if apiErr != nil {
+		return nil, 0, nil, fmt.Errorf("invalid log history sort: %w", apiErr)
+	}
+	where, args := logHistoryWhere(f)
+
+	var total int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM request_stats"+where, args...).Scan(&total); err != nil {
+		return nil, 0, nil, fmt.Errorf("counting log history: %w", err)
+	}
+
+	rows, err := s.db.Query(
+		"SELECT "+logHistoryColumns+" FROM request_stats"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?",
+		append(append([]any{}, args...), limit, offset)...,
+	)
+	if err != nil {
+		return nil, 0, nil, fmt.Errorf("querying log history: %w", err)
+	}
+	defer rows.Close()
+
+	out := []LogSummary{}
+	for rows.Next() {
+		var (
+			e         LogSummary
+			streamInt int
+			hasBody   int
+		)
+		err := rows.Scan(&e.ID, &e.TS, &e.Endpoint, &e.Provider, &e.Model, &e.Account, &e.User,
+			&e.Status, &e.DurationMS, &streamInt,
+			&e.InputTokens, &e.OutputTokens, &e.ThinkingTokens, &e.CacheReadTokens, &e.TotalTokens,
+			&e.RequestBytes, &e.ResponseBytes, &hasBody)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		e.Stream = streamInt != 0
+		e.HasBody = hasBody != 0
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, nil, err
+	}
+
+	providers := []string{}
+	prows, err := s.db.Query("SELECT DISTINCT provider FROM request_stats WHERE provider <> '' ORDER BY provider")
+	if err != nil {
+		return nil, 0, nil, fmt.Errorf("listing log providers: %w", err)
+	}
+	defer prows.Close()
+	for prows.Next() {
+		var name string
+		if err := prows.Scan(&name); err != nil {
+			return nil, 0, nil, err
+		}
+		providers = append(providers, name)
+	}
+	return out, total, providers, prows.Err()
+}
+
+// LogBucket is one time bucket of the history aggregation behind the chart.
+type LogBucket struct {
+	Start         string `json:"start"`
+	Total         int    `json:"total"`
+	Successful    int    `json:"successful"`
+	ClientErrors  int    `json:"client_errors"`
+	ServerErrors  int    `json:"server_errors"`
+	Other         int    `json:"other"`
+	TotalTokens   int64  `json:"total_tokens"`
+	AvgDurationMS int64  `json:"avg_duration_ms"`
+}
+
+const logBucketCount = 24
+
+// QueryLogBuckets aggregates the filtered history into roughly
+// logBucketCount equal time buckets. When the filter carries no time window,
+// the window spans the oldest to the newest matching row.
+func (s *UsageStore) QueryLogBuckets(f LogHistoryFilter) ([]LogBucket, error) {
+	if err := s.Flush(); err != nil {
+		return nil, err
+	}
+	where, args := logHistoryWhere(f)
+
+	start, end := f.Start, f.End
+	if start == nil || end == nil {
+		noTime := f
+		noTime.Start, noTime.End = nil, nil
+		whereNoTime, argsNoTime := logHistoryWhere(noTime)
+		var minTS, maxTS sql.NullString
+		err := s.db.QueryRow("SELECT MIN(ts), MAX(ts) FROM request_stats"+whereNoTime, argsNoTime...).Scan(&minTS, &maxTS)
+		if err != nil {
+			return nil, fmt.Errorf("bounding log buckets: %w", err)
+		}
+		if !minTS.Valid || !maxTS.Valid {
+			return []LogBucket{}, nil
+		}
+		lo, err := time.Parse(usageTimestampLayout, minTS.String)
+		if err != nil {
+			return nil, fmt.Errorf("parsing oldest log timestamp: %w", err)
+		}
+		hi, err := time.Parse(usageTimestampLayout, maxTS.String)
+		if err != nil {
+			return nil, fmt.Errorf("parsing newest log timestamp: %w", err)
+		}
+		start, end = &lo, &hi
+	}
+
+	spanSec := int64(end.Sub(*start).Seconds())
+	if spanSec < 1 {
+		spanSec = 1
+	}
+	bucketSec := spanSec / logBucketCount
+	if bucketSec < 1 {
+		bucketSec = 1
+	}
+	bucketCount := int((spanSec + bucketSec - 1) / bucketSec)
+	startUnix := start.Unix()
+	buckets := make([]LogBucket, bucketCount)
+	for i := range buckets {
+		buckets[i].Start = time.Unix(startUnix+int64(i)*bucketSec, 0).UTC().Format(usageTimestampLayout)
+	}
+
+	rows, err := s.db.Query(
+		`SELECT CAST((unixepoch(ts) - ?) / ? AS INTEGER),
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN status BETWEEN 200 AND 299 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status BETWEEN 400 AND 499 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status NOT BETWEEN 200 AND 299 AND status NOT BETWEEN 400 AND 499 AND status < 500 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(total_tokens), 0),
+			COALESCE(AVG(duration_ms), 0)
+		 FROM request_stats`+where+` GROUP BY 1 ORDER BY 1`,
+		append([]any{startUnix, bucketSec}, args...)...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("aggregating log buckets: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			idx                        int
+			avg                        float64
+			total, succ, cli, srv, oth int
+			tokens                     int64
+		)
+		if err := rows.Scan(&idx, &total, &succ, &cli, &srv, &oth, &tokens, &avg); err != nil {
+			return nil, err
+		}
+		if idx < 0 {
+			continue
+		}
+		// A row exactly at the window end computes one past the last bucket;
+		// it belongs to that last bucket.
+		if idx >= bucketCount {
+			idx = bucketCount - 1
+		}
+		buckets[idx].Total = total
+		buckets[idx].Successful = succ
+		buckets[idx].ClientErrors = cli
+		buckets[idx].ServerErrors = srv
+		buckets[idx].Other = oth
+		buckets[idx].TotalTokens = tokens
+		buckets[idx].AvgDurationMS = int64(math.Round(avg))
+	}
+	return buckets, rows.Err()
 }
 
 // logEntry is the in-flight log record attached to a request context.
@@ -199,26 +721,6 @@ func withUser(ctx context.Context, r *http.Request) context.Context {
 func logFromContext(ctx context.Context) *logEntry {
 	entry, _ := ctx.Value(logKey{}).(*logEntry)
 	return entry
-}
-
-// logFailure records a backend failure on the in-flight request log. Streaming
-// handlers call it after the 200 header was already sent, so the log and the
-// live feed report the real upstream status instead of a fake success.
-func logFailure(r *http.Request, status int, err error) {
-	entry := logFromContext(r.Context())
-	if entry == nil {
-		return
-	}
-	entry.statusOverride = status
-	if entry.Response != "" {
-		return
-	}
-	data, mErr := json.Marshal(map[string]any{
-		"error": map[string]any{"message": err.Error(), "type": "backend_error"},
-	})
-	if mErr == nil {
-		entry.Response = string(data)
-	}
 }
 
 // SetRequestMeta records the model and streaming mode parsed by the handler.
@@ -422,6 +924,7 @@ func requestLogSummaryView(e LogSummary) map[string]any {
 	v := requestLogMeta(e.RequestLog)
 	v["request_bytes"] = e.RequestBytes
 	v["response_bytes"] = e.ResponseBytes
+	v["has_body"] = e.HasBody
 	return v
 }
 
@@ -480,6 +983,159 @@ func (s *Server) handleLogging(w http.ResponseWriter, r *http.Request) {
 		"object":       "logging",
 		"generated_at": time.Now().UTC(),
 		"data":         data,
+	})
+}
+
+// handleLogStats returns aggregate metrics from the full stats ledger.
+func (s *Server) handleLogStats(w http.ResponseWriter, r *http.Request) {
+	if s.usage == nil {
+		writeError(w, &apiError{http.StatusNotFound, "logging is disabled", "invalid_request_error", "logging_disabled"})
+		return
+	}
+	q := r.URL.Query()
+	f := LogStatsFilter{Provider: q.Get("provider"), Model: q.Get("model")}
+	var err error
+	if f.Start, err = parseUsageTime(q.Get("start")); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid start: " + err.Error(), "invalid_request_error", "invalid_time"})
+		return
+	}
+	if f.End, err = parseUsageTime(q.Get("end")); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid end: " + err.Error(), "invalid_request_error", "invalid_time"})
+		return
+	}
+	stats, err := s.usage.QueryLogStats(f)
+	if err != nil {
+		slog.Warn("log stats query failed", "err", err)
+		writeError(w, &apiError{http.StatusInternalServerError, "log stats query failed", "server_error", "log_stats_failed"})
+		return
+	}
+	writeJSON(w, map[string]any{
+		"object":       "logging.stats",
+		"generated_at": time.Now().UTC(),
+		"data":         stats,
+	})
+}
+
+func parseLogHistoryFilter(r *http.Request) (LogHistoryFilter, *apiError) {
+	q := r.URL.Query()
+	f := LogHistoryFilter{
+		Provider: q.Get("provider"),
+		Model:    q.Get("model"),
+		User:     q.Get("user"),
+		Status:   q.Get("status"),
+		Query:    q.Get("q"),
+	}
+	switch f.Status {
+	case "", "2xx", "4xx", "5xx":
+	default:
+		return f, &apiError{http.StatusBadRequest, "invalid status filter (want 2xx, 4xx, or 5xx)", "invalid_request_error", "invalid_status"}
+	}
+	var err error
+	if f.Start, err = parseUsageTime(q.Get("start")); err != nil {
+		return f, &apiError{http.StatusBadRequest, "invalid start: " + err.Error(), "invalid_request_error", "invalid_time"}
+	}
+	if f.End, err = parseUsageTime(q.Get("end")); err != nil {
+		return f, &apiError{http.StatusBadRequest, "invalid end: " + err.Error(), "invalid_request_error", "invalid_time"}
+	}
+	return f, nil
+}
+
+// handleLogHistory returns one filtered, paginated page of the full request
+// history from the never-pruned stats ledger, plus the total match count and
+// the distinct provider list used by the filter dropdown.
+func (s *Server) handleLogHistory(w http.ResponseWriter, r *http.Request) {
+	if s.usage == nil {
+		writeError(w, &apiError{http.StatusNotFound, "logging is disabled", "invalid_request_error", "logging_disabled"})
+		return
+	}
+	f, apiErr := parseLogHistoryFilter(r)
+	if apiErr != nil {
+		writeError(w, apiErr)
+		return
+	}
+	q := r.URL.Query()
+	limit := 25
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			writeError(w, &apiError{http.StatusBadRequest, "invalid limit", "invalid_request_error", "invalid_limit"})
+			return
+		}
+		limit = min(n, 100)
+	}
+	offset := 0
+	if v := q.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			writeError(w, &apiError{http.StatusBadRequest, "invalid offset", "invalid_request_error", "invalid_offset"})
+			return
+		}
+		offset = n
+	}
+	if _, apiErr := logHistoryOrder(q.Get("sort")); apiErr != nil {
+		writeError(w, apiErr)
+		return
+	}
+	logs, total, providers, err := s.usage.QueryLogHistory(f, q.Get("sort"), limit, offset)
+	if err != nil {
+		slog.Warn("log history query failed", "err", err)
+		writeError(w, &apiError{http.StatusInternalServerError, "log history query failed", "server_error", "log_query_failed"})
+		return
+	}
+	data := []map[string]any{}
+	for _, e := range logs {
+		data = append(data, requestLogSummaryView(e))
+	}
+	writeJSON(w, map[string]any{
+		"object":       "logging.history",
+		"generated_at": time.Now().UTC(),
+		"data":         data,
+		"total":        total,
+		"providers":    providers,
+	})
+}
+
+// handleLogBuckets aggregates the filtered history into time buckets for the
+// trend chart. The range parameter (1h, 24h, 7d, all) sets the window.
+func (s *Server) handleLogBuckets(w http.ResponseWriter, r *http.Request) {
+	if s.usage == nil {
+		writeError(w, &apiError{http.StatusNotFound, "logging is disabled", "invalid_request_error", "logging_disabled"})
+		return
+	}
+	f, apiErr := parseLogHistoryFilter(r)
+	if apiErr != nil {
+		writeError(w, apiErr)
+		return
+	}
+	rangeName := r.URL.Query().Get("range")
+	if rangeName == "" {
+		rangeName = "all"
+	}
+	durations := map[string]time.Duration{
+		"1h":  time.Hour,
+		"24h": 24 * time.Hour,
+		"7d":  7 * 24 * time.Hour,
+	}
+	if rangeName != "all" {
+		dur, ok := durations[rangeName]
+		if !ok {
+			writeError(w, &apiError{http.StatusBadRequest, "invalid range (want 1h, 24h, 7d, or all)", "invalid_request_error", "invalid_range"})
+			return
+		}
+		end := time.Now().UTC()
+		start := end.Add(-dur)
+		f.Start, f.End = &start, &end
+	}
+	buckets, err := s.usage.QueryLogBuckets(f)
+	if err != nil {
+		slog.Warn("log bucket query failed", "err", err)
+		writeError(w, &apiError{http.StatusInternalServerError, "log bucket query failed", "server_error", "log_query_failed"})
+		return
+	}
+	writeJSON(w, map[string]any{
+		"object":       "logging.buckets",
+		"generated_at": time.Now().UTC(),
+		"data":         buckets,
 	})
 }
 
@@ -551,6 +1207,19 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e == nil {
+		// The full history still lists this request; only its body fell out
+		// of the retention window. Report that distinctly from an ID that
+		// was never recorded.
+		known, herr := s.usage.HasStatsEntry(r.PathValue("id"))
+		if herr != nil {
+			slog.Warn("log stats lookup failed", "err", herr)
+			writeError(w, &apiError{http.StatusInternalServerError, "log query failed", "server_error", "log_query_failed"})
+			return
+		}
+		if known {
+			writeError(w, &apiError{http.StatusGone, "log body is outside the retention window", "invalid_request_error", "log_body_unavailable"})
+			return
+		}
 		writeError(w, &apiError{http.StatusNotFound, "log not found", "invalid_request_error", "log_not_found"})
 		return
 	}

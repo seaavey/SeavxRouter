@@ -259,6 +259,7 @@ func qoderAESEncrypt(plain, key []byte) ([]byte, error) {
 
 func qoderNewSession(identity qoderIdentity, machineID, machineToken, machineType string) (*qoderSession, error) {
 	tempKey := []byte(backend.UUID()[:16])
+	//lint:ignore SA1019 Qoder's server decrypts with PKCS#1 v1.5 padding; OAEP would break login
 	enc, err := rsa.EncryptPKCS1v15(rand.Reader, qoderPubKey, tempKey)
 	if err != nil {
 		return nil, fmt.Errorf("qoder session: %w", err)
@@ -310,11 +311,7 @@ func qoderSigPath(fullURL string) string {
 	if err != nil {
 		return fullURL
 	}
-	path := u.Path
-	if strings.HasPrefix(path, "/algo") {
-		path = path[len("/algo"):]
-	}
-	return path
+	return strings.TrimPrefix(u.Path, "/algo")
 }
 
 func qoderSessionHeaders(sess *qoderSession, date, bearer, accept string) http.Header {
@@ -1318,13 +1315,18 @@ func qoderRenderToolResult(name, toolCallID, text string) string {
 	var b strings.Builder
 	b.WriteString("Tool result")
 	if name != "" {
-		b.WriteString(" (" + name + ")")
+		b.WriteString(" (")
+		b.WriteString(name)
+		b.WriteString(")")
 	}
 	if toolCallID != "" {
-		b.WriteString(" [" + toolCallID + "]")
+		b.WriteString(" [")
+		b.WriteString(toolCallID)
+		b.WriteString("]")
 	}
 	if strings.TrimSpace(text) != "" {
-		b.WriteString(":\n" + text)
+		b.WriteString(":\n")
+		b.WriteString(text)
 	}
 	return b.String()
 }
@@ -1923,17 +1925,20 @@ func (e *QoderEngine) Chat(ctx context.Context, req *backend.ChatRequest, onDelt
 // auth errors and backing off once on gateway-busy rejections.
 func (e *QoderEngine) chatOnce(ctx context.Context, acct *qoderAccount, plan *qoderChatPlan, onDelta func(backend.ChatDelta)) (*backend.ChatResult, bool, error) {
 	for attempt := 1; ; attempt++ {
-		sess, err := e.ensureSession(ctx, acct)
-		if err != nil {
-			return nil, false, err
-		}
-		body, err := qoderMarshalNoEscape(plan.body(sess.UserType))
-		if err != nil {
-			return nil, false, err
-		}
-		res, started, err := e.chatStreamOnce(ctx, acct, sess, plan.modelKey, qoderEncode(body), onDelta)
-		if err == nil {
-			return res, started, nil
+		started := false
+		var err error
+		sess, sessErr := e.ensureSession(ctx, acct)
+		if sessErr == nil {
+			var body []byte
+			if body, err = qoderMarshalNoEscape(plan.body(sess.UserType)); err == nil {
+				var res *backend.ChatResult
+				res, started, err = e.chatStreamOnce(ctx, acct, sess, plan.modelKey, qoderEncode(body), onDelta)
+				if err == nil {
+					return res, started, nil
+				}
+			}
+		} else {
+			err = sessErr
 		}
 		if started || ctx.Err() != nil {
 			return nil, started, err
@@ -1969,6 +1974,14 @@ func (e *QoderEngine) chatOnce(ctx context.Context, acct *qoderAccount, plan *qo
 			if _, rerr := e.renewSession(ctx, acct, true); rerr != nil {
 				return nil, false, err
 			}
+			continue
+		}
+		// Transient transport failures (TLS record corruption, reset or
+		// unreachable connections) are not account-specific and can clear on
+		// a fresh connection. Nothing has been streamed yet, so retry once.
+		if attempt < 2 && backend.ClassifyError(err) == backend.ErrorClassTemporary {
+			slog.Warn("qoder transient transport error before content; retrying", "err", err)
+			e.client().CloseIdleConnections()
 			continue
 		}
 		return nil, false, err

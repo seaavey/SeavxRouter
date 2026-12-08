@@ -121,6 +121,50 @@ func TestComboFailsOverAcrossProviders(t *testing.T) {
 	}
 }
 
+func TestComboFailsOverAfterInStreamProviderError(t *testing.T) {
+	first := &fakeBackend{
+		models: map[string]bool{"deepseek-4-1-flash": true},
+		errs:   []error{&backend.StreamError{Provider: "ccode", Message: "The model provider returned an error during generation. Please retry."}},
+	}
+	second := &fakeBackend{models: map[string]bool{"deepseek-4-1-flash": true}}
+	m := &MultiBackend{
+		Custom: map[string]backend.BackendAPI{"first": first, "backup": second},
+		Combos: &Combos{entries: map[string][]string{"deepseek-4-1-flash": {"first/deepseek-4-1-flash", "backup/deepseek-4-1-flash"}}},
+	}
+	result, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/deepseek-4-1-flash"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.calls != 1 || second.calls != 1 || result.Provider != "backup" {
+		t.Fatalf("calls first=%d backup=%d result=%+v", first.calls, second.calls, result)
+	}
+}
+
+func TestComboFailsOverOnUnsupportedToolCalling(t *testing.T) {
+	first := &fakeBackend{
+		models: map[string]bool{"deepseek-4-1-flash": true},
+		errs: []error{&backend.HTTPError{
+			Status:  http.StatusBadRequest,
+			Message: "400 Bad Request: messages[3].role must be one of system, user, assistant (tool calling is not supported)",
+		}},
+	}
+	second := &fakeBackend{models: map[string]bool{"deepseek-4-1-flash": true}}
+	m := &MultiBackend{
+		Custom: map[string]backend.BackendAPI{"cantrustai": first, "backup": second},
+		Combos: &Combos{entries: map[string][]string{"tools": {"cantrustai/deepseek-4-1-flash", "backup/deepseek-4-1-flash"}}},
+	}
+	result, err := m.Chat(context.Background(), &backend.ChatRequest{
+		Model: "combo/tools",
+		Tools: []backend.ToolDefinition{{Name: "shell"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.calls != 1 || second.calls != 1 || result.Provider != "backup" {
+		t.Fatalf("calls cantrustai=%d backup=%d result=%+v", first.calls, second.calls, result)
+	}
+}
+
 func TestComboFailsOverOn422TrialBalanceAndKeepsContextAmbiguous(t *testing.T) {
 	first := &fakeBackend{
 		models: map[string]bool{"deepseek-4-1-flash": true},
@@ -268,6 +312,29 @@ func TestComboStopsOnNonRetryableError(t *testing.T) {
 	}
 }
 
+func TestComboFallsOverOn409Conflict(t *testing.T) {
+	agy := &fakeBackend{
+		models: map[string]bool{"gemini-3.8-flash-high": true},
+		errs: []error{&backend.HTTPError{
+			Status:  http.StatusConflict,
+			Message: "409 Conflict: This trial requires an eligible model and text-only content. Check the model and request content.",
+		}},
+	}
+	codex := &fakeBackend{models: map[string]bool{"gpt-5": true}}
+	m := &MultiBackend{
+		Antigravity: agy,
+		Codex:       codex,
+		Combos:      &Combos{entries: map[string][]string{"fast": {"antigravity/gemini-3.8-flash", "codex/gpt-5"}}},
+	}
+	res, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/fast"}, nil)
+	if err != nil {
+		t.Fatalf("combo should fall over on 409: %v", err)
+	}
+	if codex.calls != 1 || res.Provider != "codex" {
+		t.Fatalf("codex calls = %d, provider = %q", codex.calls, res.Provider)
+	}
+}
+
 func TestChatDoesNotFallbackOnForbiddenError(t *testing.T) {
 	agy := &fakeBackend{
 		models: map[string]bool{"deepseek-4-1-flash": true},
@@ -375,5 +442,132 @@ func TestComboCompleteAndStreamFallback(t *testing.T) {
 	}
 	if agy.completeCalls != 1 || codex.completeCalls != 1 || agy.streamCalls != 1 || codex.streamCalls != 1 {
 		t.Fatalf("calls: agy complete=%d stream=%d, codex complete=%d stream=%d", agy.completeCalls, agy.streamCalls, codex.completeCalls, codex.streamCalls)
+	}
+}
+
+func TestComboSkipsTransientlyFailingMember(t *testing.T) {
+	oldThreshold, oldCooldown := comboBreakerThreshold, comboBreakerCooldown
+	comboBreakerThreshold, comboBreakerCooldown = 2, time.Hour
+	t.Cleanup(func() { comboBreakerThreshold, comboBreakerCooldown = oldThreshold, oldCooldown })
+
+	agy := &fakeBackend{
+		models: map[string]bool{"gemini-3.8-flash-high": true},
+		errs:   []error{errors.New("503 Service Unavailable"), errors.New("503 Service Unavailable")},
+	}
+	codex := &fakeBackend{models: map[string]bool{"gpt-5": true}}
+	m := &MultiBackend{
+		Antigravity: agy,
+		Codex:       codex,
+		Combos:      &Combos{entries: map[string][]string{"fast": {"antigravity/gemini-3.8-flash", "codex/gpt-5"}}},
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/fast"}, nil); err != nil {
+			t.Fatalf("request %d: %v", i+1, err)
+		}
+	}
+	if agy.calls != 2 {
+		t.Fatalf("breaker should skip the member after 2 transient failures, agy calls = %d", agy.calls)
+	}
+	if codex.calls != 3 {
+		t.Fatalf("healthy member calls = %d, want 3", codex.calls)
+	}
+}
+
+func TestComboBreakerNeverDeadEnds(t *testing.T) {
+	oldThreshold, oldCooldown := comboBreakerThreshold, comboBreakerCooldown
+	comboBreakerThreshold, comboBreakerCooldown = 1, time.Hour
+	t.Cleanup(func() { comboBreakerThreshold, comboBreakerCooldown = oldThreshold, oldCooldown })
+
+	agy := &fakeBackend{
+		models: map[string]bool{"gemini-3.8-flash-high": true},
+		errs:   []error{errors.New("503 Service Unavailable"), errors.New("503 Service Unavailable"), errors.New("503 Service Unavailable")},
+	}
+	m := &MultiBackend{
+		Antigravity: agy,
+		Combos:      &Combos{entries: map[string][]string{"solo": {"antigravity/gemini-3.8-flash"}}},
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/solo"}, nil); err == nil {
+			t.Fatalf("request %d should fail", i+1)
+		}
+	}
+	if agy.calls != 3 {
+		t.Fatalf("an all-cooling-down combo must still be attempted, agy calls = %d", agy.calls)
+	}
+}
+
+func TestComboBreakerResetsOnSuccessAndExpires(t *testing.T) {
+	oldThreshold, oldCooldown := comboBreakerThreshold, comboBreakerCooldown
+	comboBreakerThreshold, comboBreakerCooldown = 2, 10*time.Millisecond
+	t.Cleanup(func() { comboBreakerThreshold, comboBreakerCooldown = oldThreshold, oldCooldown })
+
+	var b comboBreaker
+	b.fail("m")
+	if !b.allow("m") {
+		t.Fatal("one failure must not open the breaker")
+	}
+	b.succeed("m")
+	b.fail("m")
+	if !b.allow("m") {
+		t.Fatal("success must reset the failure count")
+	}
+	b.fail("m")
+	if b.allow("m") {
+		t.Fatal("two consecutive failures must open the breaker")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if !b.allow("m") {
+		t.Fatal("breaker must half-open after the cooldown")
+	}
+}
+
+func TestComboBreakerCountsQuotaFailures(t *testing.T) {
+	oldThreshold, oldCooldown := comboBreakerThreshold, comboBreakerCooldown
+	comboBreakerThreshold, comboBreakerCooldown = 1, time.Hour
+	t.Cleanup(func() { comboBreakerThreshold, comboBreakerCooldown = oldThreshold, oldCooldown })
+
+	agy := &fakeBackend{
+		models: map[string]bool{"gemini-3.8-flash-high": true},
+		errs:   []error{errors.New("429 Too Many Requests: quota exhausted")},
+	}
+	codex := &fakeBackend{models: map[string]bool{"gpt-5": true}}
+	m := &MultiBackend{
+		Antigravity: agy,
+		Codex:       codex,
+		Combos:      &Combos{entries: map[string][]string{"fast": {"antigravity/gemini-3.8-flash", "codex/gpt-5"}}},
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/fast"}, nil); err != nil {
+			t.Fatalf("request %d: %v", i+1, err)
+		}
+	}
+	if agy.calls != 1 {
+		t.Fatalf("quota failure should open the breaker, agy calls = %d", agy.calls)
+	}
+	if codex.calls != 2 {
+		t.Fatalf("healthy member calls = %d, want 2", codex.calls)
+	}
+}
+
+func TestComboFallsOverOn413(t *testing.T) {
+	agy := &fakeBackend{
+		models: map[string]bool{"gemini-3.8-flash-high": true},
+		errs: []error{&backend.HTTPError{
+			Status:  http.StatusRequestEntityTooLarge,
+			Message: "413 Request Entity Too Large: Request body too large",
+		}},
+	}
+	codex := &fakeBackend{models: map[string]bool{"gpt-5": true}}
+	m := &MultiBackend{
+		Antigravity: agy,
+		Codex:       codex,
+		Combos:      &Combos{entries: map[string][]string{"fast": {"antigravity/gemini-3.8-flash", "codex/gpt-5"}}},
+	}
+	res, err := m.Chat(context.Background(), &backend.ChatRequest{Model: "combo/fast"}, nil)
+	if err != nil {
+		t.Fatalf("combo should fall over on 413: %v", err)
+	}
+	if codex.calls != 1 || res.Provider != "codex" {
+		t.Fatalf("codex calls = %d, provider = %q", codex.calls, res.Provider)
 	}
 }

@@ -392,6 +392,48 @@ func TestUsageStoreMigratesRequestLogAccount(t *testing.T) {
 	}
 }
 
+// TestUsageStoreMigratesRequestLogBodies guards that databases created before
+// request/response capture existed gain those columns instead of failing
+// inserts and /v1/logging queries.
+func TestUsageStoreMigratesRequestLogBodies(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE request_logs (
+		id TEXT PRIMARY KEY, ts TEXT NOT NULL, endpoint TEXT NOT NULL DEFAULT '',
+		provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+		account TEXT NOT NULL DEFAULT '', user TEXT NOT NULL DEFAULT '',
+		status INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+		stream INTEGER NOT NULL DEFAULT 0,
+		prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
+		thinking_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0,
+		total_tokens INTEGER NOT NULL DEFAULT 0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := OpenUsageStore(path)
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+	if err := store.RecordLog(RequestLog{ID: "x", Request: `{"a":1}`, Response: `{"b":2}`}); err != nil {
+		t.Fatalf("RecordLog: %v", err)
+	}
+	logs, err := store.QueryLogs(10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 1 || logs[0].Request != `{"a":1}` || logs[0].Response != `{"b":2}` {
+		t.Fatalf("logs = %+v", logs)
+	}
+}
+
 // TestOversizedRequestBodyReturns413 keeps the old middleware behavior: bodies
 // past the limit are rejected with body_too_large even though the handler now
 // owns the body read.
@@ -419,5 +461,485 @@ func TestOversizedRequestBodyReturns413(t *testing.T) {
 	}
 	if len(logs) != 1 || logs[0].Status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("logs = %+v", logs)
+	}
+}
+
+func TestRecordLogWritesRequestStats(t *testing.T) {
+	store, err := OpenUsageStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+
+	if err := store.RecordLog(RequestLog{
+		ID: "a", TS: "2026-12-07T10:00:00Z", Provider: "codex",
+		Model: "gpt-x", Status: 500, DurationMS: 250,
+	}); err != nil {
+		t.Fatalf("RecordLog: %v", err)
+	}
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	var provider, model string
+	var status, duration int
+	err = store.db.QueryRow(
+		`SELECT provider, model, status, duration_ms FROM request_stats`,
+	).Scan(&provider, &model, &status, &duration)
+	if err != nil {
+		t.Fatalf("query request_stats: %v", err)
+	}
+	if provider != "codex" || model != "gpt-x" || status != 500 || duration != 250 {
+		t.Fatalf("stats row = %s/%s/%d/%d", provider, model, status, duration)
+	}
+}
+
+func TestOpenUsageStoreBackfillsRequestStats(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE request_logs (
+		id TEXT PRIMARY KEY, ts TEXT NOT NULL, endpoint TEXT NOT NULL DEFAULT '',
+		provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+		account TEXT NOT NULL DEFAULT '', user TEXT NOT NULL DEFAULT '',
+		status INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+		stream INTEGER NOT NULL DEFAULT 0,
+		request TEXT NOT NULL DEFAULT '', response TEXT NOT NULL DEFAULT '',
+		prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
+		thinking_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0,
+		total_tokens INTEGER NOT NULL DEFAULT 0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO request_logs (id, ts, provider, model, status, duration_ms) VALUES
+		('a', '2026-12-07T10:00:00Z', 'codex', 'm', 200, 100),
+		('b', '2026-12-07T10:01:00Z', 'codex', 'm', 500, 300)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := OpenUsageStore(path)
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	var count int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM request_stats`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("backfilled rows = %d, want 2", count)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = OpenUsageStore(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer store.Close()
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM request_stats`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("reopen duplicated rows: %d", count)
+	}
+}
+
+func TestQueryLogStats(t *testing.T) {
+	store, err := OpenUsageStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+
+	entries := []RequestLog{
+		{ID: "a", TS: "2026-12-07T10:00:00Z", Provider: "codex", Model: "m1", Status: 200, DurationMS: 100},
+		{ID: "b", TS: "2026-12-07T10:01:00Z", Provider: "codex", Model: "m1", Status: 500, DurationMS: 300},
+		{ID: "c", TS: "2026-12-06T10:00:00Z", Provider: "opencode", Model: "m2", Status: 404, DurationMS: 200},
+		{ID: "d", TS: "2026-12-07T10:02:00Z", Provider: "codex", Model: "m2", Status: 302, DurationMS: 400},
+	}
+	for _, e := range entries {
+		if err := store.RecordLog(e); err != nil {
+			t.Fatalf("RecordLog: %v", err)
+		}
+	}
+
+	all, err := store.QueryLogStats(LogStatsFilter{})
+	if err != nil {
+		t.Fatalf("QueryLogStats: %v", err)
+	}
+	if all.Requests != 4 || all.Successful != 1 || all.ClientErrors != 1 ||
+		all.ServerErrors != 1 || all.Other != 1 || all.SuccessRate != 25 ||
+		all.AvgDurationMS != 250 || all.P95DurationMS != 400 {
+		t.Fatalf("all stats = %+v", all)
+	}
+
+	codex, err := store.QueryLogStats(LogStatsFilter{Provider: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Durations 100, 300, 400 -> average 267; p95 index floor(3*0.95)=2 -> 400.
+	if codex.Requests != 3 || codex.Successful != 1 || codex.ClientErrors != 0 ||
+		codex.ServerErrors != 1 || codex.Other != 1 || codex.AvgDurationMS != 267 ||
+		codex.P95DurationMS != 400 {
+		t.Fatalf("codex stats = %+v", codex)
+	}
+
+	start := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	recent, err := store.QueryLogStats(LogStatsFilter{Start: &start})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recent.Requests != 3 || recent.ClientErrors != 0 {
+		t.Fatalf("recent stats = %+v", recent)
+	}
+
+	empty, err := store.QueryLogStats(LogStatsFilter{Provider: "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.Requests != 0 || empty.SuccessRate != 0 || empty.AvgDurationMS != 0 || empty.P95DurationMS != 0 {
+		t.Fatalf("empty stats = %+v", empty)
+	}
+}
+
+func TestLogStatsHandler(t *testing.T) {
+	s, _ := newLoggingServer(t, &chatStub{})
+	if err := s.usage.RecordLog(RequestLog{
+		ID: "a", TS: "2026-12-07T10:00:00Z", Provider: "codex", Status: 200, DurationMS: 120,
+	}); err != nil {
+		t.Fatalf("RecordLog: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/stats?provider=codex", nil))
+	if w.Code != 200 {
+		t.Fatalf("stats code %d body %s", w.Code, w.Body.String())
+	}
+	var got struct {
+		Object string   `json:"object"`
+		Data   LogStats `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Object != "logging.stats" || got.Data.Requests != 1 ||
+		got.Data.Successful != 1 || got.Data.SuccessRate != 100 ||
+		got.Data.AvgDurationMS != 120 || got.Data.P95DurationMS != 120 {
+		t.Fatalf("stats = %s", w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/stats?start=not-a-date", nil))
+	if w.Code != 400 {
+		t.Fatalf("invalid start code %d body %s", w.Code, w.Body.String())
+	}
+}
+
+func TestWriteOneKeepsLogAndStatsTogether(t *testing.T) {
+	store, err := OpenUsageStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+
+	// Bikin insert stat gagal supaya jalur tulis sinkron (queue penuh) harus
+	// rollback baris detail juga. Tanpa transaksi, request_logs tertinggal dan
+	// metrik diam-diam mengurangi satu request.
+	if _, err := store.db.Exec("DROP TABLE request_stats"); err != nil {
+		t.Fatalf("drop request_stats: %v", err)
+	}
+	entry := RequestLog{ID: "a", TS: "2026-12-07T10:00:00Z", Provider: "codex", Status: 200, DurationMS: 120}
+	if err := store.writeOne(ledgerOp{log: &entry}); err == nil {
+		t.Fatal("writeOne must fail when the stats insert fails")
+	}
+	var count int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM request_logs`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("request_logs rows after failed write = %d, want 0", count)
+	}
+}
+
+func TestQueryLogStatsTwoRequests(t *testing.T) {
+	store, err := OpenUsageStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+
+	for _, e := range []RequestLog{
+		{ID: "a", TS: "2026-12-07T10:00:00Z", Status: 200, DurationMS: 100},
+		{ID: "b", TS: "2026-12-07T10:01:00Z", Status: 200, DurationMS: 300},
+	} {
+		if err := store.RecordLog(e); err != nil {
+			t.Fatalf("RecordLog: %v", err)
+		}
+	}
+
+	// n=2: index floor(2*0.95)=1, tepat batas clamp; p95 = durasi terbesar.
+	stats, err := store.QueryLogStats(LogStatsFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Requests != 2 || stats.SuccessRate != 100 || stats.AvgDurationMS != 200 || stats.P95DurationMS != 300 {
+		t.Fatalf("stats = %+v", stats)
+	}
+}
+
+func TestQueryLogHistory(t *testing.T) {
+	store, err := OpenUsageStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+
+	entries := []RequestLog{
+		{ID: "a", TS: "2026-12-07T10:00:00Z", Endpoint: "chat", Provider: "codex", Model: "m1", User: "alice", Status: 200, DurationMS: 100, Response: "hello", Usage: backend.Usage{TotalTokens: 42}},
+		{ID: "b", TS: "2026-12-07T11:00:00Z", Provider: "codex", Model: "m1", Status: 500, DurationMS: 300},
+		{ID: "c", TS: "2026-12-06T10:00:00Z", Provider: "opencode", Model: "m2", Status: 404, DurationMS: 200},
+	}
+	for _, e := range entries {
+		if err := store.RecordLog(e); err != nil {
+			t.Fatalf("RecordLog: %v", err)
+		}
+	}
+
+	// Page 1 of 2 (newest first): total still counts every matching row.
+	page, total, providers, err := store.QueryLogHistory(LogHistoryFilter{}, "timestamp:desc", 2, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 3 || len(page) != 2 || page[0].ID != "b" || page[1].ID != "a" {
+		t.Fatalf("page = %+v total=%d", page, total)
+	}
+	if len(providers) != 2 || providers[0] != "codex" || providers[1] != "opencode" {
+		t.Fatalf("providers = %v", providers)
+	}
+	if !page[1].HasBody || page[1].TotalTokens != 42 || page[1].User != "alice" || page[1].ResponseBytes != 5 {
+		t.Fatalf("page[1] = %+v", page[1])
+	}
+
+	filtered, total, _, err := store.QueryLogHistory(LogHistoryFilter{Provider: "codex", Status: "5xx"}, "timestamp:desc", 25, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(filtered) != 1 || filtered[0].ID != "b" {
+		t.Fatalf("filtered = %+v total=%d", filtered, total)
+	}
+
+	matched, total, _, err := store.QueryLogHistory(LogHistoryFilter{Query: "alice"}, "timestamp:desc", 25, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(matched) != 1 || matched[0].ID != "a" {
+		t.Fatalf("query matched = %+v total=%d", matched, total)
+	}
+
+	// Once the body row is pruned from request_logs, the history row stays
+	// but reports no body.
+	if _, err := store.db.Exec("DELETE FROM request_logs WHERE id = 'a'"); err != nil {
+		t.Fatal(err)
+	}
+	matched, _, _, err = store.QueryLogHistory(LogHistoryFilter{Query: "alice"}, "timestamp:desc", 25, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matched) != 1 || matched[0].HasBody {
+		t.Fatalf("after prune matched = %+v", matched)
+	}
+}
+
+func TestQueryLogBuckets(t *testing.T) {
+	store, err := OpenUsageStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+
+	for _, e := range []RequestLog{
+		{ID: "a", TS: "2026-12-07T01:00:00Z", Status: 200, DurationMS: 100, Usage: backend.Usage{TotalTokens: 100}},
+		{ID: "b", TS: "2026-12-07T01:30:00Z", Status: 500, DurationMS: 300, Usage: backend.Usage{TotalTokens: 50}},
+		{ID: "c", TS: "2026-12-07T23:00:00Z", Status: 404, DurationMS: 200},
+	} {
+		if err := store.RecordLog(e); err != nil {
+			t.Fatalf("RecordLog: %v", err)
+		}
+	}
+
+	start := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
+	buckets, err := store.QueryLogBuckets(LogHistoryFilter{Start: &start, End: &end})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(buckets) != 24 {
+		t.Fatalf("buckets = %d, want 24", len(buckets))
+	}
+	if buckets[1].Total != 2 || buckets[1].Successful != 1 || buckets[1].ServerErrors != 1 || buckets[1].AvgDurationMS != 200 || buckets[1].TotalTokens != 150 {
+		t.Fatalf("buckets[1] = %+v", buckets[1])
+	}
+	if buckets[23].Total != 1 || buckets[23].ClientErrors != 1 {
+		t.Fatalf("buckets[23] = %+v", buckets[23])
+	}
+
+	// Without a window the span derives from the oldest/newest rows.
+	buckets, err = store.QueryLogBuckets(LogHistoryFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := 0
+	for _, b := range buckets {
+		sum += b.Total
+	}
+	if sum != 3 {
+		t.Fatalf("all-range bucket sum = %d, want 3 (%+v)", sum, buckets)
+	}
+}
+
+func TestLogHistoryAndBucketsHandlers(t *testing.T) {
+	s, _ := newLoggingServer(t, &chatStub{})
+	if err := s.usage.RecordLog(RequestLog{
+		ID: "a", TS: "2026-12-07T10:00:00Z", Provider: "codex", Status: 200, DurationMS: 120,
+		Usage: backend.Usage{TotalTokens: 7},
+	}); err != nil {
+		t.Fatalf("RecordLog: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/history?provider=codex", nil))
+	if w.Code != 200 {
+		t.Fatalf("history code %d body %s", w.Code, w.Body.String())
+	}
+	var got struct {
+		Object    string           `json:"object"`
+		Data      []map[string]any `json:"data"`
+		Total     int              `json:"total"`
+		Providers []string         `json:"providers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Object != "logging.history" || got.Total != 1 || len(got.Data) != 1 ||
+		len(got.Providers) != 1 || got.Providers[0] != "codex" {
+		t.Fatalf("history = %s", w.Body.String())
+	}
+	if got.Data[0]["has_body"] != true {
+		t.Fatalf("history row has_body = %v, want true", got.Data[0]["has_body"])
+	}
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/history?status=bogus", nil))
+	if w.Code != 400 {
+		t.Fatalf("invalid status code %d body %s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/buckets?range=all", nil))
+	if w.Code != 200 {
+		t.Fatalf("buckets code %d body %s", w.Code, w.Body.String())
+	}
+	var bucketsGot struct {
+		Object string      `json:"object"`
+		Data   []LogBucket `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &bucketsGot); err != nil {
+		t.Fatal(err)
+	}
+	if bucketsGot.Object != "logging.buckets" || len(bucketsGot.Data) == 0 {
+		t.Fatalf("buckets = %s", w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/buckets?range=bogus", nil))
+	if w.Code != 400 {
+		t.Fatalf("invalid range code %d body %s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleLogExpiredBody(t *testing.T) {
+	s, _ := newLoggingServer(t, &chatStub{})
+	if err := s.usage.RecordLog(RequestLog{
+		ID: "a", TS: "2026-12-07T10:00:00Z", Provider: "codex", Status: 200, DurationMS: 120,
+	}); err != nil {
+		t.Fatalf("RecordLog: %v", err)
+	}
+
+	// Detail resolves while the body row exists.
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/a", nil))
+	if w.Code != 200 {
+		t.Fatalf("detail code %d body %s", w.Code, w.Body.String())
+	}
+
+	// Simulate retention pruning the body row: history still knows the ID.
+	if _, err := s.usage.db.Exec("DELETE FROM request_logs WHERE id = 'a'"); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/a", nil))
+	if w.Code != http.StatusGone {
+		t.Fatalf("expired detail code %d body %s, want 410", w.Code, w.Body.String())
+	}
+
+	// A never-recorded ID is still a plain 404.
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/logging/nope", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unknown detail code %d body %s, want 404", w.Code, w.Body.String())
+	}
+}
+
+func TestBackfillStatsMetadata(t *testing.T) {
+	store, err := OpenUsageStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	defer store.Close()
+
+	// "a" has a unique tuple; "b"/"c" are identical duplicates.
+	for _, e := range []RequestLog{
+		{ID: "a", TS: "2026-12-07T10:00:00Z", Provider: "codex", Model: "m1", User: "alice", Status: 200, DurationMS: 100, Usage: backend.Usage{TotalTokens: 42}},
+		{ID: "b", TS: "2026-12-07T11:00:00Z", Provider: "codex", Model: "m1", Status: 200, DurationMS: 100},
+		{ID: "c", TS: "2026-12-07T11:00:00Z", Provider: "codex", Model: "m1", Status: 200, DurationMS: 100},
+	} {
+		if err := store.RecordLog(e); err != nil {
+			t.Fatalf("RecordLog: %v", err)
+		}
+	}
+	if err := store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate rows recorded before the metadata columns existed.
+	if _, err := store.db.Exec("UPDATE request_stats SET id = '', endpoint = '', account = '', user = '', stream = 0, prompt_tokens = 0, completion_tokens = 0, thinking_tokens = 0, cached_tokens = 0, total_tokens = 0, request_bytes = 0, response_bytes = 0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := backfillStatsMetadata(store.db); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, _, _, err := store.QueryLogHistory(LogHistoryFilter{Query: "alice"}, "timestamp:desc", 25, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ID != "a" || !rows[0].HasBody || rows[0].TotalTokens != 42 {
+		t.Fatalf("backfilled row = %+v", rows)
+	}
+
+	// Ambiguous duplicates are left untouched instead of guessing a body.
+	var assigned int
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM request_stats WHERE ts = '2026-12-07T11:00:00Z' AND id <> ''").Scan(&assigned); err != nil {
+		t.Fatal(err)
+	}
+	if assigned != 0 {
+		t.Fatalf("ambiguous rows assigned = %d, want 0", assigned)
 	}
 }

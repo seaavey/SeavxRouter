@@ -6,6 +6,7 @@ import (
 	"crypto/cipher"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1196,6 +1197,52 @@ func TestQoderChatBusyBackoff(t *testing.T) {
 	defer mock.mu.Unlock()
 	if mock.chatCalls != 2 {
 		t.Fatalf("expected 2 chat attempts, got %d", mock.chatCalls)
+	}
+}
+
+type qoderRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f qoderRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestQoderChatRetriesTransientTransportError(t *testing.T) {
+	mock := &qoderMock{
+		statusTier: "personal_standard",
+		catalog:    qoderMockCatalog(),
+		chatFn: func(_ int, w http.ResponseWriter) {
+			qoderChatText(w, t, "recovered")
+			qoderChatDone(t, w)
+		},
+	}
+	a := &auth.Auth{Provider: "qoder", AccessToken: "pt-good", Region: "cn"}
+	e := qoderTestEngine(t, mock, a)
+
+	calls := 0
+	e.HTTP = &http.Client{Transport: qoderRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			// Same shape as the real failure: http.Client wraps this in a
+			// *url.Error prefixed with the request method and URL.
+			return nil, errors.New("remote error: tls: bad record MAC")
+		}
+		return http.DefaultTransport.RoundTrip(req)
+	})}
+
+	plan := &qoderChatPlan{
+		modelKey:  "qm",
+		sessionID: "sess",
+		messages:  []qoderMessage{qoderStructuredMessage("user", "hi")},
+		prompt:    "hi",
+		params:    map[string]any{},
+	}
+	res, _, err := e.chatOnce(context.Background(), e.accountFor(a), plan, nil)
+	if err != nil {
+		t.Fatalf("chatOnce should retry a transient TLS failure: %v", err)
+	}
+	if res.Content != "recovered" {
+		t.Fatalf("content = %q", res.Content)
+	}
+	if calls < 2 {
+		t.Fatalf("expected a retry on a fresh connection, saw %d transport calls", calls)
 	}
 }
 

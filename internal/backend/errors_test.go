@@ -106,6 +106,59 @@ func TestUnknown422IsClientErrorAndNotFailover(t *testing.T) {
 	}
 }
 
+func TestUnsupportedCapabilityFallsOverOnlyInCombo(t *testing.T) {
+	cases := []string{
+		"400 Bad Request: messages[3].role must be one of system, user, assistant (tool calling is not supported)",
+		"400 Bad Request: messages[1].content must be a string (multimodal content not supported)",
+	}
+	for _, msg := range cases {
+		err := &HTTPError{Status: http.StatusBadRequest, Message: msg}
+		if got := ClassifyError(err); got != ErrorClassUnsupportedCapability {
+			t.Errorf("ClassifyError(%q) = %q, want %q", msg, got, ErrorClassUnsupportedCapability)
+		}
+		if !IsFailoverError(err) {
+			t.Errorf("IsFailoverError(%q) = false, want true", msg)
+		}
+		if IsRetryableError(err) || IsQuotaError(err) {
+			t.Errorf("retryable=%v quota=%v for %q, want neither", IsRetryableError(err), IsQuotaError(err), msg)
+		}
+	}
+	plain := &HTTPError{Status: http.StatusBadRequest, Message: "400 Bad Request: messages[2].content must not be empty"}
+	if got := ClassifyError(plain); got != ErrorClassClient {
+		t.Fatalf("plain 400 ClassifyError = %q, want %q", got, ErrorClassClient)
+	}
+	if IsFailoverError(plain) {
+		t.Fatal("plain 400 must not fail over")
+	}
+}
+
+func Test409ConflictIsFailoverButNotQuota(t *testing.T) {
+	err := &HTTPError{Status: http.StatusConflict, Message: "409 Conflict: This trial requires an eligible model and text-only content. Check the model and request content."}
+	if got := ClassifyError(err); got != ErrorClassProviderAccess {
+		t.Fatalf("ClassifyError = %q, want %q", got, ErrorClassProviderAccess)
+	}
+	if !IsFailoverError(err) || IsQuotaError(err) {
+		t.Fatalf("failover=%v quota=%v, want failover without quota", IsFailoverError(err), IsQuotaError(err))
+	}
+	ctxErr := &HTTPError{Status: http.StatusConflict, Message: "409 Conflict: maximum context length exceeded"}
+	if got := ClassifyError(ctxErr); got != ErrorClassContextLimit {
+		t.Fatalf("context 409 ClassifyError = %q, want %q", got, ErrorClassContextLimit)
+	}
+}
+
+func Test413RequestTooLargeFallsOver(t *testing.T) {
+	err := &HTTPError{Status: http.StatusRequestEntityTooLarge, Message: "413 Request Entity Too Large: Request body too large"}
+	if got := ClassifyError(err); got != ErrorClassContextLimit {
+		t.Fatalf("ClassifyError = %q, want %q", got, ErrorClassContextLimit)
+	}
+	if !IsFailoverError(err) || IsQuotaError(err) {
+		t.Fatalf("failover=%v quota=%v, want failover without quota", IsFailoverError(err), IsQuotaError(err))
+	}
+	if got := ClassifyError(errors.New("413 Request Entity Too Large: Request body too large")); got != ErrorClassContextLimit {
+		t.Fatalf("plain 413 classification = %q, want %q", got, ErrorClassContextLimit)
+	}
+}
+
 func TestClassifyQuotaAndTemporaryStatuses(t *testing.T) {
 	cases := []struct {
 		name string
@@ -128,6 +181,33 @@ func TestClassifyQuotaAndTemporaryStatuses(t *testing.T) {
 	}
 }
 
+func TestStreamErrorDefaultsToFailover(t *testing.T) {
+	err := &StreamError{Provider: "ccode", Message: "The model provider returned an error during generation. Please retry."}
+	if got := ClassifyError(err); got != ErrorClassTemporary {
+		t.Fatalf("ClassifyError = %q, want %q", got, ErrorClassTemporary)
+	}
+	if !IsFailoverError(err) || !IsRetryableError(err) || IsQuotaError(err) {
+		t.Fatalf("failover=%v retryable=%v quota=%v", IsFailoverError(err), IsRetryableError(err), IsQuotaError(err))
+	}
+	if want := "ccode: The model provider returned an error during generation. Please retry."; err.Error() != want {
+		t.Fatalf("Error() = %q, want %q", err.Error(), want)
+	}
+	cases := []struct {
+		msg  string
+		want ErrorClass
+	}{
+		{"maximum context length exceeded", ErrorClassContextLimit},
+		{"quota exhausted", ErrorClassCapacityExhausted},
+		{"429 rate limit exceeded", ErrorClassRateLimited},
+		{"invalid api key", ErrorClassProviderAuth},
+	}
+	for _, tc := range cases {
+		if got := ClassifyError(&StreamError{Message: tc.msg}); got != tc.want {
+			t.Errorf("ClassifyError(%q) = %q, want %q", tc.msg, got, tc.want)
+		}
+	}
+}
+
 func TestIsRetryableError(t *testing.T) {
 	retryable := []string{
 		"503 Service Unavailable",
@@ -138,6 +218,8 @@ func TestIsRetryableError(t *testing.T) {
 		"401 Unauthorized",
 		"unexpected EOF",
 		"read: connection reset by peer",
+		`Post "https://api2.qoder.sh/algo/api/v2/service/pro/sse/agent_chat_generation?FetchKeys=llm_model_result": remote error: tls: bad record MAC`,
+		"http2: server sent GOAWAY and closed the connection",
 		"qoder HTTP 403: Billing daily count exceeded",
 		`qoder HTTP 403: {"pricingUrl":"https://qoder.com/pricing?client=qoder"}`,
 	}

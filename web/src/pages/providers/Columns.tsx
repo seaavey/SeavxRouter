@@ -1,0 +1,181 @@
+import { useMemo, useRef } from "react";
+import { Link } from "@tanstack/react-router";
+import { createColumnHelper } from "@tanstack/react-table";
+import { Blocks, ChevronDown, ChevronRight } from "lucide-react";
+import ProviderAvatar from "@/components/ProviderAvatar";
+import { Badge, StatusDot, fmtNum } from "@/components/ui";
+import {
+  AUTH_LABEL,
+  HEALTH_LABEL,
+  HEALTH_TONE,
+  formatProviderName,
+  type ProviderHealth,
+  type ProviderRow,
+} from "@/lib/providers";
+
+const columnHelper = createColumnHelper<ProviderRow>();
+
+// Di layar sempit hanya Provider dan Status yang ditampilkan; kolom detail
+// disembunyikan lewat CSS agar tabel muat tanpa scroll horizontal. Nilainya
+// tetap tersedia di panel baris yang bisa dibuka dan di halaman detail.
+export const COLUMN_HIDDEN: Record<string, string> = {
+  type: "hidden md:table-cell",
+  models: "hidden lg:table-cell",
+  accounts: "hidden lg:table-cell",
+};
+// Header memakai display tabel yang sama dengan sel, jadi kelasnya identik.
+export const HEADER_HIDDEN = COLUMN_HIDDEN;
+export const CELL_HIDDEN = COLUMN_HIDDEN;
+
+function AuthBadge({ auth }: { auth: ProviderRow["authType"] }) {
+  if (auth === "unknown") return <span className="text-faint">—</span>;
+  return (
+    <Badge tone={auth === "oauth" ? "accent" : "neutral"}>
+      {AUTH_LABEL[auth]}
+    </Badge>
+  );
+}
+
+function HealthBadge({ health }: { health: ProviderHealth }) {
+  return (
+    <Badge tone={HEALTH_TONE[health]}>
+      <StatusDot tone={HEALTH_TONE[health]} />
+      {HEALTH_LABEL[health]}
+    </Badge>
+  );
+}
+
+/** Kolom tabel Providers; `expanded` menentukan ikon buka/tutup per baris. */
+export function useProviderColumns({
+  expanded,
+  onToggleExpanded,
+}: {
+  expanded: Set<string>;
+  onToggleExpanded: (name: string) => void;
+}) {
+  // Column definitions must stay stable: TanStack's flexRender uses the
+  // cell function as a component type, so recreating it on every toggle
+  // would remount the cell and kill the chevron transition. Read the
+  // latest expanded set through a ref instead of a memo dependency.
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  return useMemo(
+    () => [
+      columnHelper.accessor("name", {
+        header: "Provider",
+        cell: (info) => {
+          const row = info.row.original;
+          return (
+            <div className="flex items-center gap-2.5">
+              <ProviderAvatar name={row.name} baseUrl={row.baseUrl} size="sm" />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate text-[13px] font-medium text-ink">
+                    {formatProviderName(row.name)}
+                  </span>
+                  {row.type === "custom" && (
+                    <Blocks
+                      size={11}
+                      aria-hidden="true"
+                      className="shrink-0 text-faint"
+                    />
+                  )}
+                </span>
+              </span>
+            </div>
+          );
+        },
+      }),
+      columnHelper.accessor("authType", {
+        header: "Auth",
+        enableSorting: false,
+        cell: (info) => <AuthBadge auth={info.getValue()} />,
+      }),
+      columnHelper.accessor((r) => r.models ?? -1, {
+        id: "models",
+        header: "Models",
+        enableSorting: false,
+        cell: (info) => {
+          const row = info.row.original;
+          if (row.modelsError) {
+            return (
+              <span className="text-[12px] text-danger" title={row.modelsError}>
+                Gagal dimuat
+              </span>
+            );
+          }
+          return (
+            <span className="font-mono text-[12px] tabular-nums text-ink">
+              {row.models === undefined ? "—" : fmtNum(row.models)}
+            </span>
+          );
+        },
+      }),
+      columnHelper.accessor((r) => r.accountCount, {
+        id: "accounts",
+        header: "Accounts",
+        enableSorting: false,
+        cell: (info) => {
+          const row = info.row.original;
+          return (
+            <span className="inline-flex items-center gap-1.5 text-[12px]">
+              <span className="font-mono tabular-nums text-ink">
+                {row.accountCount}
+              </span>
+              {row.limitedCount > 0 && (
+                <span className="text-warning">
+                  {row.limitedCount} limited
+                </span>
+              )}
+            </span>
+          );
+        },
+      }),
+      columnHelper.accessor("health", {
+        header: "Status",
+        cell: (info) => <HealthBadge health={info.getValue()} />,
+      }),
+      columnHelper.display({
+        id: "actions",
+        header: () => <span className="sr-only">Aksi</span>,
+        cell: (info) => {
+          const row = info.row.original;
+          const isOpen = expandedRef.current.has(row.name);
+          return (
+            <div className="flex items-center justify-end gap-1">
+              <button
+                onClick={() => onToggleExpanded(row.name)}
+                aria-expanded={isOpen}
+                aria-label={
+                  isOpen
+                    ? `Tutup detail ${row.name}`
+                    : `Buka detail ${row.name}`
+                }
+                className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+              >
+                <ChevronDown
+                  size={14}
+                  aria-hidden="true"
+                  className="transition-transform duration-250 ease-out"
+                  style={{
+                    transform: isOpen ? "rotate(180deg)" : "rotate(0deg)",
+                  }}
+                />
+              </button>
+              <Link
+                to="/providers/$name"
+                params={{ name: row.name }}
+                className="inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 text-[12px] font-medium text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+              >
+                Detail
+                <ChevronRight size={13} aria-hidden="true" />
+              </Link>
+            </div>
+          );
+        },
+      }),
+    ],
+    [onToggleExpanded],
+  );
+}
+

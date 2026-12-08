@@ -1,0 +1,173 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * SeavxRouter admin design system.
+ * Netral, rapat, dan tenang: abu netral untuk permukaan, biru tunggal untuk
+ * aksi. Semua komponen memakai token ini (lihat components/ui/).
+ */
+@theme {
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", monospace;
+
+  --color-bg: #fafafa;
+  --color-surface: #ffffff;
+  --color-surface-2: #f5f5f5;
+  --color-border: #e5e5e5;
+  --color-border-strong: #d4d4d4;
+  --color-ink: #171717;
+  --color-muted: #737373;
+  --color-faint: #a3a3a3;
+  --color-accent: #2563eb;
+  --color-accent-hover: #1d4ed8;
+  --color-accent-soft: #eff6ff;
+  --color-success: #15803d;
+  --color-success-soft: #f0fdf4;
+  --color-warning: #b45309;
+  --color-warning-soft: #fffbeb;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fef2f2;
+
+  /* Animasi masuk dialog (overlay/modal/drawer) dan dock aksi massal.
+   * Dipakai sebagai utility animate-*; dimatikan per komponen lewat
+   * motion-reduce:animate-none. Hanya transform/opacity. */
+  --animate-overlay-in: overlay-in 160ms ease-out;
+  --animate-modal-in: modal-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-drawer-in: drawer-in 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-dock-in: dock-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-dock-out: dock-out 160ms ease-in forwards;
+  /* Bucket chart Logs yang baru masuk tumbuh dari baseline. */
+  --animate-chart-bar-in: chart-bar-in 450ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  @keyframes overlay-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes modal-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96) translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
+  @keyframes drawer-in {
+    from {
+      opacity: 0;
+      transform: translateY(100%);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @keyframes dock-in {
+    from {
+      opacity: 0;
+      transform: translateY(12px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  @keyframes dock-out {
+    from {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(8px) scale(0.97);
+    }
+  }
+  @keyframes chart-bar-in {
+    from {
+      opacity: 0;
+      transform: scaleY(0);
+    }
+    to {
+      opacity: 1;
+      transform: scaleY(1);
+    }
+  }
+}
+
+/* Geometri rect chart Logs bertransisi saat data baru masuk, supaya bar
+ * bergerak halus ke ukuran terbarunya alih-alih melompat. */
+.log-chart-rect {
+  transition:
+    height 600ms cubic-bezier(0.22, 1, 0.36, 1),
+    y 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .log-chart-rect {
+    transition: none;
+  }
+}
+
+.dark {
+  --color-bg: #0a0a0a;
+  --color-surface: #111111;
+  --color-surface-2: #1a1a1a;
+  --color-border: #262626;
+  --color-border-strong: #333333;
+  --color-ink: #fafafa;
+  --color-muted: #a3a3a3;
+  --color-faint: #737373;
+  --color-accent: #60a5fa;
+  --color-accent-hover: #93c5fd;
+  --color-accent-soft: #14243d;
+  --color-success: #4ade80;
+  --color-success-soft: #0f2a1a;
+  --color-warning: #fbbf24;
+  --color-warning-soft: #2c2110;
+  --color-danger: #f87171;
+  --color-danger-soft: #2d1414;
+}
+
+html {
+  font-size: 15px;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--color-accent-soft);
+}
+
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 8px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--color-border-strong);
+}
+
+:focus-visible {
+  outline: none;
+}

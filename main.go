@@ -36,6 +36,7 @@ import (
 	"seavxrouter/internal/providers/qoder"
 	"seavxrouter/internal/providers/upstream"
 	"seavxrouter/internal/providers/verboo"
+	"seavxrouter/internal/version"
 )
 
 func compressionEnabled(v string) bool {
@@ -171,6 +172,7 @@ func main() {
 		os.Exit(runServiceCmd(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	fs := flag.NewFlagSet("seavxrouter", flag.ExitOnError)
+	showVersion := fs.Bool("version", false, "print version and exit")
 	listen := fs.String("listen", "127.0.0.1:20128", "listen address")
 	authFile := fs.String("auth-file", auth.DefaultPath(), "credentials file")
 	combosFile := fs.String("combos", "", "JSONC file with model combos (empty = combos.jsonc next to the credentials file)")
@@ -189,6 +191,10 @@ func main() {
 	fs.Parse(args)
 	if checkMode {
 		checkProviders = append(checkProviders, fs.Args()...)
+	}
+	if *showVersion {
+		fmt.Println("seavxrouter " + version.String())
+		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -271,7 +277,10 @@ func main() {
 	if combosPath == "" {
 		combosPath = defaultCombosPath(*authFile)
 	}
-	multi := &multi.MultiBackend{Combos: multi.NewCombos(combosPath)}
+	multi := &multi.MultiBackend{
+		Combos:       multi.NewCombos(combosPath),
+		CustomModels: multi.NewCustomModels(filepath.Join(filepath.Dir(*authFile), "custom-models.txt")),
+	}
 	var warmup []func()
 	if len(accounts.antigravity) > 0 {
 		engine, err := antigravity.NewEngine(store, *apiBase, accounts.antigravity)
@@ -463,7 +472,21 @@ func main() {
 
 	compressor := compress.New(compress.Options{Enabled: compressionEnabled(*compressFlag), MinBytes: *compressMinBytes})
 	slog.Info("compression", "enabled", compressor.Enabled(), "min_bytes", *compressMinBytes)
-	serverOpts := []httpapi.ServerOption{httpapi.WithCompression(compressor)}
+	serverOpts := []httpapi.ServerOption{
+		httpapi.WithCompression(compressor),
+		httpapi.WithListenAddr(*listen),
+		httpapi.WithCombos(multi.Combos),
+		httpapi.WithAuthStore(auth.AuthStore{Path: *authFile}),
+		httpapi.WithDefaultModel(*defaultModel),
+		httpapi.WithAuthFile(*authFile),
+		httpapi.WithPricingFile(*pricingFile),
+	}
+	if usageStore != nil {
+		serverOpts = append(serverOpts, httpapi.WithUsageDBPath(*usageDB))
+	}
+	if keyStore != nil {
+		serverOpts = append(serverOpts, httpapi.WithKeysDBPath(*keysDB))
+	}
 	if keyStore != nil {
 		serverOpts = append(serverOpts, httpapi.WithKeys(keyStore))
 	}
@@ -486,7 +509,7 @@ func main() {
 	defer clearServerState(servedAt)
 
 	go func() {
-		slog.Info("seavxrouter listening", "addr", *listen, "auth", *apiKey != "")
+		slog.Info("seavxrouter listening", "addr", *listen, "auth", *apiKey != "", "version", version.String())
 		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("server failed", "err", err)
 			stop()
