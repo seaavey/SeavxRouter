@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 import type { AdminStatus, LogStats, ProviderQuota } from "@/lib/apiTypes";
-import { fmtNum, fmtPercent } from "@/components/ui";
+import { Badge, fmtNum, fmtPercent } from "@/components/ui";
 import cn from "@/lib/cn";
 
 export type HealthAlertTone = "danger" | "warning";
@@ -133,12 +134,44 @@ export function deriveHealthAlerts(input: {
   return alerts;
 }
 
-const TONE_CLASS: Record<HealthAlertTone, string> = {
-  danger: "border-danger/30 bg-danger-soft text-danger",
-  warning: "border-warning/30 bg-warning-soft text-warning",
-};
+/** Rows shown before the rest are tucked behind the expand toggle. */
+const VISIBLE_LIMIT = 3;
 
-/** Alert strip rendered above the dashboard grids; renders nothing when healthy. */
+/**
+ * Short right-hand chip for a row. Danger always reads "Kritis"; warnings
+ * surface the one number that matters (days left / quota left) when the
+ * alert carries it.
+ */
+function alertBadge(alert: HealthAlert): string | null {
+  if (alert.tone === "danger") return "Kritis";
+  if (alert.id.startsWith("expiring-")) {
+    const days = /dalam (\d+) hari/.exec(alert.title)?.[1];
+    return days ? `${days} hari` : null;
+  }
+  if (alert.id.startsWith("quota-")) {
+    const remaining = /^Sisa ([^,.]+)/.exec(alert.detail)?.[1];
+    return remaining ? `Sisa ${remaining}` : null;
+  }
+  return null;
+}
+
+/**
+ * Whether the row keeps its detail line. Danger details carry an action
+ * (re-login command, -api-key), and non-token warnings carry unique
+ * context; the generic expiring-token detail repeats on every row, so
+ * those rows stay single-line.
+ */
+function showsDetail(alert: HealthAlert): boolean {
+  return alert.tone === "danger" || !alert.id.startsWith("expiring-");
+}
+
+/**
+ * Grouped alert panel rendered above the dashboard grids; renders nothing
+ * when healthy. One neutral panel instead of a stack of tinted cards:
+ * danger sorts first, rows are single compact links, and only the first
+ * VISIBLE_LIMIT show up front so the panel never pushes the stats below
+ * the fold no matter how many alerts fire.
+ */
 export function HealthAlerts({
   quota,
   status,
@@ -148,38 +181,121 @@ export function HealthAlerts({
   status?: AdminStatus;
   stats?: LogStats;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const alerts = deriveHealthAlerts({ quota, status, stats });
   if (alerts.length === 0) return null;
+
+  const sorted = [...alerts].sort(
+    (a, b) => Number(b.tone === "danger") - Number(a.tone === "danger"),
+  );
+  const dangerCount = alerts.filter((a) => a.tone === "danger").length;
+  const warningCount = alerts.length - dangerCount;
+  const summary = [
+    dangerCount > 0 ? `${dangerCount} kritis` : null,
+    warningCount > 0 ? `${warningCount} peringatan` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const visible = expanded ? sorted : sorted.slice(0, VISIBLE_LIMIT);
+  const hiddenCount = alerts.length - visible.length;
+
   return (
-    <section aria-label="Peringatan kesehatan server" className="space-y-2">
-      {alerts.map((alert) => {
-        const body = (
-          <>
-            <AlertTriangle size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
-            <span className="min-w-0">
-              <span className="block text-[13px] font-medium">{alert.title}</span>
-              <span className="block text-[12px] break-words opacity-80">{alert.detail}</span>
-            </span>
-          </>
-        );
-        const className = cn(
-          "flex gap-2 rounded-lg border px-3 py-2.5",
-          TONE_CLASS[alert.tone],
-        );
-        return alert.to ? (
-          <Link
-            key={alert.id}
-            to={alert.to}
-            className={cn(className, "focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none")}
-          >
-            {body}
-          </Link>
-        ) : (
-          <div key={alert.id} className={className}>
-            {body}
-          </div>
-        );
-      })}
+    <section
+      aria-label="Peringatan kesehatan server"
+      className="overflow-hidden rounded-xl border border-border bg-surface"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+        <h2 className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+          <AlertTriangle
+            size={15}
+            aria-hidden="true"
+            className={dangerCount > 0 ? "text-danger" : "text-warning"}
+          />
+          Perlu perhatian
+        </h2>
+        <p className="text-[12px] text-muted">{summary}</p>
+      </header>
+      <ul className="divide-y divide-border">
+        {visible.map((alert) => {
+          const badge = alertBadge(alert);
+          const body = (
+            <>
+              <AlertTriangle
+                size={14}
+                aria-hidden="true"
+                className={cn(
+                  "shrink-0",
+                  alert.tone === "danger" ? "text-danger" : "text-warning",
+                )}
+              />
+              <span className="min-w-0 flex-1">
+                <span
+                  title={alert.title}
+                  className="block truncate text-[13px] font-medium text-ink"
+                >
+                  {alert.title}
+                </span>
+                {showsDetail(alert) && (
+                  <span
+                    title={alert.detail}
+                    className="block text-[12px] break-words text-muted"
+                  >
+                    {alert.detail}
+                  </span>
+                )}
+              </span>
+              {badge && (
+                <span className="shrink-0">
+                  <Badge tone={alert.tone}>{badge}</Badge>
+                </span>
+              )}
+              {alert.to && (
+                <ChevronRight
+                  size={14}
+                  aria-hidden="true"
+                  className="shrink-0 text-faint"
+                />
+              )}
+            </>
+          );
+          const className =
+            "flex items-center gap-2.5 px-4 py-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset focus-visible:outline-none";
+          return (
+            <li key={alert.id}>
+              {alert.to ? (
+                <Link
+                  to={alert.to}
+                  className={cn(className, "transition-colors hover:bg-surface-2/50")}
+                >
+                  {body}
+                </Link>
+              ) : (
+                <div className={className}>{body}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {alerts.length > VISIBLE_LIMIT && (
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          aria-expanded={expanded}
+          className="flex w-full items-center justify-center gap-1.5 border-t border-border px-4 py-2 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2/50 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset focus-visible:outline-none"
+        >
+          {expanded
+            ? "Tampilkan lebih sedikit"
+            : `Tampilkan ${hiddenCount} lainnya`}
+          <ChevronDown
+            size={13}
+            aria-hidden="true"
+            className={cn(
+              "transition-transform duration-200",
+              expanded && "rotate-180",
+            )}
+          />
+        </button>
+      )}
     </section>
   );
 }
