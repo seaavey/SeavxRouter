@@ -64,9 +64,9 @@ func (e sseLog) summary() httpapi.LogSummary {
 				CacheReadTokens: e.Usage.CachedTokens,
 				TotalTokens:     e.Usage.TotalTokens,
 			},
+			RequestBytes:  e.RequestBytes,
+			ResponseBytes: e.ResponseBytes,
 		},
-		RequestBytes:  e.RequestBytes,
-		ResponseBytes: e.ResponseBytes,
 	}
 }
 

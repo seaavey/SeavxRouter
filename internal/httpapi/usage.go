@@ -49,6 +49,8 @@ type UsageEntry struct {
 	CachedTokens     int
 	TotalTokens      int
 	CostUSD          float64
+	APIKeyID         int64
+	RequestID        string
 }
 
 // UsageTotals aggregates usage rows.
@@ -106,6 +108,17 @@ type UsageFilter struct {
 // read-your-writes semantics.
 type UsageStore struct {
 	db *sql.DB
+	// read is the pooled handle for queries; it equals db for the legacy
+	// single-file store and is the read handle of seavx.db otherwise.
+	read *sql.DB
+	// unified marks a store over seavx.db: request metadata lives in the
+	// requests table and nothing is pruned.
+	unified bool
+	// owned reports whether Close closes db. Handles shared through DB are
+	// closed by DB.Close instead.
+	owned bool
+	// readOnly stores have no writer goroutine and skip the WAL checkpoint.
+	readOnly bool
 
 	ops       chan ledgerOp
 	done      chan struct{}
@@ -284,25 +297,55 @@ func OpenUsageStore(path string) (*UsageStore, error) {
 		return nil, fmt.Errorf("creating compression index: %w", err)
 	}
 	store := &UsageStore{
-		db:   db,
-		ops:  make(chan ledgerOp, ledgerQueueDepth),
-		done: make(chan struct{}),
+		db:    db,
+		read:  db,
+		owned: true,
+		ops:   make(chan ledgerOp, ledgerQueueDepth),
+		done:  make(chan struct{}),
 	}
 	go store.writer()
 	return store, nil
 }
 
-// Close stops accepting writes, drains the queue, then truncates the WAL back
-// into the main database so the -wal file does not linger after shutdown.
+// OpenUnifiedUsageStore returns a usage store over the shared seavx.db. The
+// caller keeps ownership of db: Close drains the writer but leaves both
+// handles open for DB.Close.
+func OpenUnifiedUsageStore(db *DB) *UsageStore {
+	store := &UsageStore{
+		db:      db.Write(),
+		read:    db.Read(),
+		unified: true,
+		ops:     make(chan ledgerOp, ledgerQueueDepth),
+		done:    make(chan struct{}),
+	}
+	go store.writer()
+	return store
+}
+
+// Unified reports whether the store writes the unified seavx.db schema.
+func (s *UsageStore) Unified() bool { return s.unified }
+
+// Close stops accepting writes and drains the queue. An owned handle then
+// truncates the WAL back into the main database (unless read-only) and closes
+// it; handles shared through DB are left to DB.Close.
 func (s *UsageStore) Close() error {
 	s.closeOnce.Do(func() {
 		s.lifeMu.Lock()
 		s.closed = true
-		close(s.ops)
+		if s.ops != nil {
+			close(s.ops)
+		}
 		s.lifeMu.Unlock()
-		<-s.done
-		var busy, log, checkpointed int
-		_ = s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed)
+		if s.done != nil {
+			<-s.done
+		}
+		if !s.owned {
+			return
+		}
+		if !s.readOnly {
+			var busy, log, checkpointed int
+			_ = s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed)
+		}
 		s.closeErr = s.db.Close()
 	})
 	return s.closeErr
@@ -396,6 +439,9 @@ func (s *UsageStore) enqueue(op ledgerOp) error {
 
 // writer commits queued writes in batches, flushing on size, timer, or a Flush
 // barrier. It exits after the queue is closed and drained.
+//
+// Flush and SpendSince must never be called from inside a transaction on the
+// same handle: the single write connection would wait on itself.
 func (s *UsageStore) writer() {
 	defer close(s.done)
 	batch := make([]ledgerOp, 0, ledgerBatchMax)
@@ -467,9 +513,9 @@ func (s *UsageStore) commitBatch(batch []ledgerOp, lastPrune *time.Time) error {
 		op := &batch[i]
 		switch {
 		case op.usage != nil:
-			err = insertUsage(tx, op.usage)
+			err = s.insertUsage(tx, op.usage)
 		case op.log != nil:
-			err = insertRequestLog(tx, op.log)
+			err = s.insertLog(tx, op.log)
 			logs++
 		case op.compression != nil:
 			err = insertCompression(tx, op.compression)
@@ -479,7 +525,9 @@ func (s *UsageStore) commitBatch(batch []ledgerOp, lastPrune *time.Time) error {
 			return err
 		}
 	}
-	if logs > 0 && time.Since(*lastPrune) >= ledgerPruneEvery {
+	// Unified mode keeps every request row, so the legacy retention prune
+	// never runs there.
+	if logs > 0 && !s.unified && time.Since(*lastPrune) >= ledgerPruneEvery {
 		if _, err := tx.Exec(pruneRequestLogsSQL, logRetention); err != nil {
 			slog.Warn("request log prune failed", "err", err)
 		}
@@ -494,13 +542,13 @@ func (s *UsageStore) commitBatch(batch []ledgerOp, lastPrune *time.Time) error {
 func (s *UsageStore) writeOne(op ledgerOp) error {
 	switch {
 	case op.usage != nil:
-		return insertUsage(s.db, op.usage)
+		return s.insertUsage(s.db, op.usage)
 	case op.log != nil:
 		tx, err := s.db.Begin()
 		if err != nil {
 			return err
 		}
-		if err := insertRequestLog(tx, op.log); err != nil {
+		if err := s.insertLog(tx, op.log); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -515,7 +563,38 @@ const insertUsageSQL = `INSERT INTO usage (ts, provider, model, endpoint, user,
 	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens, cost_usd)
  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-func insertUsage(db execer, e *UsageEntry) error {
+// insertUnifiedUsageSQL targets the seavx.db usage table, which links each
+// row to the tenant key and the request that produced it.
+const insertUnifiedUsageSQL = `INSERT INTO usage (ts, provider, model, endpoint, user,
+	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens, cost_usd, api_key_id, request_id)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+// nullableID maps the zero key ID to SQL NULL so the foreign key stays unset
+// instead of pointing at a row that does not exist.
+func nullableID(id int64) any {
+	if id == 0 {
+		return nil
+	}
+	return id
+}
+
+// nullableText maps an empty string to SQL NULL for optional link columns.
+func nullableText(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
+func (s *UsageStore) insertUsage(db execer, e *UsageEntry) error {
+	if s.unified {
+		_, err := db.Exec(insertUnifiedUsageSQL,
+			e.TS, e.Provider, e.Model, e.Endpoint, e.User,
+			e.PromptTokens, e.CompletionTokens, e.ThinkingTokens, e.CachedTokens, e.TotalTokens, e.CostUSD,
+			nullableID(e.APIKeyID), nullableText(e.RequestID),
+		)
+		return err
+	}
 	_, err := db.Exec(insertUsageSQL,
 		e.TS, e.Provider, e.Model, e.Endpoint, e.User,
 		e.PromptTokens, e.CompletionTokens, e.ThinkingTokens, e.CachedTokens, e.TotalTokens, e.CostUSD,
@@ -595,7 +674,7 @@ func (s *UsageStore) Query(f UsageFilter) (UsageTotals, []UsageGroup, error) {
 	where, args := usageWhere(f)
 
 	var totals UsageTotals
-	row := s.db.QueryRow("SELECT "+usageSumColumns+" FROM usage"+where, args...)
+	row := s.read.QueryRow("SELECT "+usageSumColumns+" FROM usage"+where, args...)
 	if err := scanUsageTotals(row, &totals); err != nil {
 		return UsageTotals{}, nil, fmt.Errorf("summing usage: %w", err)
 	}
@@ -604,7 +683,7 @@ func (s *UsageStore) Query(f UsageFilter) (UsageTotals, []UsageGroup, error) {
 	if !ok {
 		return UsageTotals{}, nil, fmt.Errorf("invalid group_by %q", f.GroupBy)
 	}
-	rows, err := s.db.Query(
+	rows, err := s.read.Query(
 		"SELECT "+expr+" AS key, "+usageSumColumns+" FROM usage"+where+" GROUP BY key ORDER BY key",
 		args...,
 	)
@@ -655,7 +734,7 @@ func (s *UsageStore) SpendSince(ctx context.Context, user string, since time.Tim
 	if err := s.Flush(); err != nil {
 		return 0, 0, err
 	}
-	err = s.db.QueryRowContext(ctx,
+	err = s.read.QueryRowContext(ctx,
 		"SELECT COALESCE(SUM(cost_usd), 0), COALESCE(SUM(total_tokens), 0) FROM usage WHERE user = ? AND ts >= ?",
 		user, since.UTC().Format(usageTimestampLayout),
 	).Scan(&costUSD, &totalTokens)
@@ -697,7 +776,7 @@ func (s *UsageStore) QueryCompressionTotals(start *time.Time) (CompressionTotals
 		args = append(args, start.UTC().Format(usageTimestampLayout))
 	}
 	var t CompressionTotals
-	err := s.db.QueryRow(
+	err := s.read.QueryRow(
 		`SELECT COUNT(*),
 			COALESCE(SUM(tool_results), 0),
 			COALESCE(SUM(compressed), 0),

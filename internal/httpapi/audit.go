@@ -46,7 +46,7 @@ func (s *UsageStore) QueryAudit(limit int) ([]AuditEntry, error) {
 	if err := s.Flush(); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(
+	rows, err := s.read.Query(
 		"SELECT id, ts, actor, action, target, detail FROM admin_audit ORDER BY id DESC LIMIT ?",
 		limit,
 	)

@@ -35,11 +35,20 @@ type RequestLog struct {
 	Model      string
 	Account    string
 	User       string
+	APIKeyID   int64
 	Status     int
 	DurationMS int64
 	Stream     bool
 	Request    string
 	Response   string
+	CostUSD    float64
+	// RequestBytes and ResponseBytes are the counted body sizes. Legacy
+	// storage derives them from the retained bodies; unified storage records
+	// them without keeping the bodies.
+	RequestBytes  int64
+	ResponseBytes int64
+	IP            string
+	UserAgent     string
 	backend.Usage
 }
 
@@ -124,6 +133,32 @@ func insertRequestLog(db execer, e *RequestLog) error {
 	return err
 }
 
+// insertLog dispatches to the legacy request_logs+request_stats pair or to the
+// unified requests table.
+func (s *UsageStore) insertLog(db execer, e *RequestLog) error {
+	if s.unified {
+		return insertRequest(db, e)
+	}
+	return insertRequestLog(db, e)
+}
+
+const insertRequestSQL = `INSERT INTO requests (id, ts, endpoint, provider, model, account, user, api_key_id,
+	status, duration_ms, stream, prompt_tokens, cached_tokens, completion_tokens, thinking_tokens, total_tokens,
+	cost_usd, request_bytes, response_bytes, ip, user_agent)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+// insertRequest writes one metadata-only row to the unified requests table.
+// Request and response bodies are never stored there.
+func insertRequest(db execer, e *RequestLog) error {
+	_, err := db.Exec(insertRequestSQL,
+		e.ID, e.TS, e.Endpoint, e.Provider, e.Model, e.Account, e.User, nullableID(e.APIKeyID),
+		e.Status, e.DurationMS, e.Stream,
+		e.InputTokens, e.CacheReadTokens, e.OutputTokens, e.ThinkingTokens, e.TotalTokens,
+		e.CostUSD, e.RequestBytes, e.ResponseBytes, e.IP, e.UserAgent,
+	)
+	return err
+}
+
 const pruneRequestLogsSQL = `DELETE FROM request_logs WHERE rowid IN
 	(SELECT rowid FROM request_logs ORDER BY ts DESC, rowid DESC LIMIT -1 OFFSET ?)`
 
@@ -143,7 +178,7 @@ func (s *UsageStore) QueryLogs(limit, offset int) ([]RequestLog, error) {
 	if err := s.Flush(); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(
+	rows, err := s.read.Query(
 		"SELECT "+requestLogColumns+" FROM request_logs ORDER BY ts DESC, rowid DESC LIMIT ? OFFSET ?",
 		limit, offset,
 	)
@@ -169,9 +204,7 @@ func (s *UsageStore) QueryLogs(limit, offset int) ([]RequestLog, error) {
 // rows from request_stats whose bodies were pruned report false).
 type LogSummary struct {
 	RequestLog
-	RequestBytes  int64
-	ResponseBytes int64
-	HasBody       bool
+	HasBody bool
 }
 
 const requestLogSummaryColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
@@ -183,7 +216,7 @@ func (s *UsageStore) QueryLogSummaries(limit, offset int) ([]LogSummary, error) 
 	if err := s.Flush(); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(
+	rows, err := s.read.Query(
 		"SELECT "+requestLogSummaryColumns+" FROM request_logs ORDER BY ts DESC, rowid DESC LIMIT ? OFFSET ?",
 		limit, offset,
 	)
@@ -213,7 +246,7 @@ func (s *UsageStore) QueryLog(id string) (*RequestLog, error) {
 	if err := s.Flush(); err != nil {
 		return nil, err
 	}
-	e, err := scanRequestLog(s.db.QueryRow("SELECT "+requestLogColumns+" FROM request_logs WHERE id = ?", id))
+	e, err := scanRequestLog(s.read.QueryRow("SELECT "+requestLogColumns+" FROM request_logs WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -231,7 +264,7 @@ func (s *UsageStore) HasStatsEntry(id string) (bool, error) {
 		return false, err
 	}
 	var exists int
-	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM request_stats WHERE id = ?)", id).Scan(&exists)
+	err := s.read.QueryRow("SELECT EXISTS(SELECT 1 FROM request_stats WHERE id = ?)", id).Scan(&exists)
 	return exists != 0, err
 }
 
@@ -393,7 +426,7 @@ func (s *UsageStore) QueryLogStats(f LogStatsFilter) (LogStats, error) {
 
 	var st LogStats
 	var totalDuration int64
-	err := s.db.QueryRow(`SELECT COUNT(*),
+	err := s.read.QueryRow(`SELECT COUNT(*),
 		COALESCE(SUM(CASE WHEN status BETWEEN 200 AND 299 THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN status BETWEEN 400 AND 499 THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END), 0),
@@ -416,7 +449,7 @@ func (s *UsageStore) QueryLogStats(f LogStatsFilter) (LogStats, error) {
 	if idx >= st.Requests {
 		idx = st.Requests - 1
 	}
-	err = s.db.QueryRow(
+	err = s.read.QueryRow(
 		"SELECT duration_ms FROM request_stats"+where+" ORDER BY duration_ms LIMIT 1 OFFSET ?",
 		append(args, idx)...,
 	).Scan(&st.P95DurationMS)
@@ -542,11 +575,11 @@ func (s *UsageStore) QueryLogHistory(f LogHistoryFilter, sort string, limit, off
 	where, args := logHistoryWhere(f)
 
 	var total int
-	if err := s.db.QueryRow("SELECT COUNT(*) FROM request_stats"+where, args...).Scan(&total); err != nil {
+	if err := s.read.QueryRow("SELECT COUNT(*) FROM request_stats"+where, args...).Scan(&total); err != nil {
 		return nil, 0, nil, fmt.Errorf("counting log history: %w", err)
 	}
 
-	rows, err := s.db.Query(
+	rows, err := s.read.Query(
 		"SELECT "+logHistoryColumns+" FROM request_stats"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?",
 		append(append([]any{}, args...), limit, offset)...,
 	)
@@ -578,7 +611,7 @@ func (s *UsageStore) QueryLogHistory(f LogHistoryFilter, sort string, limit, off
 	}
 
 	providers := []string{}
-	prows, err := s.db.Query("SELECT DISTINCT provider FROM request_stats WHERE provider <> '' ORDER BY provider")
+	prows, err := s.read.Query("SELECT DISTINCT provider FROM request_stats WHERE provider <> '' ORDER BY provider")
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("listing log providers: %w", err)
 	}
@@ -622,7 +655,7 @@ func (s *UsageStore) QueryLogBuckets(f LogHistoryFilter) ([]LogBucket, error) {
 		noTime.Start, noTime.End = nil, nil
 		whereNoTime, argsNoTime := logHistoryWhere(noTime)
 		var minTS, maxTS sql.NullString
-		err := s.db.QueryRow("SELECT MIN(ts), MAX(ts) FROM request_stats"+whereNoTime, argsNoTime...).Scan(&minTS, &maxTS)
+		err := s.read.QueryRow("SELECT MIN(ts), MAX(ts) FROM request_stats"+whereNoTime, argsNoTime...).Scan(&minTS, &maxTS)
 		if err != nil {
 			return nil, fmt.Errorf("bounding log buckets: %w", err)
 		}
@@ -655,7 +688,7 @@ func (s *UsageStore) QueryLogBuckets(f LogHistoryFilter) ([]LogBucket, error) {
 		buckets[i].Start = time.Unix(startUnix+int64(i)*bucketSec, 0).UTC().Format(usageTimestampLayout)
 	}
 
-	rows, err := s.db.Query(
+	rows, err := s.read.Query(
 		`SELECT CAST((unixepoch(ts) - ?) / ? AS INTEGER),
 			COUNT(*),
 			COALESCE(SUM(CASE WHEN status BETWEEN 200 AND 299 THEN 1 ELSE 0 END), 0),
@@ -833,6 +866,9 @@ func (s *Server) logged(endpoint string, next http.HandlerFunc) http.HandlerFunc
 		}
 		entry.DurationMS = time.Since(entry.started).Milliseconds()
 		entry.TS = entry.started.UTC().Format(usageTimestampLayout)
+		if entry.Model != "" {
+			entry.CostUSD = s.pricing.Load().Cost(entry.Model, entry.Usage)
+		}
 		if s.usage != nil {
 			if err := s.usage.RecordLog(entry.RequestLog); err != nil {
 				slog.Warn("request log failed", "endpoint", endpoint, "err", err)
@@ -1177,11 +1213,9 @@ func (s *Server) handleLogStream(w http.ResponseWriter, r *http.Request) {
 			if include == "all" {
 				view = requestLogView(e)
 			} else {
-				view = requestLogSummaryView(LogSummary{
-					RequestLog:    e,
-					RequestBytes:  int64(len(e.Request)),
-					ResponseBytes: int64(len(e.Response)),
-				})
+				e.RequestBytes = int64(len(e.Request))
+				e.ResponseBytes = int64(len(e.Response))
+				view = requestLogSummaryView(LogSummary{RequestLog: e})
 			}
 			data, _ := json.Marshal(view)
 			fmt.Fprintf(w, "event: log\ndata: %s\n\n", data)

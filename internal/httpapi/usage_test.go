@@ -25,6 +25,93 @@ func newTestUsageStore(t *testing.T) *UsageStore {
 	return store
 }
 
+func TestUnifiedStoreWritesRequestsAndUsage(t *testing.T) {
+	db, err := OpenSeavxDB(filepath.Join(t.TempDir(), "seavx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ks := NewKeyStore(db.Write(), db.Read())
+	key, _, err := ks.Create("acme", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := OpenUnifiedUsageStore(db)
+	defer store.Close()
+
+	if err := store.Record(UsageEntry{TS: "2026-12-08T00:00:00Z", User: "key:acme", TotalTokens: 7, RequestID: "r1", APIKeyID: key.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordLog(RequestLog{ID: "r1", TS: "2026-12-08T00:00:00Z", User: "key:acme", APIKeyID: key.ID, Status: 200, RequestBytes: 12, ResponseBytes: 34, IP: "127.0.0.1", UserAgent: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	var requestID, ip string
+	var apiKeyID int64
+	if err := db.Write().QueryRow(`SELECT request_id, api_key_id FROM usage WHERE user='key:acme'`).Scan(&requestID, &apiKeyID); err != nil {
+		t.Fatal(err)
+	}
+	if requestID != "r1" || apiKeyID != key.ID {
+		t.Fatalf("usage link = %q/%d", requestID, apiKeyID)
+	}
+	var reqBytes, resBytes int64
+	if err := db.Write().QueryRow(`SELECT request_bytes, response_bytes, ip FROM requests WHERE id='r1'`).Scan(&reqBytes, &resBytes, &ip); err != nil {
+		t.Fatal(err)
+	}
+	if reqBytes != 12 || resBytes != 34 || ip != "127.0.0.1" {
+		t.Fatalf("request row = %d/%d/%q", reqBytes, resBytes, ip)
+	}
+	var legacy int
+	if err := db.Write().QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('request_logs','request_stats')`).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy != 0 {
+		t.Fatal("legacy tables created in unified mode")
+	}
+}
+
+func TestUnifiedStoreNullsUnsetLinks(t *testing.T) {
+	db, err := OpenSeavxDB(filepath.Join(t.TempDir(), "seavx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := OpenUnifiedUsageStore(db)
+	defer store.Close()
+	if !store.Unified() {
+		t.Fatal("OpenUnifiedUsageStore must report Unified() = true")
+	}
+
+	if err := store.Record(UsageEntry{TS: "2026-12-08T00:00:00Z", User: "anon", TotalTokens: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordLog(RequestLog{ID: "r2", TS: "2026-12-08T00:00:00Z", Status: 200}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	var keyID sql.NullInt64
+	var requestID sql.NullString
+	if err := db.Write().QueryRow(`SELECT api_key_id, request_id FROM usage WHERE user='anon'`).Scan(&keyID, &requestID); err != nil {
+		t.Fatal(err)
+	}
+	if keyID.Valid || requestID.Valid {
+		t.Fatalf("unset usage links = %+v/%+v, want NULL", keyID, requestID)
+	}
+	var reqKeyID sql.NullInt64
+	if err := db.Write().QueryRow(`SELECT api_key_id FROM requests WHERE id='r2'`).Scan(&reqKeyID); err != nil {
+		t.Fatal(err)
+	}
+	if reqKeyID.Valid {
+		t.Fatalf("requests api_key_id = %+v, want NULL", reqKeyID)
+	}
+}
+
 func TestUsageStoreBoundsWAL(t *testing.T) {
 	store := newTestUsageStore(t)
 	var auto, limit int
