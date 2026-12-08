@@ -193,6 +193,32 @@ func TestAdminStatusConfigAndStorage(t *testing.T) {
 	}
 }
 
+func TestAdminStatusReportsUnifiedStorage(t *testing.T) {
+	s, _, _, _, _ := newAdminServer(t)
+	s.unifiedDB = true
+	s.dbPath = filepath.Join(t.TempDir(), "seavx.db")
+	if err := os.WriteFile(s.dbPath, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
+	rec := doRequest(h, "GET", "/v1/admin/status", "admin", "")
+	var status struct {
+		Storage struct {
+			SeavxDBPath       string `json:"seavx_db_path"`
+			SeavxDBBytes      int64  `json:"seavx_db_bytes"`
+			MetadataRetention int    `json:"metadata_retention_days"`
+			LogRetention      int    `json:"log_retention"`
+		} `json:"storage"`
+	}
+	decodeBody(t, rec, &status)
+	if status.Storage.SeavxDBPath != s.dbPath || status.Storage.SeavxDBBytes != 1 || status.Storage.MetadataRetention != 30 {
+		t.Fatalf("storage = %+v", status.Storage)
+	}
+	if status.Storage.LogRetention != 0 {
+		t.Fatalf("log_retention = %d in unified mode", status.Storage.LogRetention)
+	}
+}
+
 func TestLogHistoryFiltersByUser(t *testing.T) {
 	s, _, usage, _, _ := newAdminServer(t)
 	h := s.Handler()

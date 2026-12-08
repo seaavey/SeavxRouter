@@ -13,10 +13,11 @@ function Entry({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /**
- * Storage footprint from GET /v1/admin/status (`storage` object): SQLite
- * paths and sizes plus the request-log body retention. Backup guidance is
- * explicit because restoring into a running server is not supported —
- * exports (Usage/Logs/Audit CSV) are the safe download path.
+ * Storage footprint from GET /v1/admin/status (`storage` object): the unified
+ * seavx.db path and size plus the metadata retention window, or the legacy
+ * SQLite usage/keys paths, sizes and request-log body retention. Backup
+ * guidance is explicit because restoring into a running server is not
+ * supported — exports (Usage/Logs/Audit CSV) are the safe download path.
  */
 export default function StorageCard({
   status,
@@ -31,7 +32,7 @@ export default function StorageCard({
 }) {
   const storage = status?.storage;
   return (
-    <Card title="Penyimpanan & retensi" subtitle="File state server dan batas retensi log">
+    <Card title="Penyimpanan & retensi" subtitle="File state server dan retensi metadata">
       {pending ? (
         <KeyValueSkeleton rows={4} cols={2} />
       ) : error ? (
@@ -50,25 +51,40 @@ export default function StorageCard({
       ) : (
         <div className="space-y-4">
           <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
-            <Entry label="Usage DB">
-              <span className="font-mono text-[12.5px]">{storage.usage_db_path || "—"}</span>{" "}
-              <Badge tone={status?.usage_db ? "success" : "neutral"}>
-                {status?.usage_db ? `${fmtBytes(storage.usage_db_bytes)} · aktif` : "nonaktif"}
-              </Badge>
-            </Entry>
-            <Entry label="Keys DB">
-              <span className="font-mono text-[12.5px]">{storage.keys_db_path || "—"}</span>{" "}
-              <Badge tone={status?.keys_db ? "success" : "neutral"}>
-                {status?.keys_db ? `${fmtBytes(storage.keys_db_bytes)} · aktif` : "nonaktif"}
-              </Badge>
-            </Entry>
-            <Entry label="Retensi body log">
-              {storage.log_retention ? `${fmtNum(storage.log_retention)} request terbaru` : "—"}
-              <span className="block text-[12px] text-muted">
-                Hanya body request/response yang diprune; metadata statistik
-                seluruh riwayat tetap disimpan.
-              </span>
-            </Entry>
+            {storage.seavx_db_path ? (
+              <>
+                <Entry label="Database">
+                  <span className="font-mono text-[12.5px]">{storage.seavx_db_path}</span>{" "}
+                  <Badge tone="success">{fmtBytes(storage.seavx_db_bytes)} · aktif</Badge>
+                </Entry>
+                <Entry label="Retensi metadata">
+                  Permanen; IP dan user-agent dianonimkan setelah{" "}
+                  {storage.metadata_retention_days ?? 30} hari
+                </Entry>
+              </>
+            ) : (
+              <>
+                <Entry label="Usage DB">
+                  <span className="font-mono text-[12.5px]">{storage.usage_db_path || "—"}</span>{" "}
+                  <Badge tone={status?.usage_db ? "success" : "neutral"}>
+                    {status?.usage_db ? `${fmtBytes(storage.usage_db_bytes)} · aktif` : "nonaktif"}
+                  </Badge>
+                </Entry>
+                <Entry label="Keys DB">
+                  <span className="font-mono text-[12.5px]">{storage.keys_db_path || "—"}</span>{" "}
+                  <Badge tone={status?.keys_db ? "success" : "neutral"}>
+                    {status?.keys_db ? `${fmtBytes(storage.keys_db_bytes)} · aktif` : "nonaktif"}
+                  </Badge>
+                </Entry>
+                <Entry label="Retensi body log">
+                  {storage.log_retention ? `${fmtNum(storage.log_retention)} request terbaru` : "—"}
+                  <span className="block text-[12px] text-muted">
+                    Hanya body request/response yang diprune; metadata statistik
+                    seluruh riwayat tetap disimpan.
+                  </span>
+                </Entry>
+              </>
+            )}
           </dl>
           <p className="text-[12px] text-muted">
             Untuk backup, salin file DB saat server berhenti (atau gunakan

@@ -107,6 +107,24 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	if p := s.pricing.Load(); p != nil {
 		pricingSource = p.Source()
 	}
+	// Unified mode reports the single seavx.db; legacy mode keeps the
+	// usage/keys split and the request-log body retention.
+	storage := map[string]any{
+		"usage_db_path":  s.usageDBPath,
+		"usage_db_bytes": fileSizeOrZero(s.usageDBPath),
+		"keys_db_path":   s.keysDBPath,
+		"keys_db_bytes":  fileSizeOrZero(s.keysDBPath),
+		"log_retention":  logRetention,
+	}
+	if s.unifiedDB {
+		storage = map[string]any{
+			"seavx_db_path":  s.dbPath,
+			"seavx_db_bytes": DBSize(s.dbPath),
+			// Request IP and user agent are redacted after this window
+			// (see UsageStore.redactOldRequests); rows are kept forever.
+			"metadata_retention_days": 30,
+		}
+	}
 	resp := map[string]any{
 		"object":         "admin_status",
 		"version":        Version,
@@ -129,13 +147,7 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 			"pricing_file":       s.pricingFile,
 			"pricing_source":     pricingSource,
 		},
-		"storage": map[string]any{
-			"usage_db_path":  s.usageDBPath,
-			"usage_db_bytes": fileSizeOrZero(s.usageDBPath),
-			"keys_db_path":   s.keysDBPath,
-			"keys_db_bytes":  fileSizeOrZero(s.keysDBPath),
-			"log_retention":  logRetention,
-		},
+		"storage": storage,
 	}
 	if modelsErr != "" {
 		resp["models_error"] = modelsErr

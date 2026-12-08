@@ -171,6 +171,11 @@ export interface AdminStorage {
   keys_db_path?: string
   keys_db_bytes?: number
   log_retention?: number
+  /** Unified seavx.db mode: one database file replaces the usage/keys split. */
+  seavx_db_path?: string
+  seavx_db_bytes?: number
+  /** Days after which request IP and user-agent are anonymized. */
+  metadata_retention_days?: number
 }
 
 export interface AdminStatus {
