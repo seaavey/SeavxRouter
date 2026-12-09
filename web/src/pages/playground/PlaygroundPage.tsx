@@ -15,6 +15,10 @@ import {
   Label,
   PageHeader,
   Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Textarea,
   fmtDuration,
   fmtNum,
@@ -157,17 +161,21 @@ export default function PlaygroundPage() {
                 <Label htmlFor="pg-model" className="text-[13px]">
                   Model / combo
                 </Label>
-                <Select
-                  id="pg-model"
-                  value={effectiveModel}
-                  onChange={setModel}
-                  className="mt-1 w-full font-mono text-[12.5px]"
-                >
-                  {modelIds.map((id) => (
-                    <option key={id} value={id}>
-                      {id}
-                    </option>
-                  ))}
+                <Select value={effectiveModel} onValueChange={setModel}>
+                  <SelectTrigger
+                    id="pg-model"
+                    aria-label="Model / combo"
+                    className="mt-1 w-full font-mono text-[12.5px]"
+                  >
+                    <SelectValue placeholder="Pilih model…" />
+                  </SelectTrigger>
+                  <SelectContent className="font-mono text-[12.5px]">
+                    {modelIds.map((id) => (
+                      <SelectItem key={id} value={id}>
+                        {id}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
                 </Select>
               </div>
               <div>

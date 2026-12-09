@@ -7,7 +7,15 @@ import {
   ArrowUp,
   ArrowUpDown,
 } from "lucide-react";
-import { Button, Select, fmtNum } from "./ui";
+import {
+  Button,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  fmtNum,
+} from "./ui";
 
 // Bagian tabel yang dipakai berulang oleh halaman Providers, Logs, dan katalog
 // Models. Isi baris dan susunan kolom tetap milik masing-masing halaman; yang
@@ -193,17 +201,23 @@ export function TablePagination<T>({
         >
           <ArrowRight size={iconSize} aria-hidden="true" />
         </Button>
+        {/* Lebar tetap: SelectTrigger memang `w-fit`, jadi tanpa w-* ia
+            menyusut selebar teks dan terlihat tidak sejajar tombol panah. */}
         <Select
-          size="sm"
-          value={pageSize}
-          onChange={(value) => table.setPageSize(Number(value))}
+          value={String(pageSize)}
+          onValueChange={(value) => table.setPageSize(Number(value))}
           aria-label={pageSizeLabel}
         >
-          {pageSizeOptions.map((size) => (
-            <option key={size} value={size}>
-              {size} / halaman
-            </option>
-          ))}
+          <SelectTrigger size="sm" className={compact ? "w-[104px]" : "w-[124px]"}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {pageSizeOptions.map((size) => (
+              <SelectItem key={size} value={String(size)}>
+                {size} / halaman
+              </SelectItem>
+            ))}
+          </SelectContent>
         </Select>
       </div>
     </div>

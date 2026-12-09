@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { Button, SearchInput, Select } from "@/components/ui";
+import {
+  Button,
+  SearchInput,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui";
 import type {
   LogRangeFilter,
   LogStatusFilter,
@@ -113,19 +121,23 @@ export default function LogsFilters({
       />
       <Select
         value={providerFilter}
-        onChange={(value) =>
+        onValueChange={(value) =>
           onFiltersChange({
             provider: value === "all" ? undefined : value,
           })
         }
-        aria-label="Filter provider"
       >
-        <option value="all">Semua provider</option>
-        {providers.map((p) => (
-          <option key={p} value={p}>
-            {p}
-          </option>
-        ))}
+        <SelectTrigger aria-label="Filter provider">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">Semua provider</SelectItem>
+          {providers.map((p) => (
+            <SelectItem key={p} value={p}>
+              {p}
+            </SelectItem>
+          ))}
+        </SelectContent>
       </Select>
       <SearchInput
         value={draftModel}
@@ -143,31 +155,39 @@ export default function LogsFilters({
       />
       <Select
         value={statusFilter}
-        onChange={(value) =>
+        onValueChange={(value) =>
           onFiltersChange({
             status: value as LogStatusFilter,
           })
         }
-        aria-label="Filter status"
       >
-        <option value="all">Semua status</option>
-        <option value="2xx">2xx sukses</option>
-        <option value="4xx">4xx client</option>
-        <option value="5xx">5xx server</option>
+        <SelectTrigger aria-label="Filter status">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">Semua status</SelectItem>
+          <SelectItem value="2xx">2xx sukses</SelectItem>
+          <SelectItem value="4xx">4xx client</SelectItem>
+          <SelectItem value="5xx">5xx server</SelectItem>
+        </SelectContent>
       </Select>
       <Select
         value={rangeFilter}
-        onChange={(value) =>
+        onValueChange={(value) =>
           onFiltersChange({
             range: value as LogRangeFilter,
           })
         }
-        aria-label="Filter rentang waktu"
       >
-        <option value="all">Semua waktu</option>
-        <option value="1h">1 jam terakhir</option>
-        <option value="24h">24 jam terakhir</option>
-        <option value="7d">7 hari terakhir</option>
+        <SelectTrigger aria-label="Filter rentang waktu">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">Semua waktu</SelectItem>
+          <SelectItem value="1h">1 jam terakhir</SelectItem>
+          <SelectItem value="24h">24 jam terakhir</SelectItem>
+          <SelectItem value="7d">7 hari terakhir</SelectItem>
+        </SelectContent>
       </Select>
       {hasFilters && (
         <Button variant="ghost" size="sm" onClick={handleReset}>

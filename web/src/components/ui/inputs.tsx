@@ -35,7 +35,12 @@ import Label from "./label";
  *     placeholder="https://api.example.com/v1…" />
  *   <Inputs.PasswordInput label="API key" name="api-key" error={errors.apiKey} ... />
  *   <Inputs.Field label="Tipe API" htmlFor={selectId}>
- *     <Select id={selectId} aria-describedby={`${selectId}-hint`} ... />
+ *     <Select ...>
+ *       <SelectTrigger id={selectId} aria-describedby={`${selectId}-hint`}>
+ *         <SelectValue />
+ *       </SelectTrigger>
+ *       <SelectContent>…</SelectContent>
+ *     </Select>
  *   </Inputs.Field>
  *
  * Default yang disengaja untuk panel admin ini (kode, URL, key — bukan prosa):

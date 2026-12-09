@@ -2,14 +2,23 @@
 // /v1/quota gagal jaringan (status 0) sehingga Layout + Dashboard tetap
 // tampil dengan banner koneksi, bukan LockScreen. Probe berjalan dulu dan
 // menampilkan layar loading sampai selesai, jadi navigasi ditunggu.
-import { describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { createAppRouter } from './Router'
 import { AuthProvider } from './contexts/AuthProvider'
 import { SonnerProvider } from './contexts/SonnerProvider'
 import { ThemeProvider } from './contexts/ThemeProvider'
+
+// Setiap kasus memasang router baru. Tanpa unmount, tree React lama tetap
+// hidup dan menjadwalkan render setelah environment jsdom dibuang, yang
+// memunculkan "window is not defined" sebagai uncaught error (bikin suite
+// exit non-zero walau semua tes lulus). Juga reset URL antar kasus.
+afterEach(() => {
+  cleanup()
+  window.history.pushState({}, '', '/admin/')
+})
 
 describe('router (smoke)', () => {
   it('renders the page navigation and the Dashboard title', async () => {

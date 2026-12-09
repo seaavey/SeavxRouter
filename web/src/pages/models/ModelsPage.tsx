@@ -18,6 +18,10 @@ import {
   ResponsiveDialog,
   SearchInput,
   Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   fmtNum,
 } from "@/components/ui";
 import ModelsGridSkeleton from "@/components/skeletons/models/ModelsGridSkeleton";
@@ -201,32 +205,39 @@ export default function ModelsPage() {
           <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
             <div className="min-w-0 sm:w-44">
               <Select
-                size="md"
                 value={providerFilter}
-                onChange={changeProviderFilter}
-                aria-label="Filter provider"
-                className="h-8 w-full text-[12px]"
+                onValueChange={changeProviderFilter}
               >
-                <option value="all">Semua provider</option>
-                {providers.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
+                <SelectTrigger
+                  aria-label="Filter provider"
+                  className="h-8 w-full text-[12px]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Semua provider</SelectItem>
+                  {providers.map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {p}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
               </Select>
             </div>
             <div className="min-w-0 sm:w-44">
-              <Select
-                size="md"
-                value={statusFilter}
-                onChange={changeStatusFilter}
-                aria-label="Filter status"
-                className="h-8 w-full text-[12px]"
-              >
-                <option value="all">Semua status</option>
-                <option value="visible">Tampil</option>
-                <option value="hidden">Tersembunyi</option>
-                <option value="custom">Custom</option>
+              <Select value={statusFilter} onValueChange={changeStatusFilter}>
+                <SelectTrigger
+                  aria-label="Filter status"
+                  className="h-8 w-full text-[12px]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Semua status</SelectItem>
+                  <SelectItem value="visible">Tampil</SelectItem>
+                  <SelectItem value="hidden">Tersembunyi</SelectItem>
+                  <SelectItem value="custom">Custom</SelectItem>
+                </SelectContent>
               </Select>
             </div>
           </div>

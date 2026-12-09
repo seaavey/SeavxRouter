@@ -16,6 +16,10 @@ import {
   PageHeader,
   Progress,
   Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Stat,
   fmtCompact,
   fmtNum,
@@ -74,15 +78,19 @@ export default function UsagePage() {
           <div className="flex flex-wrap items-center gap-2">
             <Select
               value={groupBy}
-              onChange={(value) => setGroupBy(value as UsageGroupBy)}
-              aria-label="Kelompokkan berdasarkan"
+              onValueChange={(value) => setGroupBy(value as UsageGroupBy)}
             >
-              <option value="provider">Per provider</option>
-              <option value="model">Per model</option>
-              <option value="user">Per user / tenant</option>
-              <option value="endpoint">Per endpoint</option>
-              <option value="day">Per hari</option>
-              <option value="hour">Per jam</option>
+              <SelectTrigger aria-label="Kelompokkan berdasarkan">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="provider">Per provider</SelectItem>
+                <SelectItem value="model">Per model</SelectItem>
+                <SelectItem value="user">Per user / tenant</SelectItem>
+                <SelectItem value="endpoint">Per endpoint</SelectItem>
+                <SelectItem value="day">Per hari</SelectItem>
+                <SelectItem value="hour">Per jam</SelectItem>
+              </SelectContent>
             </Select>
             <div
               className="flex gap-0.5 rounded-lg border border-border bg-surface p-0.5"
