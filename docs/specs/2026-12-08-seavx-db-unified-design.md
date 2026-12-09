@@ -326,9 +326,11 @@ matters: keys first, so `usage` and `requests` rows can be attributed.
   `app_secrets` row `auth_import_v1`: the file is parsed once, its
   accounts copied into `providers.accounts`, and the file is then
   deleted so it cannot become a stale copy that edits no longer reach.
-  An unreadable file is kept and retried on the next boot. A provider
-  deleted afterwards does not come back on the next boot because the
-  marker suppresses a re-import.
+  An unreadable file is kept and retried on the next boot. The marker
+  stores a `sha256` fingerprint of the imported content, so an older
+  "done" marker without one (or a boot with no file) does not suppress a
+  later import. Because the file is gone afterwards, a provider deleted
+  from the panel does not come back on the next boot.
 
 ### Rollback caveat
 

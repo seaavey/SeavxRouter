@@ -143,14 +143,21 @@ Unified mode moves provider accounts out of `auth.jsonc` into
   set it reads and writes `providers.accounts` instead of the file.
   `Path` stays set to the `seavx.db` path so the engine account cache
   can detect changes and the login message names the real file.
-- **One-time import, then the file is deleted:** on the first boot
-  `ImportAuthFile` copies `auth.jsonc` into the table, guarded by the
-  `app_secrets` row `auth_import_v1`. Once every account is saved, the
-  file is removed so the database is the single credential store; a
-  stale `auth.jsonc` would silently ignore later edits. A file that
-  cannot be read or parsed is kept (nothing was imported, so it is still
-  the only copy) and the next boot retries. The marker means a provider
-  deleted afterwards does not come back on the next boot.
+- **One-time import, then the file is deleted:** `ImportAuthFile` copies
+  `auth.jsonc` into the table, guarded by the `app_secrets` row
+  `auth_import_v1`. Once every account is saved, the file is removed so
+  the database is the single credential store; a stale `auth.jsonc` would
+  silently ignore later edits. A file that cannot be read or parsed is
+  kept (nothing was imported, so it is still the only copy) and the next
+  boot retries.
+- **The marker records a content fingerprint** (`sha256` of the file),
+  not just "done". A missing marker, an unparsable one, or one without a
+  fingerprint (an older build, or a boot with no file) re-opens the
+  import, so a stale "done" row can never lock out accounts that appear
+  later. A boot without `auth.jsonc` records nothing, because a file
+  created afterwards is still a first import. Because the file is then
+  deleted, a provider removed from the panel does not come back on the
+  next boot.
 - **Hot reload:** `auth.AccountCache` treats a changed `seavx.db`
   (including its `-wal` sibling) as the reload signal, so a refreshed
   token still reaches the running engines without a restart.

@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -255,33 +257,41 @@ func (s *ProviderStore) Accounts() ([]*auth.Auth, error) {
 	return s.authStore.Load()
 }
 
-// ImportAuthFile copies the accounts in auth.jsonc into providers.accounts
-// exactly once, guarded by an app_secrets marker, then deletes the file: the
-// database becomes the only credential store. A malformed file imports nothing
-// and records no marker, leaving the retry to the next boot.
+// ImportAuthFile copies the accounts in auth.jsonc into providers.accounts and
+// then deletes the file: the database becomes the only credential store.
+// A malformed file imports nothing and is kept, so the next boot can retry.
 //
-// The file is only removed after every account was saved, so a failed or
-// unreadable import keeps it in place. Deleting it prevents the stale-copy
-// trap: an operator editing auth.jsonc afterwards would change nothing,
-// because unified mode no longer reads it.
+// The guard is a content fingerprint stored in the app_secrets row
+// auth_import_v1, not the mere presence of a marker. A marker that only says
+// "done" (written by an older build, or after booting without the file) would
+// otherwise lock out a file that appears later, which is exactly how an
+// operator's accounts could sit unimported forever.
+//
+// The file is only removed after every account was saved, so a failed save
+// keeps it in place. Deleting it prevents the stale-copy trap: an operator
+// editing auth.jsonc afterwards would change nothing, because unified mode no
+// longer reads it.
 func (s *ProviderStore) ImportAuthFile(path string) error {
 	if path == "" {
 		return nil
 	}
-	var marker string
-	err := s.db.Read().QueryRow(`SELECT value FROM app_secrets WHERE key = ?`, authImportKey).Scan(&marker)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("reading auth import marker: %w", err)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		// Nothing to import. Record nothing: a later file must still import.
+		return nil
 	}
-	if err == nil {
+	if err != nil {
+		slog.Warn("cannot read auth.jsonc, leaving it for the next boot", "path", path, "err", err)
+		return nil
+	}
+	sum := sha256.Sum256(raw)
+	fingerprint := hex.EncodeToString(sum[:])
+	if s.authImportDone(fingerprint) {
 		return nil
 	}
 	auths, err := (auth.AuthStore{Path: path}).Load()
-	if errors.Is(err, os.ErrNotExist) {
-		return s.markAuthImported(0)
-	}
 	if err != nil {
-		slog.Warn("cannot import auth.jsonc accounts, leaving the marker unset", "path", path, "err", err)
+		slog.Warn("cannot parse auth.jsonc accounts, keeping the file for the next boot", "path", path, "err", err)
 		return nil
 	}
 	// Save merges by account identity, so a database that already holds some
@@ -295,7 +305,7 @@ func (s *ProviderStore) ImportAuthFile(path string) error {
 	s.accountsAt = time.Time{}
 	s.accountsMu.Unlock()
 	slog.Info("imported auth.jsonc accounts into providers", "path", path, "accounts", len(auths))
-	if err := s.markAuthImported(len(auths)); err != nil {
+	if err := s.markAuthImported(len(auths), fingerprint); err != nil {
 		return err
 	}
 	// The database now owns these accounts, so the file is deleted instead of
@@ -310,10 +320,28 @@ func (s *ProviderStore) ImportAuthFile(path string) error {
 	return nil
 }
 
-func (s *ProviderStore) markAuthImported(accounts int) error {
+// authImportDone reports whether this exact file content was already imported.
+// A missing marker, an unparsable one, or one without a fingerprint (an older
+// build) all re-open the import, so a stuck marker cannot block the accounts.
+func (s *ProviderStore) authImportDone(fingerprint string) bool {
+	var raw string
+	if err := s.db.Read().QueryRow(`SELECT value FROM app_secrets WHERE key = ?`, authImportKey).Scan(&raw); err != nil {
+		return false
+	}
+	var st struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		return false
+	}
+	return st.Fingerprint != "" && st.Fingerprint == fingerprint
+}
+
+func (s *ProviderStore) markAuthImported(accounts int, fingerprint string) error {
 	st := map[string]any{
-		"done_at":  time.Now().UTC().Format(usageTimestampLayout),
-		"accounts": accounts,
+		"done_at":     time.Now().UTC().Format(usageTimestampLayout),
+		"accounts":    accounts,
+		"fingerprint": fingerprint,
 	}
 	raw, err := json.Marshal(st)
 	if err != nil {

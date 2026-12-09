@@ -252,3 +252,54 @@ func TestProviderStoreHasAccountsFollowsDelete(t *testing.T) {
 		t.Fatal("a re-saved account must revive the provider")
 	}
 }
+
+// A marker written without a fingerprint (an older build, or a boot without
+// auth.jsonc) must not lock out a file that appears later: that is how an
+// operator's accounts could sit unimported forever.
+func TestProviderStoreImportsAfterStaleMarker(t *testing.T) {
+	_, store, dir := newProviderStoreDB(t)
+	authPath := filepath.Join(dir, "auth.jsonc")
+
+	// Simulate the stale marker: "done" with no fingerprint and 0 accounts.
+	if _, err := store.db.Write().Exec(
+		`INSERT INTO app_secrets (key, value, created_at) VALUES (?, ?, ?)`,
+		authImportKey, `{"accounts":0,"done_at":"2026-12-09T04:39:39Z"}`, "2026-12-09T04:39:39Z",
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := (auth.AuthStore{Path: authPath}).Save([]*auth.Auth{{Provider: "groq", AccessToken: "gsk"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.ImportAuthFile(authPath); err != nil {
+		t.Fatal(err)
+	}
+	auths, err := store.Accounts()
+	if err != nil || len(auths) != 1 || auths[0].Provider != "groq" {
+		t.Fatalf("accounts after import over a stale marker = %+v, %v", auths, err)
+	}
+	if _, err := os.Stat(authPath); !os.IsNotExist(err) {
+		t.Fatalf("auth.jsonc must be removed after a successful import, stat err = %v", err)
+	}
+}
+
+// A boot without auth.jsonc must not record a marker: a file created later is
+// still a first import.
+func TestProviderStoreMissingFileDoesNotBlockLaterImport(t *testing.T) {
+	_, store, dir := newProviderStoreDB(t)
+	authPath := filepath.Join(dir, "auth.jsonc")
+
+	if err := store.ImportAuthFile(authPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := (auth.AuthStore{Path: authPath}).Save([]*auth.Auth{{Provider: "groq", AccessToken: "gsk"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ImportAuthFile(authPath); err != nil {
+		t.Fatal(err)
+	}
+	auths, err := store.Accounts()
+	if err != nil || len(auths) != 1 {
+		t.Fatalf("accounts = %+v, %v; want the later file imported", auths, err)
+	}
+}
