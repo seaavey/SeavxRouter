@@ -99,8 +99,12 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	if s.combos != nil {
 		combos = len(s.combos.Names())
 	}
+	// Unified mode keeps provider credentials in seavx.db, so the reported
+	// credential location is the database, not auth.jsonc.
 	authFile := s.authFile
-	if authFile == "" && s.authStore != nil {
+	if s.unifiedDB {
+		authFile = ""
+	} else if authFile == "" && s.authStore != nil {
 		authFile = s.authStore.Path
 	}
 	combosPath := ""
@@ -150,6 +154,7 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 			"listen_addr":        s.listenAddr,
 			"default_model":      s.defaultModel,
 			"auth_file":          authFile,
+			"credentials_in_db":  s.unifiedDB,
 			"combos_file":        combosPath,
 			"hidden_models_file": hiddenPath,
 			"pricing_file":       s.pricingFile,

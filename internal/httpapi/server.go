@@ -40,8 +40,12 @@ type Server struct {
 	// favicons resolves provider icons for the admin panel, cached per domain.
 	favicons *faviconProxy
 	// authStore backs POST /v1/admin/providers (add custom provider); nil
-	// means the endpoint answers 503.
+	// means the endpoint answers 503. Unified mode also installs
+	// providerStore, whose credentials endpoints supersede this file store.
 	authStore *auth.AuthStore
+	// providerStore is the unified-mode providers table (accounts + toggle).
+	// Nil in legacy mode, where authStore and the file toggle store are used.
+	providerStore *ProviderStore
 	// Runtime paths/values reported by GET /v1/admin/status. Empty means
 	// unknown (tests and older wiring); the panel renders "—".
 	defaultModel string
@@ -92,6 +96,14 @@ func WithKeys(ks *KeyStore) ServerOption {
 // Without it that endpoint answers 503.
 func WithAuthStore(store auth.AuthStore) ServerOption {
 	return func(s *Server) { s.authStore = &store }
+}
+
+// WithProviderStore installs the unified provider store (toggle state plus
+// accounts in seavx.db). It replaces the file-backed auth store for provider
+// management endpoints, so adding/removing a provider writes seavx.db rather
+// than auth.jsonc.
+func WithProviderStore(store *ProviderStore) ServerOption {
+	return func(s *Server) { s.providerStore = store }
 }
 
 // WithDefaultModel records the -default-model flag for admin status.

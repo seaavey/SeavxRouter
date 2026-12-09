@@ -196,7 +196,7 @@ export function TablePagination<T>({
         <Select
           size="sm"
           value={pageSize}
-          onChange={(e) => table.setPageSize(Number(e.target.value))}
+          onChange={(value) => table.setPageSize(Number(value))}
           aria-label={pageSizeLabel}
         >
           {pageSizeOptions.map((size) => (

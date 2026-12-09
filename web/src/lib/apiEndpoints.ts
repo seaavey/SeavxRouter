@@ -70,6 +70,12 @@ export const api = {
       `/v1/admin/providers/${encodeURIComponent(name)}`,
       { method: 'PATCH', body: JSON.stringify({ disabled }) },
     ),
+  /** Hapus semua akun tersimpan satu provider (bawaan maupun custom). */
+  deleteProvider: (name: string) =>
+    apiFetch<{ name: string; removed_accounts: number; restart_required: boolean }>(
+      `/v1/admin/providers/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
   adminCombos: () => apiFetch<{ data: AdminCombo[] } | AdminCombo[]>('/v1/admin/combos'),
   createCombo: (name: string, models: string[]) =>
     apiFetch<unknown>('/v1/admin/combos', {

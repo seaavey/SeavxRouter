@@ -1,0 +1,192 @@
+package httpapi
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"seavxrouter/internal/auth"
+	"seavxrouter/internal/multi"
+)
+
+func newProviderStoreDB(t *testing.T) (*DB, *ProviderStore, string) {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := OpenSeavxDB(filepath.Join(dir, "seavx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db, NewProviderStore(db), dir
+}
+
+func TestProviderStoreImportsAuthFileOnce(t *testing.T) {
+	_, store, dir := newProviderStoreDB(t)
+	authPath := filepath.Join(dir, "auth.jsonc")
+	file := auth.AuthStore{Path: authPath}
+	if err := file.Save([]*auth.Auth{
+		{Provider: "runcrate", AccessToken: "rc-key", BaseURL: "https://api.example.com/v1"},
+		{Provider: "groq", AccessToken: "gsk-key"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.ImportAuthFile(authPath); err != nil {
+		t.Fatal(err)
+	}
+	auths, err := store.Accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(auths) != 2 {
+		t.Fatalf("imported accounts = %d, want 2: %+v", len(auths), auths)
+	}
+
+	// Sources stay untouched: the file is a backup, not a migration target.
+	if _, err := os.Stat(authPath); err != nil {
+		t.Fatalf("auth.jsonc must remain after import: %v", err)
+	}
+
+	// Deleting a provider after the import must survive a second boot: the
+	// marker prevents the file from resurrecting it.
+	if _, err := store.authStore.RemoveProvider("runcrate"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ImportAuthFile(authPath); err != nil {
+		t.Fatal(err)
+	}
+	auths, err = store.Accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(auths) != 1 || auths[0].Provider != "groq" {
+		t.Fatalf("accounts after re-import = %+v, want only groq", auths)
+	}
+}
+
+func TestProviderStoreAuthStoreDBMergeAndDelete(t *testing.T) {
+	_, store, _ := newProviderStoreDB(t)
+	dbStore := store.authStore
+
+	first := &auth.Auth{Provider: "runcrate", AccessToken: "rc-1", BaseURL: "https://api.example.com/v1"}
+	if err := dbStore.Save([]*auth.Auth{first}); err != nil {
+		t.Fatal(err)
+	}
+	// Saving an unrelated provider keeps the first one.
+	if err := dbStore.Save([]*auth.Auth{{Provider: "groq", AccessToken: "gsk"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Replacing the same account updates it in place instead of duplicating.
+	// Email-keyed accounts (antigravity) are the identity the merge uses;
+	// bearer-only providers are identified by their key, which never rotates.
+	if err := dbStore.Save([]*auth.Auth{{Provider: "antigravity", Email: "a@example.com", AccessToken: "old", RefreshToken: "r1"}}); err != nil {
+		t.Fatal(err)
+	}
+	rotated := &auth.Auth{Provider: "antigravity", Email: "a@example.com", AccessToken: "new", RefreshToken: "r2"}
+	if err := dbStore.Save([]*auth.Auth{rotated}); err != nil {
+		t.Fatal(err)
+	}
+	auths, err := dbStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(auths) != 3 {
+		t.Fatalf("accounts = %+v, want each provider once plus the rotated account", auths)
+	}
+	var got *auth.Auth
+	for _, a := range auths {
+		if a.Provider == "antigravity" {
+			if got != nil {
+				t.Fatalf("antigravity account duplicated: %+v", auths)
+			}
+			got = a
+		}
+	}
+	if got == nil || got.AccessToken != "new" {
+		t.Fatalf("antigravity account = %+v, want the rotated token", got)
+	}
+
+	// Removing a provider drops its row entirely, including toggle state, so
+	// a re-add starts enabled and empty.
+	if err := store.SetDisabled("runcrate", "custom", true); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := dbStore.RemoveProvider("runcrate")
+	if err != nil || removed != 1 {
+		t.Fatalf("RemoveProvider = %d, %v", removed, err)
+	}
+	// The delete handler drops the toggle state right after the accounts;
+	// do the same here to exercise the whole row disappearing.
+	if err := store.Delete("runcrate"); err != nil {
+		t.Fatal(err)
+	}
+	if store.Disabled("runcrate") {
+		t.Fatal("deleted provider still disabled in the snapshot")
+	}
+	auths, err = dbStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(auths) != 2 {
+		t.Fatalf("accounts after delete = %+v, want groq and antigravity", auths)
+	}
+	for _, a := range auths {
+		if a.Provider == "runcrate" {
+			t.Fatalf("deleted provider account remains: %+v", auths)
+		}
+	}
+	if removed, err := dbStore.RemoveProvider("runcrate"); err != nil || removed != 0 {
+		t.Fatalf("second RemoveProvider = %d, %v, want 0/nil", removed, err)
+	}
+}
+
+func TestAdminDeleteProviderBuiltinAndRestart(t *testing.T) {
+	_, store, dir := newProviderStoreDB(t)
+	dbStore := store.authStore
+	if err := dbStore.Save([]*auth.Auth{{Provider: "codex", AccessToken: "t", RefreshToken: "r"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	router := &multi.MultiBackend{
+		Codex:  &integrationStub{},
+		Combos: multi.NewCombos(filepath.Join(dir, "combos.jsonc")),
+	}
+	router.Disabled = store
+	s := NewServer(router, "admin", newTestUsageStore(t),
+		WithAuthStore(dbStore),
+		WithProviderStore(store),
+		WithCombos(router.Combos),
+	)
+	h := s.Handler()
+
+	// A built-in provider is deletable from the panel now (the credentials
+	// can be restored with `seavxrouter login`).
+	rec := doRequest(h, "DELETE", "/v1/admin/providers/codex", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete builtin = %d body %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Name            string `json:"name"`
+		RemovedAccounts int    `json:"removed_accounts"`
+		RestartRequired bool   `json:"restart_required"`
+	}
+	decodeBody(t, rec, &resp)
+	if resp.Name != "codex" || resp.RemovedAccounts != 1 || !resp.RestartRequired {
+		t.Fatalf("delete response = %+v", resp)
+	}
+	if auths, err := dbStore.Load(); err == nil && len(auths) != 0 {
+		t.Fatalf("accounts after delete = %+v", auths)
+	}
+
+	// Unknown provider: 404, and reserved names stay rejected.
+	if rec := doRequest(h, "DELETE", "/v1/admin/providers/codex", "admin", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("second delete = %d body %s, want 404", rec.Code, rec.Body.String())
+	}
+	if rec := doRequest(h, "DELETE", "/v1/admin/providers/combo", "admin", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("reserved delete = %d body %s, want 400", rec.Code, rec.Body.String())
+	}
+}
+
+// integrationStub is the minimal backend the provider endpoints touch.
+type integrationStub struct{ chatStub }

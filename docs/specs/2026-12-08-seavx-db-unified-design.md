@@ -1,6 +1,7 @@
 # Design: Unified `seavx.db` (Keys, Usage, Request Metadata)
 
-Status: Proposed (spec only — no implementation in this change)
+Status: Implemented (keys, usage, request metadata, audit, admin auth,
+provider toggles and provider credentials)
 Date: 2026-12-08
 Part of a three-spec split; see
 [`2026-12-08-seavx-db-admin-auth-design.md`](2026-12-08-seavx-db-admin-auth-design.md)
@@ -19,8 +20,9 @@ SeavxRouter keeps state in three places:
 2. `~/.seavx/keys.db` (`-keys-db`) — tenant API keys in `api_keys`
    (`internal/httpapi/keys.go`).
 3. `~/.seavx/auth.jsonc` — upstream provider credentials
-   (`internal/auth/auth.go`). This file is **not** in scope; provider
-   credentials stay there.
+   (`internal/auth/auth.go`). Unified mode imports this file once into
+   `providers.accounts` (see below); the file is left untouched as a
+   backup and is the store again under `-db off`.
 
 `request_logs` exists only because it stores request/response bodies
 (pruned to the newest 1000 rows, `logRetention`); `request_stats` stores
@@ -40,7 +42,6 @@ single metadata table is enough.
 
 ## Non-Goals
 
-- Moving upstream provider credentials (`auth.jsonc`) into SQLite.
 - Storing, replaying, or redacting request/response bodies.
 - Changing wire formats, routing, compression, or provider engines.
 - Admin authentication and provider toggles; those are separate specs.
@@ -221,7 +222,7 @@ signing key, no `jwt_signing_key` row, and no `SEAVX_JWT_SECRET`.
 
 ```sql
 CREATE TABLE IF NOT EXISTS app_secrets (
-    key        TEXT PRIMARY KEY,   -- 'setup_token', 'legacy_import_v1'
+    key        TEXT PRIMARY KEY,   -- 'setup_token', 'legacy_import_v1', 'auth_import_v1'
     value      TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -242,22 +243,27 @@ CREATE INDEX IF NOT EXISTS login_attempts_ip_ts ON login_attempts(ip, ts);
 CREATE INDEX IF NOT EXISTS login_attempts_ts    ON login_attempts(ts);
 ```
 
-### `providers` (operator state overlay)
+### `providers` (operator state plus credentials)
 
 ```sql
 CREATE TABLE IF NOT EXISTS providers (
-    name        TEXT PRIMARY KEY,         -- canonical provider name
-    type        TEXT NOT NULL DEFAULT '', -- builtin | custom (last known)
+    name        TEXT PRIMARY KEY,          -- canonical provider name
+    type        TEXT NOT NULL DEFAULT '',  -- builtin | custom (last known)
     disabled    INTEGER NOT NULL DEFAULT 0,
-    disabled_at TEXT,                     -- first disable time; NULL while enabled
+    disabled_at TEXT,                      -- first disable time; NULL while enabled
     updated_at  TEXT NOT NULL,
-    updated_by  TEXT NOT NULL DEFAULT ''  -- admin username, or "master"
+    updated_by  TEXT NOT NULL DEFAULT '',  -- admin username, or "master"
+    accounts    TEXT NOT NULL DEFAULT '[]' -- stored credentials (JSON array)
 );
 ```
 
-Rows are upserted on the first toggle and kept after re-enable
-(`disabled` flips to 0, `disabled_at` clears). Semantics live in the
-provider-controls spec.
+Rows are upserted on the first toggle or credential write and kept after
+re-enable (`disabled` flips to 0, `disabled_at` clears). `accounts` holds
+the same JSON array `auth.jsonc` used to hold, so a provider row carries
+both its operator toggle and its credentials; deleting the provider
+deletes the row. `accounts` is added to pre-existing databases by a
+`pragma_table_info` check (`CREATE TABLE IF NOT EXISTS` does not alter an
+existing table). Semantics live in the provider-controls spec.
 
 ## Maintenance
 
@@ -306,6 +312,7 @@ matters: keys first, so `usage` and `requests` rows can be attributed.
 | `compression` | `compression` | All rows | — |
 | `admin_audit` | `admin_audit` | All rows (`ts`, actor, action, target, detail) | — |
 | `request_logs` | — | Nothing | **The whole table**: bodies and its detail rows. Metadata survives via `request_stats`; rows from before `request_stats` was populated may have empty later-added columns (accepted loss, logged with counts) |
+| `auth.jsonc` | `providers.accounts` | Every account, one row per provider, same merge/identity rules as the file store | — |
 
 - Imported `request_stats.response_bytes` / `request_bytes` keep the
   legacy meaning (handler bytes, uncompressed). New rows use the wire
@@ -313,17 +320,23 @@ matters: keys first, so `usage` and `requests` rows can be attributed.
   practice because the server does not gzip HTTP responses today.
 - Revoked keys are imported too — history attribution stays joinable
   and the rows are cheap.
-- `auth.jsonc` is never read, copied, or modified by the import.
+- The usage/keys import never reads, copies, or modifies `auth.jsonc`.
+  Provider credentials are imported separately, guarded by the
+  `app_secrets` row `auth_import_v1`: the file is parsed once, its
+  accounts copied into `providers.accounts`, and the file itself is left
+  untouched as a backup. A provider deleted afterwards does not come back
+  on the next boot because the marker suppresses a re-import.
 
 ### Rollback caveat
 
 `-db off` restores the legacy files exactly as they were before the
 switch, so it is lossless only for pre-switch data. Anything written
 while unified mode was active (new tenant keys, usage, audit rows,
-provider toggles, admin credentials/sessions) lives only in `seavx.db`
-and is never written back. Rolling back drops it from the running
-server's view. Admin auth and provider toggles have no legacy
-equivalent; see the auth spec for the legacy-mode behaviour.
+provider toggles, provider credentials, admin credentials/sessions)
+lives only in `seavx.db` and is never written back. Rolling back drops it
+from the running server's view. Admin credentials and provider toggles
+have no legacy equivalent; credentials fall back to `auth.jsonc` as it
+was before the switch. See the auth spec for the legacy-mode behaviour.
 
 ## What Is Stored From a Chat Request
 

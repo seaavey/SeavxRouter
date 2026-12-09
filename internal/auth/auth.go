@@ -4,8 +4,10 @@ package auth
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,8 +51,19 @@ func (a *Auth) Label() string {
 	return ""
 }
 
-// AuthStore reads and writes the JSONC credentials file.
-type AuthStore struct{ Path string }
+// AuthStore reads and writes provider accounts. With DB/ReadDB set (unified
+// mode) accounts live in the seavx.db providers table; otherwise they live in
+// the JSONC credentials file at Path (legacy mode).
+type AuthStore struct {
+	Path string
+	// DB is the single-connection write handle and ReadDB the pooled read
+	// handle over seavx.db. Both set selects the database-backed store.
+	DB     *sql.DB
+	ReadDB *sql.DB
+}
+
+// dbMode reports whether accounts live in seavx.db.
+func (s AuthStore) dbMode() bool { return s.DB != nil }
 
 // DefaultPath returns ~/.seavx/auth.jsonc.
 func DefaultPath() string {
@@ -61,9 +74,12 @@ func DefaultPath() string {
 	return filepath.Join(home, ".seavx", "auth.jsonc")
 }
 
-// Load parses the credentials file, accepting both the legacy single-object
-// form and the current array form.
+// Load parses the stored accounts, accepting both the legacy single-object
+// JSONC form and the current array form (or the providers table in db mode).
 func (s AuthStore) Load() ([]*Auth, error) {
+	if s.dbMode() {
+		return s.loadDB()
+	}
 	data, err := os.ReadFile(s.Path)
 	if err != nil {
 		return nil, err
@@ -80,6 +96,18 @@ func (s AuthStore) Load() ([]*Auth, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", s.Path, err)
 	}
+	if err := normalizeAuths(auths); err != nil {
+		return nil, fmt.Errorf("%s: %w", s.Path, err)
+	}
+	if len(auths) == 0 {
+		return nil, fmt.Errorf("%s contains no accounts", s.Path)
+	}
+	return auths, nil
+}
+
+// normalizeAuths fills the default provider and rejects accounts missing the
+// token their provider needs. Shared by the file and database loads.
+func normalizeAuths(auths []*Auth) error {
 	for _, a := range auths {
 		if a.Provider == "" {
 			a.Provider = "antigravity"
@@ -88,13 +116,10 @@ func (s AuthStore) Load() ([]*Auth, error) {
 		// the rest rotate tokens through a refresh_token. Custom providers
 		// carry their base URL and also authenticate with a bare key.
 		if a.RefreshToken == "" && refreshTokenProviders[a.Provider] {
-			return nil, fmt.Errorf("%s: an account has no refresh_token; run login again", s.Path)
+			return errors.New("an account has no refresh_token; run login again")
 		}
 	}
-	if len(auths) == 0 {
-		return nil, fmt.Errorf("%s contains no accounts", s.Path)
-	}
-	return auths, nil
+	return nil
 }
 
 // refreshTokenProviders lists built-in providers whose credentials must be
@@ -113,6 +138,9 @@ var storeMu sync.Mutex
 func (s AuthStore) Save(auths []*Auth) error {
 	storeMu.Lock()
 	defer storeMu.Unlock()
+	if s.dbMode() {
+		return s.saveDB(auths)
+	}
 	var existing []*Auth
 	if _, err := os.Stat(s.Path); err == nil {
 		var err error
@@ -167,6 +195,9 @@ func (s AuthStore) write(auths []*Auth) error {
 func (s AuthStore) RemoveProvider(provider string) (int, error) {
 	storeMu.Lock()
 	defer storeMu.Unlock()
+	if s.dbMode() {
+		return s.removeProviderDB(provider)
+	}
 	all, err := s.Load()
 	if os.IsNotExist(err) {
 		return 0, nil
@@ -191,6 +222,14 @@ func (s AuthStore) RemoveProvider(provider string) (int, error) {
 		return removed, nil
 	}
 	return removed, s.write(kept)
+}
+
+// SameAccount reports whether two entries describe the same stored account:
+// equal provider plus a stable identity (email, kiro subject, or the token for
+// bearer-only providers). It is exported so the database-backed store merges
+// accounts with exactly the file store's rules.
+func SameAccount(a, b *Auth) bool {
+	return sameAccount(a, b)
 }
 
 func sameAccount(a, b *Auth) bool {

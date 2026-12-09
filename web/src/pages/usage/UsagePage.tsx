@@ -74,7 +74,7 @@ export default function UsagePage() {
           <div className="flex flex-wrap items-center gap-2">
             <Select
               value={groupBy}
-              onChange={(e) => setGroupBy(e.target.value as UsageGroupBy)}
+              onChange={(value) => setGroupBy(value as UsageGroupBy)}
               aria-label="Kelompokkan berdasarkan"
             >
               <option value="provider">Per provider</option>

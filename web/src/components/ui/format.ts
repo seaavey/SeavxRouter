@@ -109,3 +109,9 @@ export function fmtDuration(ms: number | undefined | null): string {
   if (value < 1000) return `${fmtNum(value)} ms`;
   return `${secondsFmt.format(value / 1000)} s`;
 }
+
+/** Huruf awal besar, sisanya apa adanya: "antigrativy" -> "Antigrativy". */
+export function fmtProvider(name: string | undefined | null): string {
+  if (!name) return "—";
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}

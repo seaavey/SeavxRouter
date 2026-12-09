@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { createAppRouter } from './Router'
 import { AuthProvider } from './contexts/AuthProvider'
+import { SonnerProvider } from './contexts/SonnerProvider'
 import { ThemeProvider } from './contexts/ThemeProvider'
 
 describe('router (smoke)', () => {
@@ -43,6 +44,32 @@ describe('router (smoke)', () => {
     expect(
       (await screen.findByRole('heading', { name: 'Dashboard' })).textContent,
     ).toBe('Dashboard')
+    // The tab title follows the route instead of the static index.html one.
+    expect(document.title).toBe('Seavx - Dashboard')
+    queryClient.clear()
+  }, 30_000)
+
+  it('puts the provider name in the title on a provider detail route', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    window.history.pushState({}, '', '/admin/providers/codex')
+    const router = createAppRouter()
+    await router.load()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <AuthProvider>
+            <SonnerProvider>
+              <RouterProvider router={router} />
+            </SonnerProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    )
+
+    await screen.findAllByRole('link', { name: 'Providers' })
+    expect(document.title).toBe('Seavx - Providers - Codex')
     queryClient.clear()
   }, 30_000)
 })

@@ -721,7 +721,7 @@ func TestWebUI(t *testing.T) {
 		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 			t.Fatalf("GET %s Cache-Control = %q", path, cc)
 		}
-		if !strings.Contains(rec.Body.String(), "SeavxRouter — Admin") || !strings.Contains(rec.Body.String(), `id="root"`) {
+		if !strings.Contains(rec.Body.String(), "Seavx - Dashboard") || !strings.Contains(rec.Body.String(), `id="root"`) {
 			t.Fatalf("GET %s body missing admin SPA markers: %s", path, rec.Body.String())
 		}
 	}

@@ -130,7 +130,7 @@ func TestAdminAuditRecordedOnKeyCreate(t *testing.T) {
 	}
 }
 
-func TestAdminDeleteProviderRefusesBuiltinAndRemovesCustom(t *testing.T) {
+func TestAdminDeleteProviderRemovesBuiltinAndCustom(t *testing.T) {
 	s, _, _, _, _ := newAdminServer(t)
 	h := s.Handler()
 	authPath := filepath.Join(t.TempDir(), "auth.jsonc")
@@ -140,23 +140,29 @@ func TestAdminDeleteProviderRefusesBuiltinAndRemovesCustom(t *testing.T) {
 	}
 	s.authStore = &auth.AuthStore{Path: authPath}
 
-	if rec := doRequest(h, "DELETE", "/v1/admin/providers/antigravity", "admin", ""); rec.Code != http.StatusBadRequest {
-		t.Fatalf("delete builtin = %d body %s, want 400", rec.Code, rec.Body.String())
+	// Built-in providers are deletable from the panel too: the operator
+	// restores them with `seavxrouter login`.
+	rec := doRequest(h, "DELETE", "/v1/admin/providers/antigravity", "admin", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete builtin = %d body %s, want 200", rec.Code, rec.Body.String())
+	}
+	data, err := os.ReadFile(authPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "antigravity") {
+		t.Fatalf("auth file still has the deleted builtin: %s", data)
 	}
 
-	rec := doRequest(h, "DELETE", "/v1/admin/providers/myco", "admin", "")
+	rec = doRequest(h, "DELETE", "/v1/admin/providers/myco", "admin", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete custom = %d body %s", rec.Code, rec.Body.String())
 	}
 	if !strings.Contains(rec.Body.String(), `"restart_required":true`) {
 		t.Fatalf("delete custom body = %s, want restart_required", rec.Body.String())
 	}
-	data, err := os.ReadFile(authPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(data), "myco") || !strings.Contains(string(data), "antigravity") {
-		t.Fatalf("auth file after delete = %s", data)
+	if _, err := os.Stat(authPath); !os.IsNotExist(err) {
+		t.Fatalf("auth file must be gone after the last account: %v", err)
 	}
 
 	if rec := doRequest(h, "DELETE", "/v1/admin/providers/myco", "admin", ""); rec.Code != http.StatusNotFound {

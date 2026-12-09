@@ -6,15 +6,21 @@ import {
   Power,
   PowerOff,
   RefreshCw,
+  Trash2,
 } from "lucide-react";
 import { Button, ResponsiveDialog } from "@/components/ui";
 import { formatProviderName } from "@/lib/providers";
 
 /**
- * Toolbar halaman detail: kembali ke daftar, muat ulang, lihat logs, dan
- * toggle enable/disable provider. Menonaktifkan butuh konfirmasi (model
- * hilang dari katalog publik saat itu juga); mengaktifkan langsung
- * berlaku tanpa dialog.
+ * Toolbar halaman detail: kembali ke daftar, muat ulang, lihat logs, toggle
+ * enable/disable, dan hapus kredensial provider. Menonaktifkan dan menghapus
+ * butuh konfirmasi (model hilang dari katalog publik saat itu juga);
+ * mengaktifkan langsung berlaku tanpa dialog.
+ *
+ * Deleting drops every stored account for the provider, built-in or custom;
+ * a built-in provider comes back with `seavxrouter login`, a custom one must
+ * be added again. The running server keeps using its in-memory accounts until
+ * it is restarted, so the dialog says so.
  */
 export function ProviderToolbar({
   providerName,
@@ -23,6 +29,9 @@ export function ProviderToolbar({
   onToggleProvider,
   onRefresh,
   refreshing,
+  deletingProvider = false,
+  onDeleteProvider,
+  providerType,
 }: {
   providerName: string;
   providerDisabled: boolean;
@@ -30,9 +39,14 @@ export function ProviderToolbar({
   onToggleProvider: (disabled: boolean) => void;
   onRefresh: () => void;
   refreshing: boolean;
+  deletingProvider?: boolean;
+  onDeleteProvider?: () => void;
+  providerType?: string;
 }) {
   const [confirmDisable, setConfirmDisable] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const label = formatProviderName(providerName);
+  const isCustom = providerType === "custom";
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <BackLink />
@@ -74,6 +88,18 @@ export function ProviderToolbar({
           />
           {refreshing ? "Memuat…" : "Muat ulang"}
         </button>
+        {onDeleteProvider && (
+          <button
+            type="button"
+            onClick={() => setConfirmDelete(true)}
+            disabled={deletingProvider}
+            title="Hapus kredensial provider ini"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-danger transition-colors hover:bg-danger-soft focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50"
+          >
+            <Trash2 size={12} aria-hidden="true" />
+            {deletingProvider ? "Menghapus…" : "Hapus provider"}
+          </button>
+        )}
         <span aria-hidden="true" className="h-3.5 w-px bg-border" />
         <Link
           to="/logs"
@@ -107,6 +133,38 @@ export function ProviderToolbar({
               }}
             >
               {togglingProvider ? "Memproses…" : "Nonaktifkan"}
+            </Button>
+          </>
+        }
+      />
+      <ResponsiveDialog
+        open={confirmDelete}
+        title={`Hapus provider "${label}"?`}
+        description={
+          isCustom
+            ? "Semua API key dan base URL provider custom ini dihapus dari penyimpanan. Provider bisa ditambahkan lagi kapan saja. Server yang sedang berjalan tetap memakai akun di memori sampai di-restart."
+            : "Semua akun login provider bawaan ini dihapus dari penyimpanan. Provider bisa dipulihkan dengan `seavxrouter login` untuk provider ini. Server yang sedang berjalan tetap memakai akun di memori sampai di-restart."
+        }
+        onClose={() => setConfirmDelete(false)}
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              data-autofocus
+              onClick={() => setConfirmDelete(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="dangerSolid"
+              disabled={deletingProvider}
+              onClick={() => {
+                onDeleteProvider?.();
+                setConfirmDelete(false);
+              }}
+            >
+              {deletingProvider ? "Menghapus…" : "Hapus provider"}
             </Button>
           </>
         }

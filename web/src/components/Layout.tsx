@@ -4,7 +4,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Route, X } from "lucide-react";
 import { adminStatusQueryOptions } from "@/lib/queries";
 import { formatProviderName } from "@/lib/providers";
+import documentTitle from "@/lib/documentTitle";
 import useAdmin from "@/hooks/useAdmin";
+import useDocumentTitle from "@/hooks/useDocumentTitle";
 import useTheme from "@/hooks/useTheme";
 import Sidebar, { SidebarFooter } from "./Sidebar";
 import Navigation from "./Navigation";
@@ -56,6 +58,10 @@ export default function Layout({ connectionError }: { connectionError: boolean }
       providerName = formatProviderName(providerSegment);
     }
   }
+
+  // Browser tab: "Seavx - Dashboard", "Seavx - Providers - Codex", etc.
+  // Lives here so every route is covered without each page setting it.
+  useDocumentTitle(documentTitle(pageTitle, providerName));
 
   const lock = () => {
     logout();

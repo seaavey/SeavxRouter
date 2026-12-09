@@ -1,6 +1,7 @@
 # Design Index: Unified DB, Admin Auth, Provider Controls
 
-Status: Proposed (spec set — no implementation in this change)
+Status: Implemented (unified DB, admin auth, provider controls);
+provider credentials now move into `providers.accounts` too
 Date: 2026-12-08
 
 This document used to contain one combined design for a unified
@@ -11,7 +12,7 @@ each can be reviewed, rolled out, and rolled back independently:
 | --- | --- |
 | [`2026-12-08-seavx-db-unified-design.md`](2026-12-08-seavx-db-unified-design.md) | `-db` flag and mode matrix, unified schema, legacy import, request metadata, byte counting, maintenance, rollback caveat |
 | [`2026-12-08-admin-auth-design.md`](2026-12-08-admin-auth-design.md) | First-run setup, password login, opaque session tokens, cookie/CSRF/CORS, `adminAuth`, legacy-mode fallback, frontend cutover |
-| [`2026-12-08-provider-controls-design.md`](2026-12-08-provider-controls-design.md) | Provider disable/enable (DB + file store, enforcement in `internal/multi`) and the global `hide_except` model action |
+| [`2026-12-08-provider-controls-design.md`](2026-12-08-provider-controls-design.md) | Provider disable/enable (DB + file store, enforcement in `internal/multi`), provider credential storage in `providers.accounts`, per-provider delete, and the global `hide_except` model action |
 
 ## Decisions carried across the set
 

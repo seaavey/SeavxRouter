@@ -15,6 +15,7 @@ import LogsPage from './pages/logs/LogsPage'
 import SettingsPage from './pages/settings/SettingsPage'
 import KeysPage from './pages/keys/KeysPage'
 import ModelsPage from './pages/models/ModelsPage'
+import { parseModelsSearch, type ModelsSearch } from './pages/models/modelsFilters'
 import PlaygroundPage from './pages/playground/PlaygroundPage'
 import UsagePage from './pages/usage/UsagePage'
 import AuditPage from './pages/audit/AuditPage'
@@ -141,6 +142,8 @@ export const keysRoute = createRoute({
 export const modelsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/models',
+  validateSearch: (search: Record<string, unknown>): ModelsSearch =>
+    parseModelsSearch(search),
   component: ModelsPage,
 })
 // ?model= lets the Models page deep-link into a prefilled Playground test.

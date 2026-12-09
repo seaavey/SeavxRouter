@@ -53,7 +53,18 @@ export default function ConfigCard({
           <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
             <Entry label="Listen address (-listen)" value={config.listen_addr} />
             <Entry label="Default model (-default-model)" value={config.default_model} />
-            <Entry label="File kredensial (-auth-file)" value={config.auth_file} />
+            <Entry
+              label={
+                config.credentials_in_db
+                  ? "Kredensial provider"
+                  : "File kredensial (-auth-file)"
+              }
+              value={
+                config.credentials_in_db
+                  ? "seavx.db (tabel providers)"
+                  : config.auth_file
+              }
+            />
             <Entry label="File combo (-combos)" value={config.combos_file} />
             <Entry label="File model tersembunyi" value={config.hidden_models_file} />
             <Entry label="File harga (-pricing)" value={config.pricing_file} />

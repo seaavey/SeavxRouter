@@ -158,7 +158,7 @@ func TestDBDisabledProvidersLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := NewDBDisabledProviders(db)
+	store := NewProviderStore(db)
 
 	if store.Disabled("codex") {
 		t.Fatal("provider with no row must read as enabled")
@@ -256,7 +256,7 @@ func TestDBDisabledProvidersLifecycle(t *testing.T) {
 	}
 
 	// A fresh store over the same DB sees the persisted state.
-	reloaded := NewDBDisabledProviders(db)
+	reloaded := NewProviderStore(db)
 	if reloaded.Disabled("cloudflare") {
 		t.Fatal("reloaded store revived a deleted row")
 	}

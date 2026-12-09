@@ -161,6 +161,8 @@ export interface AdminConfig {
   listen_addr?: string
   default_model?: string
   auth_file?: string
+  /** True when provider credentials live in seavx.db instead of auth.jsonc. */
+  credentials_in_db?: boolean
   combos_file?: string
   hidden_models_file?: string
   pricing_file?: string

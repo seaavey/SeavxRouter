@@ -90,7 +90,7 @@ describe('ModelsPage hide_except', () => {
       // Check one keeper, then open the confirm dialog: it names what
       // stays visible and how many models will be hidden.
       fireEvent.click(screen.getByLabelText('Tetap tampilkan respan/aion-2.0'))
-      fireEvent.click(screen.getByRole('button', { name: 'Sembunyikan sisanya' }))
+      fireEvent.click(screen.getByRole('button', { name: /Sembunyikan sisanya/ }))
       const dialog = await screen.findByRole('dialog')
       expect(within(dialog).getByText('respan/aion-2.0')).toBeTruthy()
       expect(dialog.textContent).toContain('2 model lainnya')
@@ -104,7 +104,7 @@ describe('ModelsPage hide_except', () => {
       expect(calls.some((c) => c.method === 'POST')).toBe(false)
 
       // Reopen and confirm: exactly the checked model goes out as ids.
-      fireEvent.click(screen.getByRole('button', { name: 'Sembunyikan sisanya' }))
+      fireEvent.click(screen.getByRole('button', { name: /Sembunyikan sisanya/ }))
       const reopened = await screen.findByRole('dialog')
       fireEvent.click(within(reopened).getByRole('button', { name: 'Sembunyikan sisanya' }))
 

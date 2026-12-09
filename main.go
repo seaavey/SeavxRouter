@@ -213,7 +213,7 @@ func main() {
 
 	if checkMode {
 		slog.SetLogLoggerLevel(slog.LevelWarn)
-		os.Exit(runCheck(ctx, *authFile, *apiBase, checkProviders))
+		os.Exit(runCheck(ctx, *dbFlag, *authFile, *apiBase, checkProviders))
 	}
 
 	if tuiMode {
@@ -245,7 +245,14 @@ func main() {
 	}
 
 	if loginMode {
-		store := auth.AuthStore{Path: *authFile}
+		// Unified mode writes the new account to seavx.db, like every other
+		// credential path; -db off keeps auth.jsonc.
+		store, closeDB, storeErr := providerCLIStore(*dbFlag, *authFile)
+		if storeErr != nil {
+			slog.Error("cannot open provider store", "err", storeErr)
+			os.Exit(1)
+		}
+		defer closeDB()
 		var err error
 		switch loginProvider {
 		case "antigravity":
@@ -283,11 +290,46 @@ func main() {
 	}
 
 	var provider backend.BackendAPI
+	unified := !storeDisabled(*dbFlag)
+	// In unified mode provider accounts live in seavx.db (providers.accounts):
+	// the database is opened and auth.jsonc imported *before* the engines are
+	// built. Legacy mode (-db off) keeps auth.jsonc as the store.
+	var seavxDB *httpapi.DB
+	var providerStore *httpapi.ProviderStore
 	store := auth.AuthStore{Path: *authFile}
-	auths, err := store.Load()
+	var auths []*auth.Auth
+	var err error
+	if unified {
+		seavxDB, err = httpapi.OpenSeavxDB(*dbFlag)
+		if err != nil {
+			slog.Error("cannot open seavx db", "err", err)
+			os.Exit(1)
+		}
+		defer seavxDB.Close()
+		providerStore = httpapi.NewProviderStore(seavxDB)
+		if err := providerStore.ImportAuthFile(*authFile); err != nil {
+			slog.Error("cannot import auth.jsonc into seavx db", "err", err)
+			os.Exit(1)
+		}
+		auths, err = providerStore.Accounts()
+		if err != nil {
+			slog.Error("cannot load provider accounts from seavx db", "err", err)
+			os.Exit(1)
+		}
+	} else {
+		auths, err = store.Load()
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cannot load credentials (%v)\nRun: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|ccode|opencode]\n", err)
 		os.Exit(1)
+	}
+	// Provider engines read accounts through this value; unified mode reads
+	// the database on each account refresh, legacy mode the JSONC file. Path
+	// stays set in unified mode: engines use it for the account cache's
+	// stat-based change detection and for the "stored in ..." login message.
+	accountStore := store
+	if unified {
+		accountStore = auth.AuthStore{Path: *dbFlag, DB: seavxDB.Write(), ReadDB: seavxDB.Read()}
 	}
 	accounts := groupAuths(auths)
 	combosPath := *combosFile
@@ -298,12 +340,12 @@ func main() {
 		Combos:       multi.NewCombos(combosPath),
 		CustomModels: multi.NewCustomModels(filepath.Join(filepath.Dir(*authFile), "custom-models.txt")),
 		// Legacy-mode toggle store; unified mode replaces it with the
-		// seavx.db-backed store once the database is open (before serving).
+		// seavx.db-backed store below.
 		Disabled: multi.NewFileDisabledProviders(filepath.Join(filepath.Dir(*authFile), "disabled-providers.txt")),
 	}
 	var warmup []func()
 	if len(accounts.antigravity) > 0 {
-		engine, err := antigravity.NewEngine(store, *apiBase, accounts.antigravity)
+		engine, err := antigravity.NewEngine(accountStore, *apiBase, accounts.antigravity)
 		if err != nil {
 			slog.Error("cannot start antigravity", "err", err)
 			os.Exit(1)
@@ -313,7 +355,7 @@ func main() {
 		multi.Antigravity = engine
 	}
 	if len(accounts.codex) > 0 {
-		engine, err := codex.NewCodexEngine(store, accounts.codex)
+		engine, err := codex.NewCodexEngine(accountStore, accounts.codex)
 		if err != nil {
 			slog.Error("cannot start codex", "err", err)
 			os.Exit(1)
@@ -323,7 +365,7 @@ func main() {
 		multi.Codex = engine
 	}
 	if len(accounts.codebuddy) > 0 {
-		engine, err := codebuddy.NewCodeBuddyEngine(store, accounts.codebuddy)
+		engine, err := codebuddy.NewCodeBuddyEngine(accountStore, accounts.codebuddy)
 		if err != nil {
 			slog.Error("cannot start codebuddy", "err", err)
 			os.Exit(1)
@@ -335,7 +377,7 @@ func main() {
 		multi.CodeBuddy = engine
 	}
 	if len(accounts.qoder) > 0 {
-		engine, err := qoder.NewQoderEngine(store, accounts.qoder)
+		engine, err := qoder.NewQoderEngine(accountStore, accounts.qoder)
 		if err != nil {
 			slog.Error("cannot start qoder", "err", err)
 			os.Exit(1)
@@ -347,7 +389,7 @@ func main() {
 		multi.Qoder = engine
 	}
 	if len(accounts.kiro) > 0 {
-		engine, err := kiro.NewKiroEngine(store, accounts.kiro)
+		engine, err := kiro.NewKiroEngine(accountStore, accounts.kiro)
 		if err != nil {
 			slog.Error("cannot start kiro", "err", err)
 			os.Exit(1)
@@ -359,7 +401,7 @@ func main() {
 		multi.Kiro = engine
 	}
 	if len(accounts.verboo) > 0 {
-		engine, err := verboo.NewEngine(store, accounts.verboo)
+		engine, err := verboo.NewEngine(accountStore, accounts.verboo)
 		if err != nil {
 			slog.Error("cannot start verboo", "err", err)
 			os.Exit(1)
@@ -369,7 +411,7 @@ func main() {
 		multi.Verboo = engine
 	}
 	if len(accounts.nvidia) > 0 {
-		engine, err := upstream.NewEngine("nvidia", upstream.Providers["nvidia"].ResolveBaseURL(), store, accounts.nvidia)
+		engine, err := upstream.NewEngine("nvidia", upstream.Providers["nvidia"].ResolveBaseURL(), accountStore, accounts.nvidia)
 		if err != nil {
 			slog.Error("cannot start nvidia", "err", err)
 			os.Exit(1)
@@ -378,7 +420,7 @@ func main() {
 		multi.NVIDIA = engine
 	}
 	if len(accounts.groq) > 0 {
-		engine, err := upstream.NewEngine("groq", upstream.Providers["groq"].ResolveBaseURL(), store, accounts.groq)
+		engine, err := upstream.NewEngine("groq", upstream.Providers["groq"].ResolveBaseURL(), accountStore, accounts.groq)
 		if err != nil {
 			slog.Error("cannot start groq", "err", err)
 			os.Exit(1)
@@ -387,7 +429,7 @@ func main() {
 		multi.Groq = engine
 	}
 	if len(accounts.cloudflare) > 0 {
-		engine, err := upstream.NewEngine("cloudflare", upstream.Providers["cloudflare"].ResolveBaseURL(), store, accounts.cloudflare)
+		engine, err := upstream.NewEngine("cloudflare", upstream.Providers["cloudflare"].ResolveBaseURL(), accountStore, accounts.cloudflare)
 		if err != nil {
 			slog.Error("cannot start cloudflare", "err", err)
 			os.Exit(1)
@@ -398,7 +440,7 @@ func main() {
 		multi.Cloudflare = engine
 	}
 	if len(accounts.ccode) > 0 {
-		engine, err := upstream.NewProviderEngine(upstream.Providers["ccode"], store, accounts.ccode)
+		engine, err := upstream.NewProviderEngine(upstream.Providers["ccode"], accountStore, accounts.ccode)
 		if err != nil {
 			slog.Error("cannot start ccode", "err", err)
 			os.Exit(1)
@@ -414,7 +456,7 @@ func main() {
 			slog.Error("invalid custom provider", "provider", name, "err", err)
 			os.Exit(1)
 		}
-		engine, err := upstream.NewEngine(name, base, store, customAuths)
+		engine, err := upstream.NewEngine(name, base, accountStore, customAuths)
 		if err != nil {
 			slog.Error("cannot start "+name, "err", err)
 			os.Exit(1)
@@ -440,20 +482,11 @@ func main() {
 
 	var usageStore *httpapi.UsageStore
 	var keyStore *httpapi.KeyStore
-	unified := !storeDisabled(*dbFlag)
 	if unified {
 		// In unified mode the legacy flags are read-only import sources and
 		// every new write goes to seavx.db.
-		seavxDB, err := httpapi.OpenSeavxDB(*dbFlag)
-		if err != nil {
-			slog.Error("cannot open seavx db", "err", err)
-			os.Exit(1)
-		}
 		slog.Info("unified database enabled", "db", *dbFlag)
-		multi.Disabled = httpapi.NewDBDisabledProviders(seavxDB)
-		// Registered before the usage-store defer so the store stops its
-		// writer before the database handles close.
-		defer seavxDB.Close()
+		multi.Disabled = providerStore
 		if !storeDisabled(*usageDB) && *usageDB != httpapi.DefaultUsageDBPath() {
 			slog.Warn("legacy -usage-db path is import-only; new data goes to -db", "usage_db", *usageDB, "db", *dbFlag)
 		}
@@ -536,13 +569,13 @@ func main() {
 		httpapi.WithCompression(compressor),
 		httpapi.WithListenAddr(*listen),
 		httpapi.WithCombos(multi.Combos),
-		httpapi.WithAuthStore(auth.AuthStore{Path: *authFile}),
+		httpapi.WithAuthStore(accountStore),
 		httpapi.WithDefaultModel(*defaultModel),
 		httpapi.WithAuthFile(*authFile),
 		httpapi.WithPricingFile(*pricingFile),
 	}
 	if unified {
-		serverOpts = append(serverOpts, httpapi.WithSeavxDB(*dbFlag))
+		serverOpts = append(serverOpts, httpapi.WithSeavxDB(*dbFlag), httpapi.WithProviderStore(providerStore))
 	} else {
 		if usageStore != nil {
 			serverOpts = append(serverOpts, httpapi.WithUsageDBPath(*usageDB))
@@ -780,8 +813,13 @@ func newChecker(name string, accounts providerAccounts, store auth.AuthStore, ap
 // checkTimeout bounds one provider's live credential and model check.
 const checkTimeout = 45 * time.Second
 
-func runCheck(ctx context.Context, authFile, apiBase string, providers []string) int {
-	store := auth.AuthStore{Path: authFile}
+func runCheck(ctx context.Context, dbPath, authFile, apiBase string, providers []string) int {
+	store, closeDB, err := providerCLIStore(dbPath, authFile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cannot open provider store: %v\n", err)
+		return 1
+	}
+	defer closeDB()
 	auths, err := store.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cannot load credentials (%v)\nRun: seavxrouter login [antigravity|codex|codebuddy|qoder|kiro|verboo|nvidia|groq|cloudflare|ccode|opencode]\n", err)
@@ -1052,7 +1090,8 @@ func runProviderCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	}
 	fs := flag.NewFlagSet("seavxrouter provider", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	authFile := fs.String("auth-file", auth.DefaultPath(), "credentials file")
+	authFile := fs.String("auth-file", auth.DefaultPath(), "credentials file (imported into -db when unified)")
+	dbFlag := fs.String("db", httpapi.DefaultDBPath(), `SQLite state file (empty or "off" = legacy auth.jsonc)`)
 	baseURL := fs.String("base-url", "", "add: upstream API base URL, e.g. https://api.example.com/v1")
 	apiKey := fs.String("api-key", "", "add: upstream bearer API key (prompted when empty)")
 	probeModel := fs.String("model", "", "add: model ID used for the chat validation smoke test")
@@ -1074,7 +1113,12 @@ func runProviderCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		return 2
 	}
 
-	store := auth.AuthStore{Path: *authFile}
+	store, closeDB, err := providerCLIStore(*dbFlag, *authFile)
+	if err != nil {
+		fmt.Fprintf(stderr, "cannot open provider store: %v\n", err)
+		return 1
+	}
+	defer closeDB()
 	switch action {
 	case "add":
 		return runProviderAdd(store, positional[0], *baseURL, *apiKey, *probeModel, stdin, stdout, stderr)
@@ -1085,10 +1129,29 @@ func runProviderCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	}
 }
 
+// providerCLIStore selects the provider store for the CLI: seavx.db (unified,
+// the default) or auth.jsonc (-db off). Unified mode imports auth.jsonc once so
+// the CLI and the server always agree on where accounts live.
+func providerCLIStore(dbPath, authFile string) (auth.AuthStore, func(), error) {
+	if storeDisabled(dbPath) {
+		return auth.AuthStore{Path: authFile}, func() {}, nil
+	}
+	db, err := httpapi.OpenSeavxDB(dbPath)
+	if err != nil {
+		return auth.AuthStore{}, func() {}, err
+	}
+	store := httpapi.NewProviderStore(db)
+	if err := store.ImportAuthFile(authFile); err != nil {
+		db.Close()
+		return auth.AuthStore{}, func() {}, err
+	}
+	return store.AuthStore(), func() { db.Close() }, nil
+}
+
 func providerUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: seavxrouter provider add <name> -base-url URL [-api-key KEY] [-model ID] [-auth-file path]")
-	fmt.Fprintln(w, "       seavxrouter provider list [-auth-file path]")
-	fmt.Fprintln(w, "       seavxrouter provider remove <name> [-auth-file path]")
+	fmt.Fprintln(w, "usage: seavxrouter provider add <name> -base-url URL [-api-key KEY] [-model ID] [-db path|-auth-file path]")
+	fmt.Fprintln(w, "       seavxrouter provider list [-db path|-auth-file path]")
+	fmt.Fprintln(w, "       seavxrouter provider remove <name> [-db path|-auth-file path]")
 }
 
 func normalizeCustomProviderName(raw string) (string, error) {
@@ -1180,7 +1243,7 @@ func runProviderAdd(store auth.AuthStore, rawName, rawBaseURL, rawKey, rawProbeM
 	}
 
 	existing, err := store.Load()
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, auth.ErrNoAccounts) {
 		fmt.Fprintf(stderr, "cannot load credentials: %v\n", err)
 		return 1
 	}
@@ -1230,7 +1293,7 @@ func runProviderAdd(store auth.AuthStore, rawName, rawBaseURL, rawKey, rawProbeM
 func runProviderList(store auth.AuthStore, stdout, stderr io.Writer) int {
 	auths, err := store.Load()
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, auth.ErrNoAccounts) {
 			fmt.Fprintln(stdout, "no custom providers")
 			return 0
 		}

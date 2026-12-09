@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import useDelayedBusy from "@/hooks/useDelayedBusy";
 import useDelayedFlag from "@/hooks/useDelayedFlag";
+import useDeleteProvider from "@/hooks/useDeleteProvider";
 import useProviderDetail from "@/hooks/useProviderDetail";
 import useProviderEnabled from "@/hooks/useProviderEnabled";
 import useProviderLogs from "@/hooks/useProviderLogs";
@@ -30,9 +31,17 @@ import ProviderDetailSkeleton from "@/components/skeletons/provider-detail/Provi
 export default function ProviderDetailPage() {
   const { name } = useParams({ from: "/providers/$name" });
   const qc = useQueryClient();
+  const navigate = useNavigate();
 
   const detail = useProviderDetail(name);
   const setProviderEnabled = useProviderEnabled();
+  const deleteProvider = useDeleteProvider();
+  // Deleting drops the provider from the catalog; go back to the list instead
+  // of leaving the user on a detail page whose data no longer exists.
+  const removeProvider = () =>
+    deleteProvider.mutate(name, {
+      onSuccess: () => void navigate({ to: "/providers" }),
+    });
   const usage = useProviderUsage(name);
   const {
     provider,
@@ -143,12 +152,15 @@ export default function ProviderDetailPage() {
         <ProviderToolbar
           providerName={provider.name}
           providerDisabled={provider.disabled}
+          providerType={provider.type}
           togglingProvider={setProviderEnabled.isPending}
           onToggleProvider={(disabled) =>
             setProviderEnabled.mutate({ name: provider.name, disabled })
           }
           onRefresh={refresh}
           refreshing={refreshing}
+          deletingProvider={deleteProvider.isPending}
+          onDeleteProvider={removeProvider}
         />
         <ProviderDetailSkeleton toolbar={false} label="Memuat ulang provider…" />
       </div>
@@ -223,12 +235,15 @@ export default function ProviderDetailPage() {
       <ProviderToolbar
         providerName={provider.name}
         providerDisabled={provider.disabled}
+        providerType={provider.type}
         togglingProvider={setProviderEnabled.isPending}
         onToggleProvider={(disabled) =>
           setProviderEnabled.mutate({ name: provider.name, disabled })
         }
         onRefresh={refresh}
         refreshing={refreshing}
+        deletingProvider={deleteProvider.isPending}
+        onDeleteProvider={removeProvider}
       />
 
       <ProviderHeader

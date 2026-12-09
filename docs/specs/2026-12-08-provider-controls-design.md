@@ -104,21 +104,65 @@ CREATE TABLE IF NOT EXISTS providers (
     disabled    INTEGER NOT NULL DEFAULT 0,
     disabled_at TEXT,
     updated_at  TEXT NOT NULL,
-    updated_by  TEXT NOT NULL DEFAULT ''
+    updated_by  TEXT NOT NULL DEFAULT '',
+    accounts    TEXT NOT NULL DEFAULT '[]' -- stored credentials (unified mode)
 );
 ```
 
+`accounts` holds the same JSON array `auth.jsonc` used to hold; see
+[Credentials in `seavx.db`](#credentials-in-seavxdb). The column is added
+to older databases by a `pragma_table_info` check, because `CREATE TABLE
+IF NOT EXISTS` leaves an existing table untouched.
+
 - The table is an operator-state overlay, not the provider registry:
   which providers exist still comes from the configured engines
-  (built-ins wired in `main.go`, customs from `auth.jsonc` accounts). A
+  (built-ins wired in `main.go`, customs from stored accounts). A
   provider with no row is enabled with unknown last-toggle metadata.
+- In unified mode the same row also stores the provider's credentials
+  (`accounts` JSON), replacing `auth.jsonc`; see
+  [Credentials in `seavx.db`](#credentials-in-seavxdb).
 - `name` is canonical: trimmed/lowercased, `cf` folds to `cloudflare`.
 - Upsert on first toggle; keep the row after re-enable (`disabled`
-  flips to 0, `disabled_at` clears). Deleting a custom provider deletes
-  its row, so a later re-add starts enabled.
+  flips to 0, `disabled_at` clears). Deleting a provider (built-in or
+  custom) deletes its row, so a later re-add starts enabled and empty.
 - `type` is an informational snapshot (`builtin`/`custom`) taken at the
   last toggle, never used for routing.
-- Disabling never touches `auth.jsonc` credentials.
+- Disabling never touches stored credentials, in `auth.jsonc` (legacy
+  mode) or in the row's `accounts` column (unified mode).
+
+### Credentials in `seavx.db`
+
+Unified mode moves provider accounts out of `auth.jsonc` into
+`providers.accounts`, so one file owns every piece of server state:
+
+- **Storage:** `accounts` is the exact JSON array `auth.jsonc` held
+  (`provider`, tokens, `email`, `base_url`, …), one column per provider
+  row. New accounts merge by the same identity rules `AuthStore` uses
+  (email, kiro subject, or the bearer token) and replace in place.
+- **Selection:** `auth.AuthStore` gains `DB`/`ReadDB` handles; with them
+  set it reads and writes `providers.accounts` instead of the file.
+  `Path` stays set to the `seavx.db` path so the engine account cache
+  can detect changes and the login message names the real file.
+- **One-time import:** on the first boot `ImportAuthFile` copies
+  `auth.jsonc` into the table, guarded by the `app_secrets` row
+  `auth_import_v1`. The file is never modified or deleted; it remains a
+  backup, and the marker means a provider deleted afterwards does not
+  come back on the next boot.
+- **Hot reload:** `auth.AccountCache` treats a changed `seavx.db`
+  (including its `-wal` sibling) as the reload signal, so a refreshed
+  token still reaches the running engines without a restart.
+- **Rollback:** `-db off` still reads `auth.jsonc`; accounts written
+  while unified mode was active live only in `seavx.db`.
+- **Every writer uses it:** `login`, `seavxrouter provider
+  add|list|remove`, `seavxrouter check`, `POST /v1/admin/providers` and
+  `DELETE /v1/admin/providers/{name}` all select the same store, so the
+  CLI and the panel cannot disagree about where an account lives.
+
+Deleting a provider drops the whole row (accounts and toggle) and works
+for built-in providers too: their credentials are restorable with
+`seavxrouter login`, a custom provider is added again. The running server
+keeps its in-memory accounts until restarted, so the response carries
+`restart_required: true`.
 
 ### File-Backed Store (legacy mode, `-db off`)
 
@@ -147,8 +191,8 @@ PATCH /v1/admin/providers/{name}   {"disabled": true|false}
 - Canonicalize before lookup: trim/lowercase, `cf` → `cloudflare`.
 - Audit: `provider.disable` / `provider.enable`, actor = admin username
   or `"master"`, detail = canonical name.
-- Deleting a custom provider (`DELETE /v1/admin/providers/{name}`) also
-  calls `Delete(name)` on the store.
+- Deleting any provider (`DELETE /v1/admin/providers/{name}`, built-in
+  or custom) also calls `Delete(name)` on the store, dropping the row.
 
 ### `GET /v1/admin/providers`
 
@@ -180,6 +224,18 @@ PATCH /v1/admin/providers/{name}   {"disabled": true|false}
   catalog and requests to them are rejected, reversible at any time, no
   restart, credentials kept. While disabled the button becomes
   **Aktifkan provider** and acts immediately.
+- `web/src/pages/provider-detail/ProviderToolbar.tsx` also carries a
+  **Hapus provider** button (`Trash2`) for both built-in and custom
+  providers. Confirming calls `DELETE /v1/admin/providers/{name}`,
+  explains that a built-in returns via `seavxrouter login` while a custom
+  provider must be added again, and notes the restart. The page keeps the
+  button visible on the refresh skeleton so the control never disappears
+  mid-refetch.
+- `web/src/hooks/useDeleteProvider.ts` (new, `useX.ts`): the mutation
+  hook behind that button; it invalidates the provider/model/quota
+  queries and toasts success or failure.
+- `ProviderDetailPage.tsx` navigates back to `/providers` after a
+  successful delete, since the detail data no longer exists.
 - `web/src/pages/provider-detail/Overview.tsx`: a `Disabled` badge next
   to the provider name while disabled.
 - `web/src/pages/providers/Columns.tsx`: the same `Disabled` badge in
@@ -280,9 +336,15 @@ POST /v1/admin/models
   skip them, `providerLists()` excludes them from the catalog,
   `HasModel`'s custom-model branch checks them, `Providers()` flags them
   with `Disabled`, and `Quota()` still reports them.
-- `internal/httpapi/db.go`: the `providers` table and its DB-backed
-  `DisabledProviderStore` implementation, wired into `MultiBackend`;
-  refresh after every write.
+- `internal/httpapi/providerstore.go` (new): the `providers` schema
+  (toggle columns plus the `accounts` JSON column), `ProviderStore`
+  (DB-backed `DisabledProviderStore` + credential store), and the
+  one-time `auth.jsonc` import. `internal/httpapi/db.go` registers the
+  table and runs the `accounts` column migration.
+- `internal/auth/dbstore.go` (new): the database half of `AuthStore`
+  (`Load`/`Save`/`RemoveProvider` over `providers.accounts`), selected
+  when `AuthStore.DB` is set, so engine logins and refresh writes reach
+  the same rows the panel reads.
 - `internal/httpapi/admin.go` / `providers.go`: `disabled` field on
   `adminProvider` (disabled ⇒ `models: 0`, catalog not fetched) and
   `handleAdminSetProviderDisabled` for
@@ -295,9 +357,12 @@ POST /v1/admin/models
   (full ID or `owned_by` prefix), blocklist replacement via the existing
   `saveHiddenModels` under `adminMu`, `model.hide_except` audit, and the
   `hidden_count`/`kept` response; the unknown-action message is updated.
-- `main.go`: construct the disabled-providers store next to the auth
-  file in legacy mode (`disabled-providers.txt`) or the DB-backed one in
-  unified mode, and pass it into `MultiBackend`.
+- `main.go`: open `seavx.db` and import `auth.jsonc` before building the
+  engines, use the DB-backed provider store in unified mode (or the
+  next-to-auth-file `disabled-providers.txt` in legacy mode), and route
+  `login`, `check` and `provider add|list|remove` through the same
+  credential store. The 11 built-in engines read accounts through it, so
+  a `login` writes `providers.accounts` rather than `auth.jsonc`.
 
 ## Testing
 

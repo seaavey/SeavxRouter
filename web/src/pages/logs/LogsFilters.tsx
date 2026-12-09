@@ -113,9 +113,9 @@ export default function LogsFilters({
       />
       <Select
         value={providerFilter}
-        onChange={(e) =>
+        onChange={(value) =>
           onFiltersChange({
-            provider: e.target.value === "all" ? undefined : e.target.value,
+            provider: value === "all" ? undefined : value,
           })
         }
         aria-label="Filter provider"
@@ -143,9 +143,9 @@ export default function LogsFilters({
       />
       <Select
         value={statusFilter}
-        onChange={(e) =>
+        onChange={(value) =>
           onFiltersChange({
-            status: e.target.value as LogStatusFilter,
+            status: value as LogStatusFilter,
           })
         }
         aria-label="Filter status"
@@ -157,9 +157,9 @@ export default function LogsFilters({
       </Select>
       <Select
         value={rangeFilter}
-        onChange={(e) =>
+        onChange={(value) =>
           onFiltersChange({
-            range: e.target.value as LogRangeFilter,
+            range: value as LogRangeFilter,
           })
         }
         aria-label="Filter rentang waktu"

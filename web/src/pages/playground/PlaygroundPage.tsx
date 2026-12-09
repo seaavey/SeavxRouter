@@ -160,7 +160,7 @@ export default function PlaygroundPage() {
                 <Select
                   id="pg-model"
                   value={effectiveModel}
-                  onChange={(e) => setModel(e.target.value)}
+                  onChange={setModel}
                   className="mt-1 w-full font-mono text-[12.5px]"
                 >
                   {modelIds.map((id) => (

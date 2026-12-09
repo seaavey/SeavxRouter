@@ -234,7 +234,7 @@ func TestRunProviderCmd(t *testing.T) {
 	}))
 	defer emptySrv.Close()
 	var emptyErr bytes.Buffer
-	if code := runProviderCmd([]string{"add", "empty", "-base-url", emptySrv.URL, "-api-key", "x", "-auth-file", authPath}, strings.NewReader(""), io.Discard, &emptyErr); code != 1 {
+	if code := runProviderCmd([]string{"add", "empty", "-base-url", emptySrv.URL, "-api-key", "x", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, &emptyErr); code != 1 {
 		t.Fatalf("empty catalog exit = %d, want 1", code)
 	}
 	if !strings.Contains(emptyErr.String(), "cannot verify empty") {
@@ -244,7 +244,7 @@ func TestRunProviderCmd(t *testing.T) {
 		t.Fatalf("empty catalog provider was stored: %v", err)
 	}
 
-	code := runProviderCmd([]string{"add", "runcrate", "-base-url", srv.URL + "/", "-api-key", "rc_test", "-auth-file", authPath}, strings.NewReader(""), &out, &errOut)
+	code := runProviderCmd([]string{"add", "runcrate", "-base-url", srv.URL + "/", "-api-key", "rc_test", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), &out, &errOut)
 	if code != 0 {
 		t.Fatalf("add exit = %d, stderr = %s", code, errOut.String())
 	}
@@ -262,7 +262,7 @@ func TestRunProviderCmd(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := runProviderCmd([]string{"list", "-auth-file", authPath}, strings.NewReader(""), &out, &errOut); code != 0 {
+	if code := runProviderCmd([]string{"list", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("list exit = %d, stderr = %s", code, errOut.String())
 	}
 	for _, want := range []string{"NAME", "runcrate", srv.URL, "1"} {
@@ -272,7 +272,7 @@ func TestRunProviderCmd(t *testing.T) {
 	}
 
 	errOut.Reset()
-	if code := runProviderCmd([]string{"add", "runcrate", "-base-url", srv.URL, "-api-key", "bad", "-auth-file", authPath}, strings.NewReader(""), io.Discard, &errOut); code != 1 {
+	if code := runProviderCmd([]string{"add", "runcrate", "-base-url", srv.URL, "-api-key", "bad", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, &errOut); code != 1 {
 		t.Fatalf("bad key exit = %d, want 1", code)
 	}
 	if !strings.Contains(errOut.String(), "cannot verify runcrate") {
@@ -286,13 +286,13 @@ func TestRunProviderCmd(t *testing.T) {
 	// so the account can be topped up later.
 	out.Reset()
 	errOut.Reset()
-	if code := runProviderCmd([]string{"add", "broke", "-base-url", srv.URL, "-api-key", "rc_broke", "-auth-file", authPath}, strings.NewReader(""), &out, &errOut); code != 0 {
+	if code := runProviderCmd([]string{"add", "broke", "-base-url", srv.URL, "-api-key", "rc_broke", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("quota-warning add exit = %d, stderr = %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), "warning:") || !strings.Contains(out.String(), "no allowance") {
 		t.Fatalf("quota-warning output = %s", out.String())
 	}
-	if code := runProviderCmd([]string{"remove", "broke", "-auth-file", authPath}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
+	if code := runProviderCmd([]string{"remove", "broke", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
 		t.Fatalf("remove quota-warning provider exit = %d", code)
 	}
 
@@ -300,49 +300,49 @@ func TestRunProviderCmd(t *testing.T) {
 	// smoke test to a model the operator knows is usable.
 	out.Reset()
 	errOut.Reset()
-	if code := runProviderCmd([]string{"add", "pinned", "-base-url", srv.URL, "-api-key", "rc_free", "-auth-file", authPath}, strings.NewReader(""), &out, &errOut); code != 0 {
+	if code := runProviderCmd([]string{"add", "pinned", "-base-url", srv.URL, "-api-key", "rc_free", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("unpinned add exit = %d, stderr = %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), "warning:") {
 		t.Fatalf("unpinned probe should warn about the paid catalog model: %s", out.String())
 	}
-	if code := runProviderCmd([]string{"remove", "pinned", "-auth-file", authPath}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
+	if code := runProviderCmd([]string{"remove", "pinned", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
 		t.Fatalf("remove unpinned provider exit = %d", code)
 	}
 	out.Reset()
 	errOut.Reset()
-	if code := runProviderCmd([]string{"add", "pinned", "-base-url", srv.URL, "-api-key", "rc_free", "-model", "free-model", "-auth-file", authPath}, strings.NewReader(""), &out, &errOut); code != 0 {
+	if code := runProviderCmd([]string{"add", "pinned", "-base-url", srv.URL, "-api-key", "rc_free", "-model", "free-model", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("model-pinned add exit = %d, stderr = %s", code, errOut.String())
 	}
 	if strings.Contains(out.String(), "warning:") {
 		t.Fatalf("pinned model should validate without warning: %s", out.String())
 	}
-	if code := runProviderCmd([]string{"remove", "pinned", "-auth-file", authPath}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
+	if code := runProviderCmd([]string{"remove", "pinned", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
 		t.Fatalf("remove pinned provider exit = %d", code)
 	}
 
 	errOut.Reset()
-	if code := runProviderCmd([]string{"add", "runcrate", "-base-url", "https://other.example/v1", "-api-key", "rc_test", "-auth-file", authPath}, strings.NewReader(""), io.Discard, &errOut); code != 1 {
+	if code := runProviderCmd([]string{"add", "runcrate", "-base-url", "https://other.example/v1", "-api-key", "rc_test", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, &errOut); code != 1 {
 		t.Fatalf("different base URL exit = %d, want 1", code)
 	}
 	if !strings.Contains(errOut.String(), "already points at") {
 		t.Fatalf("different base URL stderr = %s", errOut.String())
 	}
 
-	if code := runProviderCmd([]string{"add", "groq", "-base-url", srv.URL, "-api-key", "x", "-auth-file", authPath}, strings.NewReader(""), io.Discard, io.Discard); code != 2 {
+	if code := runProviderCmd([]string{"add", "groq", "-base-url", srv.URL, "-api-key", "x", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, io.Discard); code != 2 {
 		t.Fatalf("built-in name exit = %d, want 2", code)
 	}
-	if code := runProviderCmd([]string{"add", "Bad/Name", "-base-url", srv.URL, "-api-key", "x", "-auth-file", authPath}, strings.NewReader(""), io.Discard, io.Discard); code != 2 {
+	if code := runProviderCmd([]string{"add", "Bad/Name", "-base-url", srv.URL, "-api-key", "x", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, io.Discard); code != 2 {
 		t.Fatalf("invalid name exit = %d, want 2", code)
 	}
-	if code := runProviderCmd([]string{"add", "badurl", "-base-url", "not a url", "-api-key", "x", "-auth-file", authPath}, strings.NewReader(""), io.Discard, io.Discard); code != 2 {
+	if code := runProviderCmd([]string{"add", "badurl", "-base-url", "not a url", "-api-key", "x", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, io.Discard); code != 2 {
 		t.Fatalf("invalid URL exit = %d, want 2", code)
 	}
 
 	// Missing flags are prompted on stdin.
 	out.Reset()
 	errOut.Reset()
-	if code := runProviderCmd([]string{"add", "alt", "-auth-file", authPath}, strings.NewReader(srv.URL+"\nrc_test\n"), &out, &errOut); code != 0 {
+	if code := runProviderCmd([]string{"add", "alt", "-auth-file", authPath, "-db", "off"}, strings.NewReader(srv.URL+"\nrc_test\n"), &out, &errOut); code != 0 {
 		t.Fatalf("prompted add exit = %d, stderr = %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), `added custom provider "alt"`) {
@@ -350,7 +350,7 @@ func TestRunProviderCmd(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := runProviderCmd([]string{"list", "-auth-file", authPath}, strings.NewReader(""), &out, &errOut); code != 0 {
+	if code := runProviderCmd([]string{"list", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("list exit = %d, stderr = %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), "alt") {
@@ -358,28 +358,81 @@ func TestRunProviderCmd(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := runProviderCmd([]string{"remove", "runcrate", "-auth-file", authPath}, strings.NewReader(""), &out, &errOut); code != 0 {
+	if code := runProviderCmd([]string{"remove", "runcrate", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("remove exit = %d, stderr = %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), `removed custom provider "runcrate" (1 key(s))`) {
 		t.Fatalf("remove output = %s", out.String())
 	}
-	if code := runProviderCmd([]string{"remove", "groq", "-auth-file", authPath}, strings.NewReader(""), io.Discard, io.Discard); code != 2 {
+	if code := runProviderCmd([]string{"remove", "groq", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, io.Discard); code != 2 {
 		t.Fatalf("remove built-in exit = %d, want 2", code)
 	}
-	if code := runProviderCmd([]string{"remove", "missing", "-auth-file", authPath}, strings.NewReader(""), io.Discard, io.Discard); code != 1 {
+	if code := runProviderCmd([]string{"remove", "missing", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, io.Discard); code != 1 {
 		t.Fatalf("remove missing exit = %d, want 1", code)
 	}
-	if code := runProviderCmd([]string{"remove", "alt", "-auth-file", authPath}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
+	if code := runProviderCmd([]string{"remove", "alt", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
 		t.Fatalf("remove last exit = %d", code)
 	}
 
 	out.Reset()
-	if code := runProviderCmd([]string{"list", "-auth-file", authPath}, strings.NewReader(""), &out, &errOut); code != 0 {
+	if code := runProviderCmd([]string{"list", "-auth-file", authPath, "-db", "off"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("list exit = %d, stderr = %s", code, errOut.String())
 	}
 	if strings.TrimSpace(out.String()) != "no custom providers" {
 		t.Fatalf("empty list = %q", out.String())
+	}
+}
+
+func TestRunProviderCmdUnifiedWritesSeavxDB(t *testing.T) {
+	srv := newCustomProviderServer(t)
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "seavx.db")
+	authPath := filepath.Join(dir, "auth.jsonc")
+	var out, errOut bytes.Buffer
+
+	// Unified is the default: -db points at seavx.db and accounts land in the
+	// providers table, not in auth.jsonc.
+	if code := runProviderCmd([]string{"add", "runcrate", "-base-url", srv.URL, "-api-key", "rc_test", "-db", dbPath, "-auth-file", authPath}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("unified add exit = %d, stderr = %s", code, errOut.String())
+	}
+	if _, err := os.Stat(authPath); !os.IsNotExist(err) {
+		t.Fatalf("unified mode must not create auth.jsonc: %v", err)
+	}
+	store, closeStore, err := providerCLIStore(dbPath, authPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auths, err := store.Load()
+	closeStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(auths) != 1 || auths[0].Provider != "runcrate" || auths[0].BaseURL != srv.URL {
+		t.Fatalf("stored accounts = %+v", auths)
+	}
+
+	// list reads the database too.
+	out.Reset()
+	if code := runProviderCmd([]string{"list", "-db", dbPath, "-auth-file", authPath}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("unified list exit = %d, stderr = %s", code, errOut.String())
+	}
+	for _, want := range []string{"NAME", "runcrate", srv.URL} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("unified list output missing %q: %s", want, out.String())
+		}
+	}
+
+	// remove drops the provider row again.
+	if code := runProviderCmd([]string{"remove", "runcrate", "-db", dbPath, "-auth-file", authPath}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
+		t.Fatalf("unified remove exit = %d", code)
+	}
+	store, closeStore, err = providerCLIStore(dbPath, authPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeStore()
+	if _, err := store.Load(); err == nil {
+		t.Fatal("removed provider still loadable")
 	}
 }
 

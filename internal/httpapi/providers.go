@@ -65,14 +65,36 @@ func normalizeCustomBaseURL(raw string) (string, error) {
 	return base, nil
 }
 
+// providerAccountsStore is the credential half the provider endpoints need:
+// either the seavx.db providers table (unified mode) or auth.jsonc (legacy).
+type providerAccountsStore interface {
+	Load() ([]*auth.Auth, error)
+	Save(auths []*auth.Auth) error
+	RemoveProvider(provider string) (int, error)
+}
+
+// providerAccounts returns the credential store the provider endpoints write
+// to. Unified mode prefers the database; legacy mode falls back to auth.jsonc.
+func (s *Server) providerAccounts() providerAccountsStore {
+	if s.providerStore != nil {
+		return s.providerStore.authStore
+	}
+	if s.authStore != nil {
+		return *s.authStore
+	}
+	return nil
+}
+
 // handleAdminCreateProvider validates an API key against a custom
 // OpenAI-compatible endpoint (listing models and running one tiny chat), then
-// stores the account in auth.jsonc. Nothing is written unless the probe passes.
+// stores the account in seavx.db (unified) or auth.jsonc (legacy). Nothing is
+// written unless the probe passes.
 //
 // The new provider only becomes active after the server is restarted, exactly
 // like `seavxrouter provider add`; the response says so via "restart_required".
 func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Request) {
-	if s.authStore == nil {
+	accounts := s.providerAccounts()
+	if accounts == nil {
 		writeError(w, &apiError{http.StatusServiceUnavailable, "menambah provider belum diaktifkan di server ini", "server_error", "providers_unavailable"})
 		return
 	}
@@ -111,8 +133,8 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Refuse to silently repoint an existing provider at a different endpoint.
-	existing, err := s.authStore.Load()
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	existing, err := accounts.Load()
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, auth.ErrNoAccounts) {
 		writeError(w, &apiError{http.StatusInternalServerError, "tidak dapat membaca kredensial: " + err.Error(), "server_error", "auth_load_failed"})
 		return
 	}
@@ -137,7 +159,7 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 	}
 
 	acct := &auth.Auth{Provider: name, AccessToken: key, BaseURL: base}
-	if err := s.authStore.Save([]*auth.Auth{acct}); err != nil {
+	if err := accounts.Save([]*auth.Auth{acct}); err != nil {
 		writeError(w, &apiError{http.StatusInternalServerError, "tidak dapat menyimpan kredensial: " + err.Error(), "server_error", "auth_save_failed"})
 		return
 	}
@@ -154,35 +176,31 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-// handleAdminDeleteProvider removes a custom provider's stored accounts.
-// Built-in providers are refused: their accounts belong to the login flows,
-// and removing them from the panel would strand the operator. Like adding,
-// the removal takes effect after a restart (the running engines keep their
-// in-memory accounts until then), which the response states explicitly.
+// handleAdminDeleteProvider removes every stored account for a provider,
+// built-in or custom alike: the operator asked for one delete control in the
+// panel. Deleting is not permanent damage to configuration — the provider can
+// be added back (custom) or logged in again (built-in) — but it does drop the
+// stored credentials. The removal takes effect after a restart because the
+// running engines hold their in-memory accounts, which the response states.
 func (s *Server) handleAdminDeleteProvider(w http.ResponseWriter, r *http.Request) {
-	if s.authStore == nil {
+	accounts := s.providerAccounts()
+	if accounts == nil {
 		writeError(w, &apiError{http.StatusServiceUnavailable, "provider management is not enabled on this server", "server_error", "providers_unavailable"})
 		return
 	}
-	name, err := normalizeCustomProviderName(r.PathValue("name"))
-	if err != nil {
-		// Built-in and reserved names land here too; distinguish them so
-		// the operator gets an actionable refusal instead of a syntax error.
-		raw := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
-		if builtinProviderNames[raw] || reservedCustomNames[raw] {
-			writeError(w, &apiError{http.StatusBadRequest, "built-in providers cannot be removed from the admin panel; use the CLI", "invalid_request_error", "builtin_provider"})
-			return
-		}
-		writeError(w, &apiError{http.StatusBadRequest, err.Error(), "invalid_request_error", "invalid_provider_name"})
+	raw := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
+	name := multi.CanonicalProviderName(raw)
+	if name == "" || reservedCustomNames[name] {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid provider name", "invalid_request_error", "invalid_provider_name"})
 		return
 	}
-	removed, err := s.authStore.RemoveProvider(name)
+	removed, err := accounts.RemoveProvider(name)
 	if err != nil {
 		writeError(w, &apiError{http.StatusInternalServerError, "cannot remove provider credentials: " + err.Error(), "server_error", "auth_save_failed"})
 		return
 	}
 	if removed == 0 {
-		writeError(w, &apiError{http.StatusNotFound, "no stored account for custom provider " + name, "invalid_request_error", "provider_not_found"})
+		writeError(w, &apiError{http.StatusNotFound, "no stored account for provider " + name, "invalid_request_error", "provider_not_found"})
 		return
 	}
 	s.audit("provider.delete", name, "")
