@@ -143,16 +143,21 @@ Unified mode moves provider accounts out of `auth.jsonc` into
   set it reads and writes `providers.accounts` instead of the file.
   `Path` stays set to the `seavx.db` path so the engine account cache
   can detect changes and the login message names the real file.
-- **One-time import:** on the first boot `ImportAuthFile` copies
-  `auth.jsonc` into the table, guarded by the `app_secrets` row
-  `auth_import_v1`. The file is never modified or deleted; it remains a
-  backup, and the marker means a provider deleted afterwards does not
-  come back on the next boot.
+- **One-time import, then the file is deleted:** on the first boot
+  `ImportAuthFile` copies `auth.jsonc` into the table, guarded by the
+  `app_secrets` row `auth_import_v1`. Once every account is saved, the
+  file is removed so the database is the single credential store; a
+  stale `auth.jsonc` would silently ignore later edits. A file that
+  cannot be read or parsed is kept (nothing was imported, so it is still
+  the only copy) and the next boot retries. The marker means a provider
+  deleted afterwards does not come back on the next boot.
 - **Hot reload:** `auth.AccountCache` treats a changed `seavx.db`
   (including its `-wal` sibling) as the reload signal, so a refreshed
   token still reaches the running engines without a restart.
-- **Rollback:** `-db off` still reads `auth.jsonc`; accounts written
-  while unified mode was active live only in `seavx.db`.
+- **Rollback:** `-db off` reads `auth.jsonc` again. After a unified run
+  that file is gone, so rolling back means logging in again (or
+  exporting `providers.accounts` into a JSONC array by hand); accounts
+  written while unified mode was active live only in `seavx.db`.
 - **Every writer uses it:** `login`, `seavxrouter provider
   add|list|remove`, `seavxrouter check`, `POST /v1/admin/providers` and
   `DELETE /v1/admin/providers/{name}` all select the same store, so the

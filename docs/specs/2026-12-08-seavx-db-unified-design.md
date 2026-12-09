@@ -21,8 +21,9 @@ SeavxRouter keeps state in three places:
    (`internal/httpapi/keys.go`).
 3. `~/.seavx/auth.jsonc` — upstream provider credentials
    (`internal/auth/auth.go`). Unified mode imports this file once into
-   `providers.accounts` (see below); the file is left untouched as a
-   backup and is the store again under `-db off`.
+   `providers.accounts` (see below) and then deletes it, so the database
+   is the only credential store; under `-db off` the file is the store
+   again and a login recreates it.
 
 `request_logs` exists only because it stores request/response bodies
 (pruned to the newest 1000 rows, `logRetention`); `request_stats` stores
@@ -323,9 +324,11 @@ matters: keys first, so `usage` and `requests` rows can be attributed.
 - The usage/keys import never reads, copies, or modifies `auth.jsonc`.
   Provider credentials are imported separately, guarded by the
   `app_secrets` row `auth_import_v1`: the file is parsed once, its
-  accounts copied into `providers.accounts`, and the file itself is left
-  untouched as a backup. A provider deleted afterwards does not come back
-  on the next boot because the marker suppresses a re-import.
+  accounts copied into `providers.accounts`, and the file is then
+  deleted so it cannot become a stale copy that edits no longer reach.
+  An unreadable file is kept and retried on the next boot. A provider
+  deleted afterwards does not come back on the next boot because the
+  marker suppresses a re-import.
 
 ### Rollback caveat
 

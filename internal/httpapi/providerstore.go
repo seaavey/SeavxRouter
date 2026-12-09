@@ -256,9 +256,14 @@ func (s *ProviderStore) Accounts() ([]*auth.Auth, error) {
 }
 
 // ImportAuthFile copies the accounts in auth.jsonc into providers.accounts
-// exactly once, guarded by an app_secrets marker. The file is never modified
-// or deleted, so it stays a usable backup. A malformed file imports nothing and
-// records no marker, leaving the retry to the next boot.
+// exactly once, guarded by an app_secrets marker, then deletes the file: the
+// database becomes the only credential store. A malformed file imports nothing
+// and records no marker, leaving the retry to the next boot.
+//
+// The file is only removed after every account was saved, so a failed or
+// unreadable import keeps it in place. Deleting it prevents the stale-copy
+// trap: an operator editing auth.jsonc afterwards would change nothing,
+// because unified mode no longer reads it.
 func (s *ProviderStore) ImportAuthFile(path string) error {
 	if path == "" {
 		return nil
@@ -290,7 +295,19 @@ func (s *ProviderStore) ImportAuthFile(path string) error {
 	s.accountsAt = time.Time{}
 	s.accountsMu.Unlock()
 	slog.Info("imported auth.jsonc accounts into providers", "path", path, "accounts", len(auths))
-	return s.markAuthImported(len(auths))
+	if err := s.markAuthImported(len(auths)); err != nil {
+		return err
+	}
+	// The database now owns these accounts, so the file is deleted instead of
+	// left behind as a stale copy: editing it afterwards would have no effect
+	// and would only mislead an operator into thinking it is still the store.
+	// Every account was saved above, so losing the file costs nothing.
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("cannot remove auth.jsonc after import; it is now a stale backup", "path", path, "err", err)
+		return nil
+	}
+	slog.Info("removed auth.jsonc after import; credentials now live in seavx.db", "path", path)
+	return nil
 }
 
 func (s *ProviderStore) markAuthImported(accounts int) error {

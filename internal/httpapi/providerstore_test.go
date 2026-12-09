@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,13 +44,14 @@ func TestProviderStoreImportsAuthFileOnce(t *testing.T) {
 		t.Fatalf("imported accounts = %d, want 2: %+v", len(auths), auths)
 	}
 
-	// Sources stay untouched: the file is a backup, not a migration target.
-	if _, err := os.Stat(authPath); err != nil {
-		t.Fatalf("auth.jsonc must remain after import: %v", err)
+	// The file is deleted once every account is in the database: it would
+	// otherwise be a stale copy that editing no longer affects.
+	if _, err := os.Stat(authPath); !os.IsNotExist(err) {
+		t.Fatalf("auth.jsonc must be removed after a successful import, stat err = %v", err)
 	}
 
 	// Deleting a provider after the import must survive a second boot: the
-	// marker prevents the file from resurrecting it.
+	// marker prevents a re-import from resurrecting it.
 	if _, err := store.authStore.RemoveProvider("runcrate"); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +64,26 @@ func TestProviderStoreImportsAuthFileOnce(t *testing.T) {
 	}
 	if len(auths) != 1 || auths[0].Provider != "groq" {
 		t.Fatalf("accounts after re-import = %+v, want only groq", auths)
+	}
+}
+
+// A malformed auth.jsonc must not be deleted: nothing was imported, so the
+// file is still the only copy and the next boot retries.
+func TestProviderStoreKeepsUnreadableAuthFile(t *testing.T) {
+	_, store, dir := newProviderStoreDB(t)
+	authPath := filepath.Join(dir, "auth.jsonc")
+	if err := os.WriteFile(authPath, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ImportAuthFile(authPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(authPath); err != nil {
+		t.Fatalf("an unreadable auth.jsonc must be kept for the next boot: %v", err)
+	}
+	// No marker was recorded, so the retry is not suppressed.
+	if _, err := store.Accounts(); !errors.Is(err, auth.ErrNoAccounts) {
+		t.Fatalf("accounts after a failed import = %v, want ErrNoAccounts", err)
 	}
 }
 
