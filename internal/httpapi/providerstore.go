@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"seavxrouter/internal/auth"
@@ -73,6 +74,15 @@ func ensureProvidersAccountsColumn(db *sql.DB) error {
 type ProviderStore struct {
 	db       *DB
 	disabled map[string]bool
+	// accountsMu guards the stored-account set read by the routing guard.
+	// The set is refreshed from storage on every read, so a delete (or a
+	// login from another process) applies to the running server at once.
+	accountsMu sync.Mutex
+	accounts   map[string]int
+	accountsAt time.Time
+	accountsSz int64
+	accountsWL time.Time
+	accountsWS int64
 	// authStore is the credential half (the accounts JSON column), shared with
 	// the admin provider endpoints and the CLI so there is exactly one writer.
 	authStore auth.AuthStore
@@ -163,7 +173,72 @@ func (s *ProviderStore) Delete(name string) error {
 		return fmt.Errorf("deleting provider state: %w", err)
 	}
 	delete(s.disabled, name)
+	// The row is gone, so the next HasAccounts read must not trust the
+	// snapshot taken before this write.
+	s.accountsMu.Lock()
+	s.accountsAt = time.Time{}
+	s.accountsMu.Unlock()
 	return nil
+}
+
+// HasAccounts reports whether the provider still has at least one stored
+// account (multi.StoredAccountsStore). Routing calls it per request, so it
+// serves from a snapshot that is only re-read when seavx.db changed, like
+// auth.AccountCache. SQLite may not bump the main file's mtime between two
+// fast writes, so a delete or login performed in-process also invalidates the
+// snapshot explicitly.
+func (s *ProviderStore) HasAccounts(name string) bool {
+	s.accountsMu.Lock()
+	defer s.accountsMu.Unlock()
+	st, err := os.Stat(s.db.Path())
+	if err != nil {
+		return true // an unreadable database must not stop routing
+	}
+	wal, _ := os.Stat(s.db.Path() + "-wal")
+	var walTime time.Time
+	var walSize int64
+	if wal != nil {
+		walTime, walSize = wal.ModTime(), wal.Size()
+	}
+	if s.accounts == nil || !st.ModTime().Equal(s.accountsAt) || st.Size() != s.accountsSz ||
+		!walTime.Equal(s.accountsWL) || walSize != s.accountsWS {
+		s.accounts = s.loadAccountCounts()
+		s.accountsAt, s.accountsSz, s.accountsWL, s.accountsWS = st.ModTime(), st.Size(), walTime, walSize
+	}
+	return s.accounts[canonicalProviderName(name)] > 0
+}
+
+// loadAccountCounts reads the stored account count per provider. A query
+// failure returns nil, which HasAccounts reads as "still configured": routing
+// must not go down because a side table is unreadable.
+func (s *ProviderStore) loadAccountCounts() map[string]int {
+	rows, err := s.db.Read().Query(`SELECT name, accounts FROM providers`)
+	if err != nil {
+		slog.Warn("cannot read stored provider accounts, treating every provider as configured", "err", err)
+		return nil
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var name, raw string
+		if err := rows.Scan(&name, &raw); err != nil {
+			slog.Warn("cannot read stored provider account row", "err", err)
+			return nil
+		}
+		var auths []*auth.Auth
+		if strings.TrimSpace(raw) == "" || raw == "[]" {
+			continue
+		}
+		if err := json.Unmarshal([]byte(raw), &auths); err != nil {
+			slog.Warn("cannot decode stored provider accounts", "provider", name, "err", err)
+			return nil
+		}
+		counts[canonicalProviderName(name)] += len(auths)
+	}
+	if err := rows.Err(); err != nil {
+		return nil
+	}
+	return counts
 }
 
 // AuthStore returns the credential store over this provider table, for callers
@@ -209,6 +284,11 @@ func (s *ProviderStore) ImportAuthFile(path string) error {
 	if err := s.authStore.Save(auths); err != nil {
 		return err
 	}
+	// Accounts just arrived, so routing must stop treating their providers
+	// as deleted before the next request.
+	s.accountsMu.Lock()
+	s.accountsAt = time.Time{}
+	s.accountsMu.Unlock()
 	slog.Info("imported auth.jsonc accounts into providers", "path", path, "accounts", len(auths))
 	return s.markAuthImported(len(auths))
 }

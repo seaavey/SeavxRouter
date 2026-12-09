@@ -19,8 +19,8 @@ import { formatProviderName } from "@/lib/providers";
  *
  * Deleting drops every stored account for the provider, built-in or custom;
  * a built-in provider comes back with `seavxrouter login`, a custom one must
- * be added again. The running server keeps using its in-memory accounts until
- * it is restarted, so the dialog says so.
+ * be added again. The server reads stored accounts per request, so the
+ * provider leaves routing and the model catalog immediately — no restart.
  */
 export function ProviderToolbar({
   providerName,
@@ -142,8 +142,8 @@ export function ProviderToolbar({
         title={`Hapus provider "${label}"?`}
         description={
           isCustom
-            ? "Semua API key dan base URL provider custom ini dihapus dari penyimpanan. Provider bisa ditambahkan lagi kapan saja. Server yang sedang berjalan tetap memakai akun di memori sampai di-restart."
-            : "Semua akun login provider bawaan ini dihapus dari penyimpanan. Provider bisa dipulihkan dengan `seavxrouter login` untuk provider ini. Server yang sedang berjalan tetap memakai akun di memori sampai di-restart."
+            ? "Semua API key dan base URL provider custom ini dihapus. Provider langsung keluar dari routing dan katalog model, dan bisa ditambahkan lagi kapan saja."
+            : "Semua akun login provider bawaan ini dihapus. Provider langsung keluar dari routing dan katalog model, dan bisa dipulihkan dengan `seavxrouter login`."
         }
         onClose={() => setConfirmDelete(false)}
         size="sm"

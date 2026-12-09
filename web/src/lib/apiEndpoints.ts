@@ -70,7 +70,10 @@ export const api = {
       `/v1/admin/providers/${encodeURIComponent(name)}`,
       { method: 'PATCH', body: JSON.stringify({ disabled }) },
     ),
-  /** Hapus semua akun tersimpan satu provider (bawaan maupun custom). */
+  /**
+   * Hapus semua akun tersimpan satu provider (bawaan maupun custom).
+   * Berlaku seketika: provider langsung keluar dari routing tanpa restart.
+   */
   deleteProvider: (name: string) =>
     apiFetch<{ name: string; removed_accounts: number; restart_required: boolean }>(
       `/v1/admin/providers/${encodeURIComponent(name)}`,

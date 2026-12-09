@@ -47,6 +47,19 @@ type DisabledProviderStore interface {
 	Delete(name string) error
 }
 
+// StoredAccountsStore reports which providers still have stored credentials.
+// It backs the deleted-provider guard in MultiBackend: deleting a provider
+// from the panel must take it out of routing immediately, without a restart,
+// even though its engine object keeps the old accounts in memory.
+//
+// The deleted set is read from storage on demand, so a login performed by
+// another process (the CLI) revives the provider on the next routed request.
+type StoredAccountsStore interface {
+	// HasAccounts reports whether the provider (already canonicalized by the
+	// caller) still has at least one stored account.
+	HasAccounts(name string) bool
+}
+
 // FileDisabledProviders is the legacy-mode (-db off) DisabledProviderStore:
 // one canonical provider name per line in disabled-providers.txt, next to
 // the auth file, mirroring hidden-models.txt and custom-models.txt. The
@@ -146,6 +159,14 @@ func (f *FileDisabledProviders) Disabled(name string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.ids[CanonicalProviderName(name)]
+}
+
+// HasAccounts reports whether the provider still has stored accounts. A
+// provider without accounts is unknown to this file-backed store, so it is
+// reported as present: legacy mode has no engine without auth.jsonc entries
+// in the first place, and guessing "deleted" there would disable routing.
+func (f *FileDisabledProviders) HasAccounts(string) bool {
+	return true
 }
 
 // Names returns the disabled provider names, sorted.

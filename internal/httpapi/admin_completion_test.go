@@ -158,8 +158,8 @@ func TestAdminDeleteProviderRemovesBuiltinAndCustom(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete custom = %d body %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"restart_required":true`) {
-		t.Fatalf("delete custom body = %s, want restart_required", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), `"restart_required":false`) {
+		t.Fatalf("delete custom body = %s, want restart_required false", rec.Body.String())
 	}
 	if _, err := os.Stat(authPath); !os.IsNotExist(err) {
 		t.Fatalf("auth file must be gone after the last account: %v", err)

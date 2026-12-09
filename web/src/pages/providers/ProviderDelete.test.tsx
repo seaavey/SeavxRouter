@@ -71,7 +71,7 @@ describe("Provider detail delete", () => {
             object: "admin_provider",
             name: "codex",
             removed_accounts: 1,
-            restart_required: true,
+            restart_required: false,
           });
         }
         if (url.startsWith("/v1/admin/providers")) return jsonResponse(adminProviders);
@@ -113,6 +113,9 @@ describe("Provider detail delete", () => {
       const dialog = await screen.findByRole("dialog");
       expect(dialog.textContent).toContain('Hapus provider "Codex"?');
       expect(dialog.textContent).toContain("seavxrouter login");
+      // Deleting applies immediately, so the dialog must not ask for a
+      // restart.
+      expect(dialog.textContent).not.toContain("restart");
 
       // Cancelling must not send the DELETE request.
       fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
@@ -146,7 +149,7 @@ describe("Provider detail delete", () => {
       await vi.waitFor(() => {
         expect(
           document.querySelector("[data-sonner-toast]")?.textContent,
-        ).toContain("Kredensial provider Codex dihapus");
+        ).toContain("Provider Codex dihapus");
       });
     } finally {
       queryClient.clear();

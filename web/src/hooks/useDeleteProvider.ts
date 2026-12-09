@@ -7,9 +7,10 @@ import useSonner from "@/hooks/useSonner";
  * Hapus seluruh kredensial satu provider via
  * DELETE /v1/admin/providers/{name}. Berlaku untuk provider bawaan maupun
  * custom: akun tersimpan dibuang, sedangkan provider bawaan bisa dipulihkan
- * lewat `seavxrouter login`. Engine yang sedang berjalan tetap memakai akun
- * di memori sampai server di-restart, jadi respons server memuat
- * `restart_required`.
+ * lewat `seavxrouter login`.
+ *
+ * Berlaku seketika: server membaca akun tersimpan per request, jadi provider
+ * langsung keluar dari routing dan katalog model tanpa restart.
  */
 export default function useDeleteProvider() {
   const qc = useQueryClient();
@@ -22,9 +23,7 @@ export default function useDeleteProvider() {
       void qc.invalidateQueries({ queryKey: ["models"] });
       void qc.invalidateQueries({ queryKey: ["quota"] });
       const label = formatProviderName(name);
-      toast.success(
-        `Kredensial provider ${label} dihapus. Restart server untuk menerapkan.`,
-      );
+      toast.success(`Provider ${label} dihapus dan langsung keluar dari routing.`);
     },
     onError: (error, name) => {
       const label = formatProviderName(name);

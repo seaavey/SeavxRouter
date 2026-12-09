@@ -487,6 +487,9 @@ func main() {
 		// every new write goes to seavx.db.
 		slog.Info("unified database enabled", "db", *dbFlag)
 		multi.Disabled = providerStore
+		// Deleting a provider drops its accounts; the guard reads that set
+		// per request so the provider leaves routing immediately.
+		multi.StoredAccounts = providerStore
 		if !storeDisabled(*usageDB) && *usageDB != httpapi.DefaultUsageDBPath() {
 			slog.Warn("legacy -usage-db path is import-only; new data goes to -db", "usage_db", *usageDB, "db", *dbFlag)
 		}

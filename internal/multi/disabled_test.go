@@ -99,7 +99,7 @@ func TestDisabledProviderExcludedFromRouting(t *testing.T) {
 	}
 
 	// Explicit prefixed request is rejected as disabled, never rerouted.
-	if _, _, _, err := m.resolveNamed(ctx, "antigravity/gemini-x"); err == nil || !strings.Contains(err.Error(), "is disabled") {
+	if _, _, _, err := m.resolveNamed(ctx, "antigravity/gemini-x"); err == nil || !strings.Contains(err.Error(), "is deleted or disabled") {
 		t.Fatalf("resolveNamed disabled = %v, want is disabled error", err)
 	}
 	if m.HasModel(ctx, "antigravity/gemini-x") {
@@ -208,5 +208,66 @@ func TestQuotaStillReportsDisabledProviders(t *testing.T) {
 	}
 	if !quota[0].Disabled {
 		t.Fatalf("quota.Disabled = false, want true for %+v", quota[0])
+	}
+}
+
+// storedAccountsStub is a StoredAccountsStore whose answer the test flips,
+// standing in for a provider deleted from the panel.
+type storedAccountsStub struct {
+	present map[string]bool
+}
+
+func (s *storedAccountsStub) HasAccounts(name string) bool { return s.present[name] }
+
+// A provider whose stored accounts are gone leaves routing and the catalog on
+// the next request, without waiting for a restart: the engine object still
+// exists in memory, so only the guard keeps it out.
+func TestDeletedProviderExcludedWithoutRestart(t *testing.T) {
+	ctx := context.Background()
+	agy := &fakeBackend{models: map[string]bool{"gemini-x": true}, def: "gemini-x"}
+	codex := &fakeBackend{models: map[string]bool{"gpt-x": true}, def: "gpt-x"}
+	stored := &storedAccountsStub{present: map[string]bool{"antigravity": true, "codex": true}}
+	m := &MultiBackend{Antigravity: agy, Codex: codex, StoredAccounts: stored}
+
+	if _, _, name, err := m.resolveNamed(ctx, "antigravity/gemini-x"); err != nil || name != "antigravity" {
+		t.Fatalf("configured provider must resolve: name=%q err=%v", name, err)
+	}
+
+	// The panel deletes antigravity: its accounts are gone from storage.
+	delete(stored.present, "antigravity")
+
+	if _, _, _, err := m.resolveNamed(ctx, "antigravity/gemini-x"); err == nil {
+		t.Fatal("a provider without stored accounts must not resolve")
+	}
+	if m.HasModel(ctx, "antigravity/gemini-x") {
+		t.Fatal("HasModel must be false for a deleted provider")
+	}
+	if _, err := m.Chat(ctx, &backend.ChatRequest{Model: "antigravity/gemini-x"}, nil); err == nil {
+		t.Fatal("Chat to a deleted provider must fail")
+	}
+	if agy.calls != 0 {
+		t.Fatalf("deleted backend called %d times, want 0", agy.calls)
+	}
+	models, err := m.Models(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0].ID != "gpt-x" {
+		t.Fatalf("models = %+v, want only gpt-x", models)
+	}
+	if got := m.Default(); got != "gpt-x" {
+		t.Fatalf("Default() = %q, want gpt-x", got)
+	}
+	entries := m.Providers()
+	for _, e := range entries {
+		if e.Name == "antigravity" && !e.Disabled {
+			t.Fatal("the deleted provider must be reported as out of rotation")
+		}
+	}
+
+	// A later login stores an account again and revives it in place.
+	stored.present["antigravity"] = true
+	if _, _, _, err := m.resolveNamed(ctx, "antigravity/gemini-x"); err != nil {
+		t.Fatalf("re-logged provider must resolve again: %v", err)
 	}
 }

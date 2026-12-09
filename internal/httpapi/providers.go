@@ -180,8 +180,12 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 // built-in or custom alike: the operator asked for one delete control in the
 // panel. Deleting is not permanent damage to configuration — the provider can
 // be added back (custom) or logged in again (built-in) — but it does drop the
-// stored credentials. The removal takes effect after a restart because the
-// running engines hold their in-memory accounts, which the response states.
+// stored credentials.
+//
+// The removal applies immediately: MultiBackend's StoredAccounts guard reads
+// the stored accounts per request, so a provider with none leaves routing and
+// the model catalog on the very next request, without a restart. A login
+// revives it the same way.
 func (s *Server) handleAdminDeleteProvider(w http.ResponseWriter, r *http.Request) {
 	accounts := s.providerAccounts()
 	if accounts == nil {
@@ -215,7 +219,7 @@ func (s *Server) handleAdminDeleteProvider(w http.ResponseWriter, r *http.Reques
 		"object":           "admin_provider",
 		"name":             name,
 		"removed_accounts": removed,
-		"restart_required": true,
+		"restart_required": false,
 	})
 }
 

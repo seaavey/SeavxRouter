@@ -17,8 +17,8 @@ either order.
 
 Today there is no way to take a provider out of rotation from the panel:
 
-- deleting a **custom** provider removes its credentials
-  (`DELETE /v1/admin/providers/{name}`) and requires a restart;
+- deleting a provider removes its credentials
+  (`DELETE /v1/admin/providers/{name}`) and used to require a restart;
 - models can only be hidden one by one or by provider prefix
   (`POST /v1/admin/models` with `hide`/`unhide`), and there is no
   "hide everything except these".
@@ -160,9 +160,28 @@ Unified mode moves provider accounts out of `auth.jsonc` into
 
 Deleting a provider drops the whole row (accounts and toggle) and works
 for built-in providers too: their credentials are restorable with
-`seavxrouter login`, a custom provider is added again. The running server
-keeps its in-memory accounts until restarted, so the response carries
-`restart_required: true`.
+`seavxrouter login`, a custom provider is added again.
+
+**Deleting applies immediately — no restart.** Engines keep working after
+their credentials disappear (the hot-reload cache keeps the in-memory
+accounts, and some engines fall back to a built-in model catalog when
+upstream discovery fails), so `MultiBackend` carries a
+`StoredAccounts multi.StoredAccountsStore` guard: `providerConfigured`
+requires a provider to be enabled *and* to still have at least one stored
+account. Routing (`resolveNamed`, the bare-ID fallback chain, `Default`),
+the model catalog (`providerLists`, registered custom models), `HasModel`,
+`Provider` attribution, `Providers` and `Quota` all go through it, so a
+deleted provider leaves routing and the catalog on the very next request.
+The store reads `providers.accounts` from a snapshot refreshed when
+`seavx.db` (or its `-wal`) changes, invalidated explicitly on an
+in-process delete or import, so a login from another process revives the
+provider on the next request. The response reports
+`restart_required: false`.
+
+Legacy mode (`-db off`) uses `FileDisabledProviders`, whose
+`HasAccounts` always reports present: there the engines only exist
+because `auth.jsonc` had entries, and guessing "deleted" would stop
+routing. Legacy delete keeps the previous restart caveat.
 
 ### File-Backed Store (legacy mode, `-db off`)
 
@@ -228,7 +247,8 @@ PATCH /v1/admin/providers/{name}   {"disabled": true|false}
   **Hapus provider** button (`Trash2`) for both built-in and custom
   providers. Confirming calls `DELETE /v1/admin/providers/{name}`,
   explains that a built-in returns via `seavxrouter login` while a custom
-  provider must be added again, and notes the restart. The page keeps the
+  provider must be added again, and that the provider leaves routing and
+  the catalog immediately (no restart). The page keeps the
   button visible on the refresh skeleton so the control never disappears
   mid-refetch.
 - `web/src/hooks/useDeleteProvider.ts` (new, `useX.ts`): the mutation

@@ -141,7 +141,7 @@ func TestProviderStoreAuthStoreDBMergeAndDelete(t *testing.T) {
 	}
 }
 
-func TestAdminDeleteProviderBuiltinAndRestart(t *testing.T) {
+func TestAdminDeleteProviderBuiltinAppliesAtOnce(t *testing.T) {
 	_, store, dir := newProviderStoreDB(t)
 	dbStore := store.authStore
 	if err := dbStore.Save([]*auth.Auth{{Provider: "codex", AccessToken: "t", RefreshToken: "r"}}); err != nil {
@@ -172,8 +172,8 @@ func TestAdminDeleteProviderBuiltinAndRestart(t *testing.T) {
 		RestartRequired bool   `json:"restart_required"`
 	}
 	decodeBody(t, rec, &resp)
-	if resp.Name != "codex" || resp.RemovedAccounts != 1 || !resp.RestartRequired {
-		t.Fatalf("delete response = %+v", resp)
+	if resp.Name != "codex" || resp.RemovedAccounts != 1 || resp.RestartRequired {
+		t.Fatalf("delete response = %+v, want one account removed without a restart", resp)
 	}
 	if auths, err := dbStore.Load(); err == nil && len(auths) != 0 {
 		t.Fatalf("accounts after delete = %+v", auths)
@@ -190,3 +190,43 @@ func TestAdminDeleteProviderBuiltinAndRestart(t *testing.T) {
 
 // integrationStub is the minimal backend the provider endpoints touch.
 type integrationStub struct{ chatStub }
+
+// Deleting a provider through the panel must take it out of routing at once,
+// so HasAccounts has to follow the row without waiting for the process to
+// restart. A re-saved account (a later login) must revive it the same way.
+func TestProviderStoreHasAccountsFollowsDelete(t *testing.T) {
+	_, store, _ := newProviderStoreDB(t)
+	dbStore := store.authStore
+	if err := dbStore.Save([]*auth.Auth{
+		{Provider: "codex", AccessToken: "t1", RefreshToken: "r1"},
+		{Provider: "groq", AccessToken: "gsk"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !store.HasAccounts("codex") || !store.HasAccounts("groq") {
+		t.Fatal("providers with stored accounts must report HasAccounts")
+	}
+	if store.HasAccounts("antigravity") {
+		t.Fatal("a provider with no row must report no accounts")
+	}
+
+	// Delete through the admin path: routing stops seeing the provider
+	// before any restart.
+	if err := store.Delete("codex"); err != nil {
+		t.Fatal(err)
+	}
+	if store.HasAccounts("codex") {
+		t.Fatal("a deleted provider must report no accounts immediately")
+	}
+	if !store.HasAccounts("groq") {
+		t.Fatal("deleting one provider must not touch another")
+	}
+
+	// A login writes the account again and revives the provider.
+	if err := dbStore.Save([]*auth.Auth{{Provider: "codex", AccessToken: "t2", RefreshToken: "r2"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !store.HasAccounts("codex") {
+		t.Fatal("a re-saved account must revive the provider")
+	}
+}

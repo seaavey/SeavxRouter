@@ -41,6 +41,13 @@ type MultiBackend struct {
 	// Disabled optionally holds the operator toggle that takes providers
 	// out of rotation. Nil means every provider is enabled.
 	Disabled DisabledProviderStore
+	// StoredAccounts optionally reports the providers that still have at
+	// least one stored account. It backs the deleted-provider guard: engines
+	// keep serving after their credentials are deleted (the hot-reload cache
+	// keeps the in-memory accounts, and some engines fall back to a built-in
+	// model catalog), so a provider without stored accounts must leave
+	// routing immediately instead of waiting for a restart.
+	StoredAccounts StoredAccountsStore
 	// breaker skips combo members that recently failed with transient errors.
 	breaker comboBreaker
 	// comboStats counts per-member combo outcomes since process start
@@ -102,6 +109,19 @@ func (m *MultiBackend) isCustomModel(id string) bool {
 // "cloudflare") and an unconfigured store means nothing is disabled.
 func (m *MultiBackend) providerDisabled(name string) bool {
 	return m.Disabled != nil && m.Disabled.Disabled(CanonicalProviderName(name))
+}
+
+// providerConfigured reports whether the named provider may serve requests:
+// not disabled by the operator, and still holding at least one stored
+// account. Providers that were deleted from the panel disappear from
+// routing at once, even though their engine object stays alive for the rest
+// of the process.
+func (m *MultiBackend) providerConfigured(name string) bool {
+	name = CanonicalProviderName(name)
+	if m.providerDisabled(name) {
+		return false
+	}
+	return m.StoredAccounts == nil || m.StoredAccounts.HasAccounts(name)
 }
 
 // IsProviderDisabled reports whether the named provider is currently
@@ -210,7 +230,7 @@ func (m *MultiBackend) Providers() []ProviderEntry {
 	entries := make([]ProviderEntry, 0, 16)
 	add := func(name string, b backend.BackendAPI, custom bool) {
 		if b != nil {
-			entries = append(entries, ProviderEntry{Name: name, Custom: custom, Disabled: m.providerDisabled(name), Backend: b})
+			entries = append(entries, ProviderEntry{Name: name, Custom: custom, Disabled: !m.providerConfigured(name), Backend: b})
 		}
 	}
 	add("antigravity", m.Antigravity, false)
@@ -239,7 +259,7 @@ func (m *MultiBackend) Providers() []ProviderEntry {
 // A model served by several customs resolves to the alphabetically-first.
 func (m *MultiBackend) customServingModel(ctx context.Context, model string) (serving string, catalogUnavailable bool) {
 	for _, customName := range m.customNames() {
-		if m.providerDisabled(customName) {
+		if !m.providerConfigured(customName) {
 			continue
 		}
 		b, ok := m.custom(customName)
@@ -263,41 +283,41 @@ func (m *MultiBackend) customServingModel(ctx context.Context, model string) (se
 func (m *MultiBackend) Default() string {
 	// Disabled providers are skipped, never stopped at: the default must
 	// come from a provider that can actually serve requests.
-	if m.Antigravity != nil && !m.providerDisabled("antigravity") {
+	if m.Antigravity != nil && m.providerConfigured("antigravity") {
 		return m.Antigravity.Default()
 	}
-	if m.Codex != nil && !m.providerDisabled("codex") {
+	if m.Codex != nil && m.providerConfigured("codex") {
 		return m.Codex.Default()
 	}
-	if m.CodeBuddy != nil && !m.providerDisabled("codebuddy") {
+	if m.CodeBuddy != nil && m.providerConfigured("codebuddy") {
 		return m.CodeBuddy.Default()
 	}
-	if m.Qoder != nil && !m.providerDisabled("qoder") {
+	if m.Qoder != nil && m.providerConfigured("qoder") {
 		return m.Qoder.Default()
 	}
-	if m.Kiro != nil && !m.providerDisabled("kiro") {
+	if m.Kiro != nil && m.providerConfigured("kiro") {
 		return m.Kiro.Default()
 	}
-	if m.Verboo != nil && !m.providerDisabled("verboo") {
+	if m.Verboo != nil && m.providerConfigured("verboo") {
 		return m.Verboo.Default()
 	}
-	if m.NVIDIA != nil && !m.providerDisabled("nvidia") {
+	if m.NVIDIA != nil && m.providerConfigured("nvidia") {
 		return m.NVIDIA.Default()
 	}
-	if m.Groq != nil && !m.providerDisabled("groq") {
+	if m.Groq != nil && m.providerConfigured("groq") {
 		return m.Groq.Default()
 	}
-	if m.Cloudflare != nil && !m.providerDisabled("cloudflare") {
+	if m.Cloudflare != nil && m.providerConfigured("cloudflare") {
 		return m.Cloudflare.Default()
 	}
-	if m.CCode != nil && !m.providerDisabled("ccode") {
+	if m.CCode != nil && m.providerConfigured("ccode") {
 		return m.CCode.Default()
 	}
-	if m.OpenCode != nil && !m.providerDisabled("opencode") {
+	if m.OpenCode != nil && m.providerConfigured("opencode") {
 		return m.OpenCode.Default()
 	}
 	for _, name := range m.customNames() {
-		if !m.providerDisabled(name) {
+		if m.providerConfigured(name) {
 			return m.Custom[name].Default()
 		}
 	}
@@ -345,14 +365,14 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 		if b == nil {
 			return nil, "", "", fmt.Errorf("%s provider not configured; cannot serve custom model %q", name, model)
 		}
-		if m.providerDisabled(canonical) {
-			return nil, "", "", fmt.Errorf("provider %q is disabled; cannot serve custom model %q", canonical, model)
+		if !m.providerConfigured(canonical) {
+			return nil, "", "", fmt.Errorf("provider %q is not available; cannot serve custom model %q", canonical, model)
 		}
 		return b, normalizeCustomBare(canonical, bare), canonical, nil
 	}
 	if name, id, ok := strings.Cut(model, "/"); ok {
-		if m.providerDisabled(name) {
-			return nil, "", "", fmt.Errorf("provider %q is disabled", CanonicalProviderName(name))
+		if !m.providerConfigured(name) {
+			return nil, "", "", fmt.Errorf("provider %q is deleted or disabled", CanonicalProviderName(name))
 		}
 		switch name {
 		case "codex":
@@ -465,44 +485,44 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 	// stopping at them, so a bare ID only ever lands on an enabled
 	// provider (never silently on a different provider's model when the
 	// caller named one explicitly — that case is rejected above).
-	if m.Codex != nil && !m.providerDisabled("codex") && model != "" && m.Codex.HasModel(ctx, model) {
+	if m.Codex != nil && m.providerConfigured("codex") && model != "" && m.Codex.HasModel(ctx, model) {
 		return m.Codex, model, "codex", nil
 	}
-	if m.Antigravity != nil && !m.providerDisabled("antigravity") {
+	if m.Antigravity != nil && m.providerConfigured("antigravity") {
 		return m.Antigravity, model, "antigravity", nil
 	}
-	if m.Codex != nil && !m.providerDisabled("codex") {
+	if m.Codex != nil && m.providerConfigured("codex") {
 		return m.Codex, model, "codex", nil
 	}
-	if m.CodeBuddy != nil && !m.providerDisabled("codebuddy") {
+	if m.CodeBuddy != nil && m.providerConfigured("codebuddy") {
 		return m.CodeBuddy, model, "codebuddy", nil
 	}
-	if m.Qoder != nil && !m.providerDisabled("qoder") {
+	if m.Qoder != nil && m.providerConfigured("qoder") {
 		return m.Qoder, model, "qoder", nil
 	}
-	if m.Kiro != nil && !m.providerDisabled("kiro") {
+	if m.Kiro != nil && m.providerConfigured("kiro") {
 		return m.Kiro, model, "kiro", nil
 	}
-	if m.Verboo != nil && !m.providerDisabled("verboo") {
+	if m.Verboo != nil && m.providerConfigured("verboo") {
 		return m.Verboo, model, "verboo", nil
 	}
-	if m.NVIDIA != nil && !m.providerDisabled("nvidia") {
+	if m.NVIDIA != nil && m.providerConfigured("nvidia") {
 		return m.NVIDIA, model, "nvidia", nil
 	}
-	if m.Groq != nil && !m.providerDisabled("groq") {
+	if m.Groq != nil && m.providerConfigured("groq") {
 		return m.Groq, model, "groq", nil
 	}
-	if m.Cloudflare != nil && !m.providerDisabled("cloudflare") {
+	if m.Cloudflare != nil && m.providerConfigured("cloudflare") {
 		return m.Cloudflare, model, "cloudflare", nil
 	}
-	if m.CCode != nil && !m.providerDisabled("ccode") {
+	if m.CCode != nil && m.providerConfigured("ccode") {
 		return m.CCode, model, "ccode", nil
 	}
-	if m.OpenCode != nil && !m.providerDisabled("opencode") {
+	if m.OpenCode != nil && m.providerConfigured("opencode") {
 		return m.OpenCode, model, "opencode", nil
 	}
 	for _, name := range m.customNames() {
-		if !m.providerDisabled(name) {
+		if m.providerConfigured(name) {
 			return m.Custom[name], model, name, nil
 		}
 	}
@@ -547,7 +567,7 @@ func (m *MultiBackend) modelsFromProviderFetch(providers []providerList, fetched
 			if seen[id] {
 				continue
 			}
-			if name, _, ok := strings.Cut(id, "/"); ok && m.providerDisabled(name) {
+			if name, _, ok := strings.Cut(id, "/"); ok && !m.providerConfigured(name) {
 				continue
 			}
 			name := id
@@ -659,9 +679,9 @@ func modelID(provider, id string, seen map[string]bool) string {
 func (m *MultiBackend) providerLists() []providerList {
 	providers := make([]providerList, 0, 16)
 	add := func(name string, b backend.BackendAPI) {
-		// Disabled providers stay out of the catalog entirely: their
-		// models are neither listed nor eligible as the default.
-		if b != nil && !m.providerDisabled(name) {
+		// Disabled or deleted providers stay out of the catalog entirely:
+		// their models are neither listed nor eligible as the default.
+		if b != nil && m.providerConfigured(name) {
 			providers = append(providers, providerList{name: name, backend: b})
 		}
 	}
@@ -689,7 +709,7 @@ func (m *MultiBackend) HasModel(ctx context.Context, id string) bool {
 	if m.isCustomModel(id) {
 		name, _, _ := strings.Cut(id, "/")
 		b, canonical := m.providerBackendFor(name)
-		return b != nil && !m.providerDisabled(canonical)
+		return b != nil && m.providerConfigured(canonical)
 	}
 	b, model, err := m.resolve(ctx, id)
 	if err != nil {
@@ -1018,7 +1038,7 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 		return ComboOwner
 	}
 	if name, _, ok := strings.Cut(model, "/"); ok {
-		if m.providerDisabled(name) {
+		if !m.providerConfigured(name) {
 			return ""
 		}
 		switch name {
@@ -1041,44 +1061,44 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 		return ""
 	}
 	model = normalizeModel(model)
-	if m.Codex != nil && !m.providerDisabled("codex") && model != "" && m.Codex.HasModel(ctx, model) {
+	if m.Codex != nil && m.providerConfigured("codex") && model != "" && m.Codex.HasModel(ctx, model) {
 		return "codex"
 	}
-	if m.Antigravity != nil && !m.providerDisabled("antigravity") {
+	if m.Antigravity != nil && m.providerConfigured("antigravity") {
 		return "antigravity"
 	}
-	if m.Codex != nil && !m.providerDisabled("codex") {
+	if m.Codex != nil && m.providerConfigured("codex") {
 		return "codex"
 	}
-	if m.CodeBuddy != nil && !m.providerDisabled("codebuddy") {
+	if m.CodeBuddy != nil && m.providerConfigured("codebuddy") {
 		return "codebuddy"
 	}
-	if m.Qoder != nil && !m.providerDisabled("qoder") {
+	if m.Qoder != nil && m.providerConfigured("qoder") {
 		return "qoder"
 	}
-	if m.Kiro != nil && !m.providerDisabled("kiro") {
+	if m.Kiro != nil && m.providerConfigured("kiro") {
 		return "kiro"
 	}
-	if m.Verboo != nil && !m.providerDisabled("verboo") {
+	if m.Verboo != nil && m.providerConfigured("verboo") {
 		return "verboo"
 	}
-	if m.NVIDIA != nil && !m.providerDisabled("nvidia") {
+	if m.NVIDIA != nil && m.providerConfigured("nvidia") {
 		return "nvidia"
 	}
-	if m.Groq != nil && !m.providerDisabled("groq") {
+	if m.Groq != nil && m.providerConfigured("groq") {
 		return "groq"
 	}
-	if m.Cloudflare != nil && !m.providerDisabled("cloudflare") {
+	if m.Cloudflare != nil && m.providerConfigured("cloudflare") {
 		return "cloudflare"
 	}
-	if m.CCode != nil && !m.providerDisabled("ccode") {
+	if m.CCode != nil && m.providerConfigured("ccode") {
 		return "ccode"
 	}
-	if m.OpenCode != nil && !m.providerDisabled("opencode") {
+	if m.OpenCode != nil && m.providerConfigured("opencode") {
 		return "opencode"
 	}
 	for _, name := range m.customNames() {
-		if !m.providerDisabled(name) {
+		if m.providerConfigured(name) {
 			return name
 		}
 	}
@@ -1101,14 +1121,14 @@ func (m *MultiBackend) Quota() []auth.ProviderQuota {
 		}
 		if q, ok := b.(quotaReporter); ok {
 			quota := q.Quota()
-			quota.Disabled = m.providerDisabled(quota.Provider)
+			quota.Disabled = !m.providerConfigured(quota.Provider)
 			out = append(out, quota)
 		}
 	}
 	for _, name := range m.customNames() {
 		if q, ok := m.Custom[name].(quotaReporter); ok {
 			quota := q.Quota()
-			quota.Disabled = m.providerDisabled(quota.Provider)
+			quota.Disabled = !m.providerConfigured(quota.Provider)
 			out = append(out, quota)
 		}
 	}
