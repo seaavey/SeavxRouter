@@ -41,7 +41,7 @@ export default function AccountList({
     return (
       <EmptyState
         title="Tidak ada akun terdeteksi"
-        hint="Provider ini belum melaporkan akun. Backend saat ini tidak menyediakan cara untuk menambah atau mengubah akun dari panel."
+        hint="Provider ini belum melaporkan akun. Tambah provider beserta API key-nya dari halaman Providers, lalu akunnya muncul di sini."
         className="flex flex-1 flex-col items-center justify-center"
       />
     );

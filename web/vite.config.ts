@@ -3,8 +3,9 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-// Dev: proxy /v1 ke server Go (tanpa CORS). Produksi: SPA di-embed di binary
-// yang sama dan disajikan di /admin/, jadi API tetap relatif (same-origin).
+// Dev: proxy /v1 ke server Go (tanpa CORS). Produksi: SPA disajikan dari
+// folder on-disk (via -webui-dir), bukan di-embed di binary Go. API tetap
+// relatif (same-origin) di bawah basepath /admin/.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   // Cross-folder imports use the "@/..." alias (mirrored in tsconfig
@@ -14,17 +15,31 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-  // Served at /admin/ in every environment (embedded in the Go binary),
-  // so asset URLs must be absolute under that prefix. A relative base
-  // ('./') resolves assets against the current route, which breaks deep
-  // routes on direct load or refresh: /admin/providers/<name> would
-  // request /admin/providers/assets/... and get the SPA fallback HTML.
+  // Served at /admin/ in every environment, jadi asset URLs harus absolut
+  // di bawah prefix itu. A Relative base ('./') resolves assets against
+  // current route, yang break deep route pada direct load / refresh:
+  // /admin/providers/<name> akan request /admin/providers/assets/... dan
+  // dapat SPA fallback HTML.
   base: '/admin/',
   build: {
-    // Output langsung ke folder yang di-embed binary Go (internal/webui),
-    // supaya `bun run build` saja sudah cukup — tidak perlu salin manual.
-    outDir: '../internal/webui/web/dist',
+    // Output keluar dari paket Go. Copy/symlink hasilnya ke ~/.seavx/webui
+    // (atau mana saja), lalu jalankan server dengan -webui-dir <dir>.
+    outDir: fileURLToPath(new URL('../dist', import.meta.url)),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        // Pisahkan vendor dari kode aplikasi supaya vendor di-cache panjang
+        // dan tidak ikut dibangun ulang setiap perubahan halaman.
+        manualChunks: (id) => {
+          if (id.includes('node_modules')) {
+            if (/@tanstack/.test(id)) return 'tanstack-vendor'
+            if (/lucide-react/.test(id)) return 'lucide-vendor'
+            if (/sonner|clsx|tailwind-merge/.test(id)) return 'ui-vendor'
+            return 'vendor'
+          }
+        },
+      },
+    },
   },
   server: {
     host: '127.0.0.1',
@@ -39,3 +54,4 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
   },
 })
+

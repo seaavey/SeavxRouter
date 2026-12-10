@@ -90,8 +90,11 @@ func (s *Server) providerAccounts() providerAccountsStore {
 // stores the account in seavx.db (unified) or auth.jsonc (legacy). Nothing is
 // written unless the probe passes.
 //
-// The new provider only becomes active after the server is restarted, exactly
-// like `seavxrouter provider add`; the response says so via "restart_required".
+// When the server carries a ProviderSync the new engine is registered before
+// the response, so the provider serves requests without a restart and
+// "restart_required" is false. Without one (embedded/test wiring) the provider
+// only becomes active after the server is restarted, exactly like the old
+// `seavxrouter provider add` behavior.
 func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Request) {
 	accounts := s.providerAccounts()
 	if accounts == nil {
@@ -166,13 +169,29 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 
 	s.audit("provider.create", name, base)
 
+	// Activate the provider now instead of asking for a restart. The store
+	// write may not move the stat stamp, so both caches are invalidated
+	// explicitly before the reconcile.
+	restartRequired := true
+	if s.providerSync != nil {
+		if s.providerStore != nil {
+			s.providerStore.InvalidateAccounts()
+		}
+		s.providerSync.Invalidate()
+		if err := s.providerSync.Sync(); err != nil {
+			slog.Warn("provider stored but not active yet", "provider", name, "err", err)
+		} else {
+			restartRequired = false
+		}
+	}
+
 	writeJSON(w, map[string]any{
 		"name":             name,
 		"base_url":         base,
 		"models":           models,
 		"model_count":      len(models),
 		"note":             note,
-		"restart_required": true,
+		"restart_required": restartRequired,
 	})
 }
 

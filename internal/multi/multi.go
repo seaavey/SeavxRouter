@@ -32,7 +32,13 @@ type MultiBackend struct {
 	CCode       backend.BackendAPI
 	OpenCode    backend.BackendAPI
 	// Custom holds user-defined providers keyed by their model prefix.
+	// Boot wiring may fill it directly before serving starts; providers added
+	// later go through RegisterCustomProvider so routing can read it safely.
 	Custom map[string]backend.BackendAPI
+	// CustomSync reconciles Custom with the provider accounts stored after
+	// boot, so a provider added by the CLI or the admin panel serves requests
+	// without a restart. Nil disables late registration.
+	CustomSync CustomProviderSyncer
 	// Combos holds named fallback lists requested as "combo/<name>".
 	Combos *Combos
 	// CustomModels optionally registers provider/model IDs that an upstream
@@ -54,6 +60,10 @@ type MultiBackend struct {
 	// (see combostats.go).
 	comboStatsMu sync.Mutex
 	comboStats   map[string]*ComboMemberStats
+	// customMu guards Custom against late registration while requests read
+	// it. It is never held while calling CustomSync, which registers through
+	// RegisterCustomProvider and would otherwise deadlock.
+	customMu sync.RWMutex
 }
 
 // comboMembers returns the ordered models of a combo/<name> ID.
@@ -65,9 +75,72 @@ func (m *MultiBackend) comboMembers(model string) ([]string, bool) {
 	return m.Combos.Get(name)
 }
 
+// CustomProviderSyncer reconciles the custom provider engines with the
+// accounts currently in storage. Sync runs from the routing path, so an
+// implementation must be cheap when nothing changed.
+type CustomProviderSyncer interface {
+	// Sync registers any stored custom provider missing from Custom and
+	// drops engines whose accounts are gone. It reports the first error that
+	// kept the engines from matching storage.
+	Sync() error
+}
+
+// syncCustom lets the sync source register providers added after boot. The
+// result only matters to callers that must report whether a restart is still
+// required; routing retries on the next request either way.
+func (m *MultiBackend) syncCustom() error {
+	if m.CustomSync == nil {
+		return nil
+	}
+	return m.CustomSync.Sync()
+}
+
+// SyncCustomProviders reconciles the custom engines now, for admin write
+// paths that want the new provider active before they answer.
+func (m *MultiBackend) SyncCustomProviders() error {
+	return m.syncCustom()
+}
+
+// RegisterCustomProvider installs or replaces the engine for name. In-flight
+// requests keep the engine they already resolved.
+func (m *MultiBackend) RegisterCustomProvider(name string, b backend.BackendAPI) {
+	if name == "" || b == nil {
+		return
+	}
+	m.customMu.Lock()
+	defer m.customMu.Unlock()
+	if m.Custom == nil {
+		m.Custom = make(map[string]backend.BackendAPI)
+	}
+	m.Custom[name] = b
+}
+
+// RemoveCustomProvider drops the engine for name. A provider without stored
+// accounts already leaves routing through the StoredAccounts guard; this only
+// frees the engine and makes a later re-add start clean.
+func (m *MultiBackend) RemoveCustomProvider(name string) {
+	m.customMu.Lock()
+	defer m.customMu.Unlock()
+	delete(m.Custom, name)
+}
+
+// customProvider reads Custom without consulting the sync source; callers
+// that may need a late provider call custom() first.
+func (m *MultiBackend) customProvider(name string) backend.BackendAPI {
+	m.customMu.RLock()
+	defer m.customMu.RUnlock()
+	return m.Custom[name]
+}
+
 func (m *MultiBackend) custom(name string) (backend.BackendAPI, bool) {
-	b, ok := m.Custom[name]
-	if !ok || b == nil {
+	// The common path is an engine that already exists: skip the storage
+	// check entirely. Only a missing name pays for reconciliation.
+	if b := m.customProvider(name); b != nil {
+		return b, true
+	}
+	_ = m.syncCustom()
+	b := m.customProvider(name)
+	if b == nil {
 		return nil, false
 	}
 	return b, true
@@ -198,6 +271,9 @@ func normalizeCustomBare(provider, bare string) string {
 }
 
 func (m *MultiBackend) customNames() []string {
+	_ = m.syncCustom()
+	m.customMu.RLock()
+	defer m.customMu.RUnlock()
 	if len(m.Custom) == 0 {
 		return nil
 	}
@@ -245,7 +321,7 @@ func (m *MultiBackend) Providers() []ProviderEntry {
 	add("cloudflare", m.Cloudflare, false)
 	add("opencode", m.OpenCode, false)
 	for _, name := range m.customNames() {
-		add(name, m.Custom[name], true)
+		add(name, m.customProvider(name), true)
 	}
 	return entries
 }
@@ -318,7 +394,9 @@ func (m *MultiBackend) Default() string {
 	}
 	for _, name := range m.customNames() {
 		if m.providerConfigured(name) {
-			return m.Custom[name].Default()
+			if b := m.customProvider(name); b != nil {
+				return b.Default()
+			}
 		}
 	}
 	return ""
@@ -523,7 +601,9 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 	}
 	for _, name := range m.customNames() {
 		if m.providerConfigured(name) {
-			return m.Custom[name], model, name, nil
+			if b := m.customProvider(name); b != nil {
+				return b, model, name, nil
+			}
 		}
 	}
 	return nil, "", "", fmt.Errorf("no providers configured")
@@ -697,7 +777,7 @@ func (m *MultiBackend) providerLists() []providerList {
 	add("cloudflare", m.Cloudflare)
 	add("opencode", m.OpenCode)
 	for _, name := range m.customNames() {
-		add(name, m.Custom[name])
+		add(name, m.customProvider(name))
 	}
 	return providers
 }
@@ -1126,7 +1206,7 @@ func (m *MultiBackend) Quota() []auth.ProviderQuota {
 		}
 	}
 	for _, name := range m.customNames() {
-		if q, ok := m.Custom[name].(quotaReporter); ok {
+		if q, ok := m.customProvider(name).(quotaReporter); ok {
 			quota := q.Quota()
 			quota.Disabled = !m.providerConfigured(quota.Provider)
 			out = append(out, quota)

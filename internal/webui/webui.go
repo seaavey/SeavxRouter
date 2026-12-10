@@ -1,25 +1,20 @@
-// Package webui serves the SeavxRouter admin SPA embedded in the binary.
-// The frontend build output lives in web/dist below this package
-// (vite.config.ts in web/ sets outDir to this folder); until the real
-// build lands, web/dist holds a minimal placeholder page so
-// `go build ./...` keeps working. Do not delete web/dist contents: a real
-// frontend build replaces the placeholder.
+// Package webui serves the SeavxRouter admin SPA from an on-disk directory.
+// Build the frontend with Vite (web/vite.config.ts) and point the server at
+// the output directory, e.g. -webui-dir ~/.seavx/webui. The SPA is NOT
+// embedded in the Go binary.
 package webui
 
 import (
 	"bytes"
-	"embed"
 	"hash/fnv"
 	"io/fs"
 	"net/http"
+	"os"
 	"path"
 	"strconv"
 	"strings"
 	"time"
 )
-
-//go:embed web/dist
-var dist embed.FS
 
 const (
 	// assetsPrefix holds Vite's content-hashed output (index-<hash>.js/.css).
@@ -33,49 +28,38 @@ const (
 	staticMaxAge = 24 * time.Hour
 )
 
-// Handler serves the admin panel under /admin/. GET /admin/ returns
-// index.html; any other /admin/* path that is not a built asset falls back
-// to index.html so client-side routing works.
-//
-// Cache policy:
-//   - index.html: Cache-Control: no-store, so a new deploy is picked up on the
-//     very next navigation (it references the new hashed assets).
-//   - /admin/assets/*: public, max-age=1y, immutable — names are content-hashed.
-//   - other static files: public, max-age=1d.
-//
-// Every response carries an ETag so conditional requests (If-None-Match) get
-// a 304 Not Modified instead of the full body.
-func Handler() http.Handler {
-	sub, err := fs.Sub(dist, "web/dist")
-	if err != nil {
-		// Unreachable for a valid embed, but fail closed rather than panic.
+// Handler serves the admin panel under /admin/ from dir.
+// When dir is empty every request under /admin/ answers 404.
+func Handler(dir string) http.Handler {
+	if dir == "" {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "admin panel unavailable", http.StatusNotFound)
+			http.Error(w, "admin panel not configured", http.StatusNotFound)
 		})
 	}
+	fsys := os.DirFS(dir)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.TrimPrefix(r.URL.Path, "/admin")
 		rel = strings.TrimPrefix(rel, "/")
 		if rel == "" || rel == "index.html" {
-			serveIndex(w, r, sub)
+			serveIndex(w, r, fsys)
 			return
 		}
-		if info, err := fs.Stat(sub, rel); err != nil || info.IsDir() {
+		if info, err := fs.Stat(fsys, rel); err != nil || info.IsDir() {
 			// Unknown path under /admin/: SPA fallback.
-			serveIndex(w, r, sub)
+			serveIndex(w, r, fsys)
 			return
 		}
-		serveFile(w, r, sub, rel)
+		serveFile(w, r, fsys, rel)
 	})
 }
 
 // serveIndex serves index.html with no-store and a body-based ETag. no-store
 // already prevents revalidation, but the ETag keeps 304s working for clients
 // (or proxies) that choose to send If-None-Match anyway.
-func serveIndex(w http.ResponseWriter, r *http.Request, sub fs.FS) {
-	body, err := fs.ReadFile(sub, "index.html")
+func serveIndex(w http.ResponseWriter, r *http.Request, fsys fs.FS) {
+	body, err := fs.ReadFile(fsys, "index.html")
 	if err != nil {
-		http.Error(w, "admin panel unavailable", http.StatusNotFound)
+		http.Error(w, "admin panel not found", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -84,11 +68,11 @@ func serveIndex(w http.ResponseWriter, r *http.Request, sub fs.FS) {
 	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(body))
 }
 
-// serveFile serves an embedded file with the cache policy for its path.
-// http.ServeContent handles Range, If-None-Match and If-Modified-Since, so a
-// revalidating client gets a 304 with no body.
-func serveFile(w http.ResponseWriter, r *http.Request, sub fs.FS, rel string) {
-	body, err := fs.ReadFile(sub, rel)
+// serveFile serves a file from the on-disk dir with the cache policy for its
+// path. http.ServeContent handles Range, If-None-Match and If-Modified-Since,
+// so a revalidating client gets a 304 with no body.
+func serveFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, rel string) {
+	body, err := fs.ReadFile(fsys, rel)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
 		return

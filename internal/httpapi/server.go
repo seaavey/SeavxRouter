@@ -35,6 +35,9 @@ type Server struct {
 	startedAt time.Time
 	// listenAddr is the -listen value, reported by /v1/admin/status.
 	listenAddr string
+	// webuiDir is the on-disk directory holding the built admin SPA. Empty
+	// means the /admin/ routes are not mounted (frontend served elsewhere).
+	webuiDir string
 	// combos backs the /v1/admin/combos endpoints; nil means unconfigured.
 	combos comboStore
 	// favicons resolves provider icons for the admin panel, cached per domain.
@@ -46,6 +49,9 @@ type Server struct {
 	// providerStore is the unified-mode providers table (accounts + toggle).
 	// Nil in legacy mode, where authStore and the file toggle store are used.
 	providerStore *ProviderStore
+	// providerSync activates providers added while the server runs; nil keeps
+	// the old restart-required behavior for POST /v1/admin/providers.
+	providerSync *ProviderSync
 	// Runtime paths/values reported by GET /v1/admin/status. Empty means
 	// unknown (tests and older wiring); the panel renders "—".
 	defaultModel string
@@ -106,6 +112,12 @@ func WithProviderStore(store *ProviderStore) ServerOption {
 	return func(s *Server) { s.providerStore = store }
 }
 
+// WithProviderSync enables hot-add: POST /v1/admin/providers registers the new
+// engine immediately instead of reporting that a restart is required.
+func WithProviderSync(sync *ProviderSync) ServerOption {
+	return func(s *Server) { s.providerSync = sync }
+}
+
 // WithDefaultModel records the -default-model flag for admin status.
 func WithDefaultModel(model string) ServerOption {
 	return func(s *Server) { s.defaultModel = model }
@@ -139,6 +151,12 @@ func WithSeavxDB(path string) ServerOption {
 // are persisted there. Empty means overrides are live-only.
 func WithPricingFile(path string) ServerOption {
 	return func(s *Server) { s.pricingFile = path }
+}
+
+// WithWebUI mounts the admin SPA under /admin/ from the given directory.
+// Empty disables /admin/ entirely; serve the frontend separately instead.
+func WithWebUI(dir string) ServerOption {
+	return func(s *Server) { s.webuiDir = dir }
 }
 
 func NewServer(b backend.BackendAPI, apiKey string, usage *UsageStore, opts ...ServerOption) *Server {
@@ -268,7 +286,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/", http.StatusFound)
 	})
-	mux.Handle("GET /admin/", webui.Handler())
+	// The admin SPA lives only under /admin/ (its router uses basepath
+	// /admin). Only mount it when a webui dir is configured via -webui-dir.
+	if s.webuiDir != "" {
+		mux.Handle("GET /admin/", webui.Handler(s.webuiDir))
+	}
 	mux.HandleFunc("POST /v1/chat/completions", s.auth(s.limits(s.logged("chat", s.wire.HandleChat))))
 	mux.HandleFunc("POST /v1/messages", s.auth(s.limits(s.logged("messages", s.wire.HandleAnthropicMessages))))
 	mux.HandleFunc("POST /v1/responses", s.auth(s.limits(s.logged("responses", s.wire.HandleResponses))))

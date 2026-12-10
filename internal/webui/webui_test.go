@@ -1,26 +1,40 @@
 package webui
 
 import (
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func request(t *testing.T, path string, hdr http.Header) *httptest.ResponseRecorder {
+func writeTestFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	target := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func request(t *testing.T, dir, path string, hdr http.Header) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	for k, v := range hdr {
 		req.Header[k] = v
 	}
 	rec := httptest.NewRecorder()
-	Handler().ServeHTTP(rec, req)
+	Handler(dir).ServeHTTP(rec, req)
 	return rec
 }
 
 func TestIndexIsNoStore(t *testing.T) {
-	rec := request(t, "/admin/", nil)
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "<html></html>")
+	rec := request(t, dir, "/admin/", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -33,16 +47,11 @@ func TestIndexIsNoStore(t *testing.T) {
 }
 
 func TestHashedAssetIsImmutable(t *testing.T) {
-	sub, err := fs.Sub(dist, "web/dist")
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := fs.ReadDir(sub, "assets")
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("no built assets: %v", err)
-	}
-	asset := entries[0].Name()
-	rec := request(t, "/admin/assets/"+asset, nil)
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "<html></html>")
+	writeTestFile(t, dir, "assets/index-xyz.js", "console.log('hi');")
+	asset := "index-xyz.js"
+	rec := request(t, dir, "/admin/assets/"+asset, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -56,23 +65,18 @@ func TestHashedAssetIsImmutable(t *testing.T) {
 }
 
 func TestAssetConditionalRequestIs304(t *testing.T) {
-	sub, err := fs.Sub(dist, "web/dist")
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := fs.ReadDir(sub, "assets")
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("no built assets: %v", err)
-	}
-	asset := entries[0].Name()
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "<html></html>")
+	writeTestFile(t, dir, "assets/index-xyz.js", "console.log('hi');")
+	asset := "index-xyz.js"
 
-	first := request(t, "/admin/assets/"+asset, nil)
+	first := request(t, dir, "/admin/assets/"+asset, nil)
 	tag := first.Header().Get("ETag")
 	if tag == "" {
 		t.Fatal("first response missing ETag")
 	}
 
-	second := request(t, "/admin/assets/"+asset, http.Header{"If-None-Match": {tag}})
+	second := request(t, dir, "/admin/assets/"+asset, http.Header{"If-None-Match": {tag}})
 	if second.Code != http.StatusNotModified {
 		t.Fatalf("status = %d, want 304", second.Code)
 	}
@@ -82,15 +86,13 @@ func TestAssetConditionalRequestIs304(t *testing.T) {
 }
 
 func TestStaticFileOneDayCache(t *testing.T) {
-	sub, err := fs.Sub(dist, "web/dist")
-	if err != nil {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "<html></html>")
+	if err := os.MkdirAll(filepath.Join(dir, "providers"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := fs.ReadDir(sub, "providers")
-	if err != nil || len(entries) == 0 {
-		t.Skip("no providers/ files in build")
-	}
-	rec := request(t, "/admin/providers/"+entries[0].Name(), nil)
+	writeTestFile(t, dir, "providers/opencode.png", "PNG")
+	rec := request(t, dir, "/admin/providers/opencode.png", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -101,11 +103,29 @@ func TestStaticFileOneDayCache(t *testing.T) {
 }
 
 func TestSPAFallbackIsNoStore(t *testing.T) {
-	rec := request(t, "/admin/some/client/route", nil)
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "<html></html>")
+	rec := request(t, dir, "/admin/some/client/route", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+}
+
+func TestEmptyDirReturns404(t *testing.T) {
+	dir := t.TempDir()
+	rec := request(t, dir, "/admin/", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 for empty dir", rec.Code)
+	}
+}
+
+func TestMissingIndexReturns404(t *testing.T) {
+	dir := t.TempDir()
+	rec := request(t, dir, "/admin/", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 when index.html missing", rec.Code)
 	}
 }

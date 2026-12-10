@@ -239,16 +239,21 @@ func TestCodexChatRequestRoundTrip(t *testing.T) {
 			{Role: "assistant", ToolCalls: []backend.ToolCall{{ID: "call_abc", Type: "function", Name: "get_weather", Arguments: `{"city":"SF"}`}}},
 			{Role: "tool", Name: "get_weather", ToolCallID: "call_abc", Content: "sunny"},
 		},
-		Tools: []backend.ToolDefinition{{Name: "get_weather", Parameters: map[string]any{"type": "object"}}},
+		Tools:           []backend.ToolDefinition{{Name: "get_weather", Parameters: map[string]any{"type": "object"}}},
+		ReasoningEffort: "high",
 	}
 	if _, err := e.Chat(context.Background(), req, nil); err != nil {
 		t.Fatal(err)
 	}
 	var payload struct {
-		Input []map[string]any `json:"input"`
+		Input     []map[string]any `json:"input"`
+		Reasoning map[string]any   `json:"reasoning"`
 	}
 	if err := json.Unmarshal(upstreamBody, &payload); err != nil {
 		t.Fatal(err)
+	}
+	if payload.Reasoning["effort"] != "high" {
+		t.Fatalf("reasoning = %v", payload.Reasoning)
 	}
 	var sawCall, sawOutput bool
 	for _, it := range payload.Input {

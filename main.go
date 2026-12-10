@@ -192,6 +192,7 @@ func main() {
 	dbFlag := fs.String("db", httpapi.DefaultDBPath(), `SQLite state file (empty or "off" = legacy usage.db/keys.db)`)
 	usageDB := fs.String("usage-db", httpapi.DefaultUsageDBPath(), `SQLite file for token usage tracking (empty or "off" disables)`)
 	keysDB := fs.String("keys-db", httpapi.DefaultKeysDBPath(), `SQLite file for tenant API keys (empty or "off" disables)`)
+	webuiDir := fs.String("webui-dir", "", "admin panel static dir (empty = disables /admin/). Example: ~/.seavx/webui")
 	compressFlag := fs.String("compress", "on", "compress large tool-result output: on|off")
 	compressMinBytes := fs.Int("compress-min-bytes", 2000, "minimum tool-result bytes to compress")
 	pricingFile := fs.String("pricing", "", "JSON file with model prices in USD per 1M tokens (empty = models.dev catalog)")
@@ -449,6 +450,7 @@ func main() {
 		multi.CCode = engine
 	}
 	multi.Custom = map[string]backend.BackendAPI{}
+	bootCustomBases := map[string]string{}
 	for _, name := range accounts.customNames() {
 		customAuths := accounts.custom[name]
 		base, err := customBaseURL(name, customAuths)
@@ -464,7 +466,16 @@ func main() {
 		engine.DefaultModel = *defaultModel
 		warmup = append(warmup, warmModels(name, engine, ctx))
 		multi.Custom[name] = engine
+		bootCustomBases[name] = base
 	}
+	// Custom providers added later (panel or CLI) are reconciled against the
+	// account store on the routing path, so they do not need a restart. The
+	// boot engines are remembered to avoid rebuilding them on the first sync.
+	providerSync := httpapi.NewProviderSync(accountStore, multi, *defaultModel)
+	for name, base := range bootCustomBases {
+		providerSync.Remember(name, base)
+	}
+	multi.CustomSync = providerSync
 	if len(accounts.opencode) > 0 {
 		engine, err := opencode.NewEngine(opencode.ConfigFromEnv())
 		if err != nil {
@@ -576,6 +587,7 @@ func main() {
 		httpapi.WithDefaultModel(*defaultModel),
 		httpapi.WithAuthFile(*authFile),
 		httpapi.WithPricingFile(*pricingFile),
+		httpapi.WithProviderSync(providerSync),
 	}
 	if unified {
 		serverOpts = append(serverOpts, httpapi.WithSeavxDB(*dbFlag), httpapi.WithProviderStore(providerStore))
@@ -589,6 +601,9 @@ func main() {
 	}
 	if keyStore != nil {
 		serverOpts = append(serverOpts, httpapi.WithKeys(keyStore))
+	}
+	if *webuiDir != "" {
+		serverOpts = append(serverOpts, httpapi.WithWebUI(*webuiDir))
 	}
 	srv := httpapi.NewServer(provider, *apiKey, usageStore, serverOpts...)
 
@@ -1289,7 +1304,7 @@ func runProviderAdd(store auth.AuthStore, rawName, rawBaseURL, rawKey, rawProbeM
 	}
 	fmt.Fprintf(stdout, "added custom provider %q at %s\n", name, base)
 	fmt.Fprintf(stdout, "model IDs: %s/<model>\n", name)
-	fmt.Fprintf(stdout, "restart a running server to activate the provider, then run: seavxrouter check %s\n", name)
+	fmt.Fprintf(stdout, "a running server picks it up automatically; verify with: seavxrouter check %s\n", name)
 	return 0
 }
 
@@ -1354,7 +1369,7 @@ func runProviderRemove(store auth.AuthStore, rawName string, stdout, stderr io.W
 		return 1
 	}
 	fmt.Fprintf(stdout, "removed custom provider %q (%d key(s))\n", name, removed)
-	fmt.Fprintln(stdout, "restart a running server to drop the provider")
+	fmt.Fprintln(stdout, "a running server drops it automatically")
 	return 0
 }
 

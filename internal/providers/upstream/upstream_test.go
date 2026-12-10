@@ -109,6 +109,9 @@ func TestChatFoldsSSEStream(t *testing.T) {
 		if body["stream"] != true {
 			t.Errorf("stream = %v, want true", body["stream"])
 		}
+		if body["reasoning_effort"] != "high" {
+			t.Errorf("reasoning_effort = %v, want high", body["reasoning_effort"])
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte(
 			"data: {\"choices\":[{\"delta\":{\"content\":\"PO\"}}]}\n\n" +
@@ -118,8 +121,9 @@ func TestChatFoldsSSEStream(t *testing.T) {
 	})
 	var deltas []string
 	res, err := e.Chat(context.Background(), &backend.ChatRequest{
-		Model:    "test-model",
-		Messages: []backend.ChatMessage{{Role: "user", Content: "hi"}},
+		Model:           "test-model",
+		Messages:        []backend.ChatMessage{{Role: "user", Content: "hi"}},
+		ReasoningEffort: "high",
 	}, func(d backend.ChatDelta) {
 		if d.Content != "" {
 			deltas = append(deltas, d.Content)
@@ -240,6 +244,40 @@ func TestChatRotatesKeysOnAuthFailure(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("calls = %d, want 2 (bad key then good key)", calls)
+	}
+}
+
+func TestQuotaReportsStoredAccounts(t *testing.T) {
+	acct := &auth.Auth{Provider: "groq", AccessToken: "gsk_test", AccountID: "acc-1"}
+	e, err := NewEngine("groq", "https://api.groq.test/openai/v1", auth.AuthStore{}, []*auth.Auth{acct})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.DefaultModel = "m"
+	q := e.Quota()
+	if q.Provider != "groq" || q.DefaultModel != "m" || len(q.Accounts) != 1 {
+		t.Fatalf("quota = %+v", q)
+	}
+	a := q.Accounts[0]
+	if a.Provider != "groq" || a.AccountID != "acc-1" || a.Status != "ready" {
+		t.Fatalf("account = %+v", a)
+	}
+
+	// A quota rejection on the chat path flips the key to limited until it
+	// succeeds again.
+	e.trackQuota(acct, &backend.HTTPError{Status: http.StatusTooManyRequests, Message: "rate limited"})
+	if got := e.Quota().Accounts[0]; got.Status != "limited" || got.LimitedSince == nil {
+		t.Fatalf("after quota error account = %+v, want limited", got)
+	}
+	e.trackQuota(acct, nil)
+	if got := e.Quota().Accounts[0]; got.Status != "ready" || got.LimitedSince != nil {
+		t.Fatalf("after success account = %+v, want ready", got)
+	}
+
+	// A plain upstream error is not quota and must not mark the key limited.
+	e.trackQuota(acct, &backend.HTTPError{Status: http.StatusInternalServerError, Message: "boom"})
+	if got := e.Quota().Accounts[0]; got.Status != "ready" {
+		t.Fatalf("after server error account = %+v, want ready", got)
 	}
 }
 

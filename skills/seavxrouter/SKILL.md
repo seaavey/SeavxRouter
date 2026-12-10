@@ -120,8 +120,9 @@ first chat models are outside a free plan. Entries land in `auth.jsonc` with
 `base_url`; models are exposed as `<name>/<model>`. Manage them with
 `provider list` and `provider remove <name>`.
 
-A running server builds custom engines at startup, so restart it after adding or
-removing a provider. Adding another key to an existing custom provider reuses
+A running server reconciles custom providers with the account store, so adding
+or removing one applies without a restart (unified `seavx.db` mode and legacy
+`auth.jsonc` alike). Adding another key to an existing custom provider reuses
 the same base URL and is picked up live by `AccountCache`.
 
 ### Add a model combo

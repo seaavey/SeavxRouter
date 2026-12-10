@@ -491,6 +491,9 @@ func (e *CodexEngine) Chat(ctx context.Context, req *backend.ChatRequest, onDelt
 	if tier := codexServiceTier(req.ServiceTier); tier != "" {
 		payload["service_tier"] = tier
 	}
+	if req.ReasoningEffort != "" {
+		payload["reasoning"] = map[string]any{"effort": req.ReasoningEffort}
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err

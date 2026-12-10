@@ -330,6 +330,35 @@ func TestResponsesServiceTier(t *testing.T) {
 	}
 }
 
+func TestBuildChatRequestReasoningEffort(t *testing.T) {
+	var req chatRequest
+	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"high"}`
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	cr, err := buildChatRequest(req, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cr.ReasoningEffort != "high" {
+		t.Fatalf("reasoning_effort = %q", cr.ReasoningEffort)
+	}
+}
+
+func TestResponsesReasoningEffort(t *testing.T) {
+	stub := &chatStub{result: &backend.ChatResult{Content: "ok", FinishReason: "stop"}}
+	s := &Server{backend: stub}
+	body := `{"model":"m","input":"hi","reasoning":{"effort":"medium"}}`
+	w := httptest.NewRecorder()
+	s.HandleResponses(w, httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body)))
+	if w.Code != 200 {
+		t.Fatalf("code %d body %s", w.Code, w.Body.String())
+	}
+	if stub.gotReq == nil || stub.gotReq.ReasoningEffort != "medium" {
+		t.Fatalf("reasoning effort not forwarded: %+v", stub.gotReq)
+	}
+}
+
 func TestHandleModel(t *testing.T) {
 	s := &Server{backend: &chatStub{hasNoModel: "missing"}}
 

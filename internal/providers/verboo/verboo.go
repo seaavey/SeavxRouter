@@ -272,6 +272,9 @@ func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta fun
 	if req.ServiceTier != "" {
 		payload["service_tier"] = req.ServiceTier
 	}
+	if req.ReasoningEffort != "" {
+		payload["reasoning_effort"] = req.ReasoningEffort
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err

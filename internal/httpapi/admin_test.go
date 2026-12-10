@@ -702,7 +702,29 @@ func TestAdminRemoveCustomModel(t *testing.T) {
 }
 
 func TestWebUI(t *testing.T) {
-	s, _, _, _, _ := newAdminServer(t)
+	// Build a server with a temp dir as the webui root so /admin/ is mounted
+	// from on-disk files instead of an embedded binary.
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", `<!DOCTYPE html><html><head><title>Seavx - Dashboard</title></head><body><div id="root"></div></body></html>`)
+
+	keys := newTestKeyStore(t)
+	usage := newTestUsageStore(t)
+	provider := &listedDefaultBackend{
+		chatStub: chatStub{result: &backend.ChatResult{Content: "ok", FinishReason: "stop"}},
+		models:   []backend.Model{{ID: "m", Name: "m"}, {ID: "n", Name: "n"}},
+		def:      "m",
+	}
+	router := &multi.MultiBackend{
+		Custom:       map[string]backend.BackendAPI{"runcrate": provider},
+		Combos:       multi.NewCombos(filepath.Join(dir, "combos.jsonc")),
+		CustomModels: multi.NewCustomModels(filepath.Join(dir, "custom-models.txt")),
+		Disabled:     multi.NewFileDisabledProviders(filepath.Join(dir, "disabled-providers.txt")),
+	}
+	s := NewServer(router, "admin", usage,
+		WithKeys(keys),
+		WithWebUI(dir),
+		WithListenAddr("127.0.0.1:20128"),
+	)
 	h := s.Handler()
 
 	// The bare root redirects to the canonical /admin/ mount (the SPA
@@ -734,5 +756,18 @@ func TestWebUI(t *testing.T) {
 	}
 	if rec := doRequest(h, "GET", "/healthz", "", ""); rec.Code != http.StatusOK {
 		t.Fatalf("healthz status = %d", rec.Code)
+	}
+}
+
+// writeTestFile is a local helper for TestWebUI (writes into dir, creating
+// parent dirs as needed).
+func writeTestFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	target := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

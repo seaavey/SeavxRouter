@@ -30,9 +30,9 @@ accounts, tracks token usage and cost, and ships with a live terminal dashboard.
 - **Eleven provider adapters** — browser OAuth, device-code, bearer-token, and
   API-key logins behind one interface.
 - **Custom OpenAI-compatible providers** — register any `/v1` endpoint and key
-  from the terminal with `seavxrouter provider add`; the key is validated
-  against `/models` before it is stored, and models appear as
-  `<name>/<model>`.
+  from the terminal with `seavxrouter provider add` or the admin panel; the key
+  is validated against `/models` before it is stored, and models appear as
+  `<name>/<model>`. A running server picks the provider up without a restart.
 - **Multi-account rotation** — several accounts per provider, round-robin
   balancing, and quota-aware account rotation. A request stays on the provider
   its model names; failures never hop to another provider.

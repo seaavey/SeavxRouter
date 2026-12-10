@@ -363,6 +363,9 @@ func (e *CodeBuddyEngine) Chat(ctx context.Context, req *backend.ChatRequest, on
 	if req.MaxTokens != nil {
 		payload["max_tokens"] = *req.MaxTokens
 	}
+	if req.ReasoningEffort != "" {
+		payload["reasoning_effort"] = req.ReasoningEffort
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err

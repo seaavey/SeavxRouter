@@ -33,6 +33,7 @@ export function UsageCard({
   requestPoints,
   tokenPoints,
   hasDailyData,
+  granularity,
   dailyLoading,
   dailyError,
   onRetryDaily,
@@ -54,6 +55,8 @@ export function UsageCard({
   requestPoints: ChartPoint[];
   tokenPoints: ChartPoint[];
   hasDailyData: boolean;
+  /** Bucket of the plotted series: per hour for a 24-hour range, per day otherwise. */
+  granularity: "hour" | "day";
   dailyLoading: boolean;
   dailyError: unknown;
   onRetryDaily: () => void;
@@ -188,8 +191,9 @@ export function UsageCard({
 
       {!dailyLoading && !waiting && !dailyError && hasDailyData && (
         <p className="mt-2 text-[11px] text-faint">
-          Satu titik per hari, dihitung dari tabel usage. Hari tanpa pemakaian
-          dibiarkan kosong, bukan nol.
+          {granularity === "hour"
+            ? "Satu titik per jam, dihitung dari tabel usage. Jam tanpa pemakaian dibiarkan kosong, bukan nol."
+            : "Satu titik per hari, dihitung dari tabel usage. Hari tanpa pemakaian dibiarkan kosong, bukan nol."}
         </p>
       )}
 

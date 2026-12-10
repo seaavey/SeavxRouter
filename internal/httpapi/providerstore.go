@@ -177,10 +177,18 @@ func (s *ProviderStore) Delete(name string) error {
 	delete(s.disabled, name)
 	// The row is gone, so the next HasAccounts read must not trust the
 	// snapshot taken before this write.
+	s.InvalidateAccounts()
+	return nil
+}
+
+// InvalidateAccounts forces the next HasAccounts read to reload the stored
+// account counts. Writes performed in-process call it because a fast SQLite
+// write can leave the main file's stat unchanged and a same-size WAL update
+// can do the same for the -wal sibling.
+func (s *ProviderStore) InvalidateAccounts() {
 	s.accountsMu.Lock()
 	s.accountsAt = time.Time{}
 	s.accountsMu.Unlock()
-	return nil
 }
 
 // HasAccounts reports whether the provider still has at least one stored

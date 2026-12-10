@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import useDelayedBusy from "@/hooks/useDelayedBusy";
+import usePresence from "@/hooks/usePresence";
 import useDelayedFlag from "@/hooks/useDelayedFlag";
 import useDeleteProvider from "@/hooks/useDeleteProvider";
 import useProviderDetail from "@/hooks/useProviderDetail";
@@ -52,7 +52,7 @@ export default function ProviderDetailPage() {
     modelsPending,
   } = detail;
   const { adminQ, quotaQ, modelsQ, adminModelsQ } = detail;
-  const { allTimeQ, detailUsageQ, detailDailyQ, activeUsageQ } = usage;
+  const { allTimeQ, detailUsageQ, detailBucketsQ, activeUsageQ } = usage;
   const hasUsageHistory = useMemo(
     () =>
       (usage.allTimeRow?.requests ?? 0) > 0 ||
@@ -80,13 +80,14 @@ export default function ProviderDetailPage() {
     logsQ.isFetching ||
     statsQ.isFetching ||
     detailUsageQ.isFetching ||
-    detailDailyQ.isFetching ||
+    detailBucketsQ.isFetching ||
     allTimeQ.isFetching;
-  // Muat ulang manual menampilkan kerangka lagi (ditahan 120ms agar refetch
-  // cepat tidak berkedip). Refetch latar seperti ganti rentang atau fokus
-  // jendela tidak memakai kerangka, supaya data lama tetap tampil.
+  // Muat ulang manual langsung menampilkan kerangka (tanpa delay), lalu
+  // dipertahankan minimal 300ms supaya tidak berkedip saat refetch selesai
+  // cepat. Refetch latar seperti ganti rentang atau fokus jendela tidak
+  // memakai kerangka, data lama tetap tampil.
   const [reloading, setReloading] = useState(false);
-  const refreshSkeleton = useDelayedBusy(reloading, 120);
+  const refreshSkeleton = usePresence(reloading, { delayMs: 0, minMs: 300 });
   const refresh = () => {
     if (reloading) return;
     setReloading(true);
@@ -98,7 +99,7 @@ export default function ProviderDetailPage() {
       logsQ.refetch(),
       statsQ.refetch(),
       detailUsageQ.refetch(),
-      detailDailyQ.refetch(),
+      detailBucketsQ.refetch(),
       allTimeQ.refetch(),
       qc.invalidateQueries({ queryKey: ["logs-recent"] }),
     ]).then(() => setReloading(false));
@@ -271,9 +272,10 @@ export default function ProviderDetailPage() {
         requestPoints={usage.requestPoints}
         tokenPoints={usage.tokenPoints}
         hasDailyData={usage.hasDailyData}
+        granularity={usage.granularity}
         dailyLoading={usage.dailyLoading}
-        dailyError={detailDailyQ.isError ? detailDailyQ.error : undefined}
-        onRetryDaily={() => detailDailyQ.refetch()}
+        dailyError={detailBucketsQ.isError ? detailBucketsQ.error : undefined}
+        onRetryDaily={() => detailBucketsQ.refetch()}
         waiting={usage.waiting}
         requestStats={{
           successRate: logs.successRate,

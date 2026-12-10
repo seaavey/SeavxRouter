@@ -171,12 +171,13 @@ type chatRequest struct {
 		ToolCallID string           `json:"tool_call_id"`
 		ToolCalls  []openAIToolCall `json:"tool_calls"`
 	} `json:"messages"`
-	Tools       []openAITool `json:"tools"`
-	ToolChoice  any          `json:"tool_choice"`
-	Stream      bool         `json:"stream"`
-	Temperature *float64     `json:"temperature"`
-	MaxTokens   *int         `json:"max_tokens"`
-	ServiceTier string       `json:"service_tier"`
+	Tools           []openAITool `json:"tools"`
+	ToolChoice      any          `json:"tool_choice"`
+	Stream          bool         `json:"stream"`
+	Temperature     *float64     `json:"temperature"`
+	MaxTokens       *int         `json:"max_tokens"`
+	ServiceTier     string       `json:"service_tier"`
+	ReasoningEffort string       `json:"reasoning_effort"`
 
 	MaxCompletionTokens *int `json:"max_completion_tokens"`
 	StreamOptions       *struct {
@@ -191,12 +192,13 @@ func buildChatRequest(req chatRequest, model string) (*backend.ChatRequest, erro
 		maxTokens = req.MaxCompletionTokens
 	}
 	cr := &backend.ChatRequest{
-		Model:       model,
-		Stream:      req.Stream,
-		ToolChoice:  req.ToolChoice,
-		Temperature: req.Temperature,
-		MaxTokens:   maxTokens,
-		ServiceTier: req.ServiceTier,
+		Model:           model,
+		Stream:          req.Stream,
+		ToolChoice:      req.ToolChoice,
+		Temperature:     req.Temperature,
+		MaxTokens:       maxTokens,
+		ServiceTier:     req.ServiceTier,
+		ReasoningEffort: req.ReasoningEffort,
 	}
 	toolNames := map[string]string{}
 	for _, m := range req.Messages {
@@ -426,6 +428,9 @@ type responsesRequest struct {
 	Instructions string          `json:"instructions"`
 	ServiceTier  string          `json:"service_tier"`
 	Stream       bool            `json:"stream"`
+	Reasoning    *struct {
+		Effort string `json:"effort"`
+	} `json:"reasoning"`
 }
 
 type responsesInputItem struct {
@@ -561,6 +566,9 @@ func (s *Server) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		msgs = append([]backend.ChatMessage{{Role: "system", Content: req.Instructions}}, msgs...)
 	}
 	cr := &backend.ChatRequest{Model: model, Messages: msgs, Stream: req.Stream, ServiceTier: req.ServiceTier}
+	if req.Reasoning != nil {
+		cr.ReasoningEffort = req.Reasoning.Effort
+	}
 	s.applyCompression(r, cr, "responses")
 	id := backend.NewID("resp_")
 

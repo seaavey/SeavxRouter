@@ -4,9 +4,27 @@
 // Dashboard/Models/Playground/Logs tanpa duplikasi definisi.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { api } from './apiEndpoints'
+import type { UsageGroup } from './apiTypes'
 import { fetchLogWindow } from './providerStats'
 
 export type UsageRange = '24h' | '7d' | '30d'
+
+/**
+ * Granularity of the usage series for a range: a 24-hour window reads best per
+ * hour, every longer range per day. The server groups by UTC (substr of the
+ * stored timestamp), so hour keys are "YYYY-MM-DDTHH" and day keys
+ * "YYYY-MM-DD".
+ */
+export function usageGranularity(range: UsageRange | 'all' | undefined): 'hour' | 'day' {
+  return range === '24h' ? 'hour' : 'day'
+}
+
+/** Shape of grouped usage rows, used to keep placeholder data honest. */
+function usageRowsShape(rows: UsageGroup[] | undefined): 'hour' | 'day' | undefined {
+  const key = rows?.[0]?.key
+  if (!key) return undefined
+  return key.length > 10 ? 'hour' : 'day'
+}
 
 /**
  * Awal rentang sebagai ISO. Rentang 'all' sengaja mengembalikan string kosong
@@ -85,16 +103,21 @@ export const usageByModelQueryOptions = (range: UsageRange) =>
   })
 
 /**
- * Pemakaian per hari untuk satu provider: /v1/usage?group_by=day&provider=...
- * Satu baris per hari ("YYYY-MM-DD"), urut dari backend. Halaman detail
- * provider memakai ini untuk grafik request/token yang mengikuti rentang.
+ * Pemakaian per bucket untuk satu provider: /v1/usage?group_by=hour&provider=...
+ * pada rentang 24 jam (satu baris per jam, "YYYY-MM-DDTHH") dan group_by=day
+ * untuk rentang lain (satu baris per hari, "YYYY-MM-DD"), urut dari backend.
+ * Halaman detail provider memakai ini untuk grafik request/token yang mengikuti
+ * rentang.
  */
-export const usageDailyQueryOptions = (provider: string, range: UsageRange | 'all') =>
+export const usageBucketsQueryOptions = (provider: string, range: UsageRange | 'all') =>
   queryOptions({
-    queryKey: ['usage-daily', provider, range],
+    queryKey: ['usage-buckets', provider, range, usageGranularity(range)],
     queryFn: () =>
-      api.usage({ start: usageRangeStart(range), group_by: 'day', provider }),
-    placeholderData: keepPreviousData,
+      api.usage({ start: usageRangeStart(range), group_by: usageGranularity(range), provider }),
+    // Placeholder dari rentang sebelumnya hanya dipakai bila bentuk barisnya
+    // sama (hari vs jam): baris harian tidak bisa digambar sebagai bucket jam.
+    placeholderData: (prev) =>
+      usageRowsShape(prev?.data) === usageGranularity(range) ? prev : undefined,
     staleTime: 60_000,
     enabled: provider !== '',
   })

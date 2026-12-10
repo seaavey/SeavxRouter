@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 import type { AdminStatus, LogStats, ProviderQuota } from "@/lib/apiTypes";
-import { Badge, fmtNum, fmtPercent } from "@/components/ui";
+import { Badge, CollapsibleRegion, fmtNum, fmtPercent } from "@/components/ui";
+import { versionedGet, versionedSet } from "@/lib/storage";
 import cn from "@/lib/cn";
 
 export type HealthAlertTone = "danger" | "warning";
@@ -140,6 +141,9 @@ export function deriveHealthAlerts(input: {
 /** Rows shown before the rest are tucked behind the expand toggle. */
 const VISIBLE_LIMIT = 3;
 
+/** Persisted collapse preference for the panel body. */
+const HIDDEN_STORAGE = "seavx-health-alerts-hidden";
+
 /**
  * Short right-hand chip for a row. Danger always reads "Kritis"; warnings
  * surface the one number that matters (days left / quota left) when the
@@ -173,7 +177,9 @@ function showsDetail(alert: HealthAlert): boolean {
  * when healthy. One neutral panel instead of a stack of tinted cards:
  * danger sorts first, rows are single compact links, and only the first
  * VISIBLE_LIMIT show up front so the panel never pushes the stats below
- * the fold no matter how many alerts fire.
+ * the fold no matter how many alerts fire. The header toggle collapses the
+ * rows (remembered across reloads) while keeping the counts and the tone
+ * icon visible.
  */
 export function HealthAlerts({
   quota,
@@ -185,6 +191,10 @@ export function HealthAlerts({
   stats?: LogStats;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [hidden, setHidden] = useState(
+    () => versionedGet(HIDDEN_STORAGE) === "1",
+  );
+  const bodyId = useId();
   const alerts = deriveHealthAlerts({ quota, status, stats });
   if (alerts.length === 0) return null;
 
@@ -201,13 +211,23 @@ export function HealthAlerts({
     .join(" · ");
   const visible = expanded ? sorted : sorted.slice(0, VISIBLE_LIMIT);
   const hiddenCount = alerts.length - visible.length;
+  const toggleHidden = () => {
+    const next = !hidden;
+    setHidden(next);
+    versionedSet(HIDDEN_STORAGE, next ? "1" : null);
+  };
 
   return (
     <section
       aria-label="Peringatan kesehatan server"
       className="overflow-hidden rounded-xl border border-border bg-surface"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+      <header
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-2 px-4 py-2.5",
+          !hidden && "border-b border-border",
+        )}
+      >
         <h2 className="flex items-center gap-2 text-[13px] font-semibold text-ink">
           <AlertTriangle
             size={15}
@@ -216,89 +236,111 @@ export function HealthAlerts({
           />
           Perlu perhatian
         </h2>
-        <p className="text-[12px] text-muted">{summary}</p>
-      </header>
-      <ul className="divide-y divide-border">
-        {visible.map((alert) => {
-          const badge = alertBadge(alert);
-          const body = (
-            <>
-              <AlertTriangle
-                size={14}
-                aria-hidden="true"
-                className={cn(
-                  "shrink-0",
-                  alert.tone === "danger" ? "text-danger" : "text-warning",
-                )}
-              />
-              <span className="min-w-0 flex-1">
-                <span
-                  title={alert.title}
-                  className="block truncate text-[13px] font-medium text-ink"
-                >
-                  {alert.title}
-                </span>
-                {showsDetail(alert) && (
-                  <span
-                    title={alert.detail}
-                    className="block text-[12px] break-words text-muted"
-                  >
-                    {alert.detail}
-                  </span>
-                )}
-              </span>
-              {badge && (
-                <span className="shrink-0">
-                  <Badge tone={alert.tone}>{badge}</Badge>
-                </span>
+        <div className="flex items-center gap-1.5">
+          <p className="text-[12px] text-muted">{summary}</p>
+          <button
+            type="button"
+            onClick={toggleHidden}
+            aria-expanded={!hidden}
+            aria-controls={bodyId}
+            aria-label={hidden ? "Tampilkan peringatan" : "Sembunyikan peringatan"}
+            title={hidden ? "Tampilkan peringatan" : "Sembunyikan peringatan"}
+            className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+          >
+            <ChevronDown
+              size={14}
+              aria-hidden="true"
+              className={cn(
+                "transition-transform duration-200",
+                !hidden && "rotate-180",
               )}
-              {alert.to && (
-                <ChevronRight
+            />
+          </button>
+        </div>
+      </header>
+      <CollapsibleRegion visible={!hidden}>
+        <ul id={bodyId} className="divide-y divide-border">
+          {visible.map((alert) => {
+            const badge = alertBadge(alert);
+            const body = (
+              <>
+                <AlertTriangle
                   size={14}
                   aria-hidden="true"
-                  className="shrink-0 text-faint"
+                  className={cn(
+                    "shrink-0",
+                    alert.tone === "danger" ? "text-danger" : "text-warning",
+                  )}
                 />
+                <span className="min-w-0 flex-1">
+                  <span
+                    title={alert.title}
+                    className="block truncate text-[13px] font-medium text-ink"
+                  >
+                    {alert.title}
+                  </span>
+                  {showsDetail(alert) && (
+                    <span
+                      title={alert.detail}
+                      className="block text-[12px] break-words text-muted"
+                    >
+                      {alert.detail}
+                    </span>
+                  )}
+                </span>
+                {badge && (
+                  <span className="shrink-0">
+                    <Badge tone={alert.tone}>{badge}</Badge>
+                  </span>
+                )}
+                {alert.to && (
+                  <ChevronRight
+                    size={14}
+                    aria-hidden="true"
+                    className="shrink-0 text-faint"
+                  />
+                )}
+              </>
+            );
+            const className =
+              "flex items-center gap-2.5 px-4 py-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset focus-visible:outline-none";
+            return (
+              <li key={alert.id}>
+                {alert.to ? (
+                  <Link
+                    to={alert.to}
+                    className={cn(className, "transition-colors hover:bg-surface-2/50")}
+                  >
+                    {body}
+                  </Link>
+                ) : (
+                  <div className={className}>{body}</div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {alerts.length > VISIBLE_LIMIT && (
+          <button
+            type="button"
+            onClick={() => setExpanded((value) => !value)}
+            aria-expanded={expanded}
+            className="flex w-full items-center justify-center gap-1.5 border-t border-border px-4 py-2 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2/50 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset focus-visible:outline-none"
+          >
+            {expanded
+              ? "Tampilkan lebih sedikit"
+              : `Tampilkan ${hiddenCount} lainnya`}
+            <ChevronDown
+              size={13}
+              aria-hidden="true"
+              className={cn(
+                "transition-transform duration-200",
+                expanded && "rotate-180",
               )}
-            </>
-          );
-          const className =
-            "flex items-center gap-2.5 px-4 py-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset focus-visible:outline-none";
-          return (
-            <li key={alert.id}>
-              {alert.to ? (
-                <Link
-                  to={alert.to}
-                  className={cn(className, "transition-colors hover:bg-surface-2/50")}
-                >
-                  {body}
-                </Link>
-              ) : (
-                <div className={className}>{body}</div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {alerts.length > VISIBLE_LIMIT && (
-        <button
-          type="button"
-          onClick={() => setExpanded((value) => !value)}
-          aria-expanded={expanded}
-          className="flex w-full items-center justify-center gap-1.5 border-t border-border px-4 py-2 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2/50 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset focus-visible:outline-none"
-        >
-          {expanded
-            ? "Tampilkan lebih sedikit"
-            : `Tampilkan ${hiddenCount} lainnya`}
-          <ChevronDown
-            size={13}
-            aria-hidden="true"
-            className={cn(
-              "transition-transform duration-200",
-              expanded && "rotate-180",
-            )}
-          />
-        </button>
-      )}
+            />
+          </button>
+        )}
+      </CollapsibleRegion>
     </section>
   );
 }

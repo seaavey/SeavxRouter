@@ -174,4 +174,43 @@ describe("HealthAlerts", () => {
     );
     expect(container.firstChild).toBeNull();
   });
+
+  // jsdom does not honor `inert`, so role queries still see the rows during
+  // the exit animation; assert on the region's inert attribute instead.
+  function expectRowsHidden(hidden: boolean) {
+    const region = screen.getByRole("list").closest("[inert]");
+    expect(region !== null).toBe(hidden);
+  }
+
+  it("hides the rows from a header toggle and remembers it", () => {
+    localStorage.clear();
+    renderPanel();
+
+    expect(screen.getByText("2 kritis · 4 peringatan")).toBeTruthy();
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+    expectRowsHidden(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sembunyikan peringatan" }));
+
+    // Header stays (counts still visible), the rows become inert.
+    expect(screen.getByText("2 kritis · 4 peringatan")).toBeTruthy();
+    expectRowsHidden(true);
+    expect(localStorage.getItem("seavx-health-alerts-hidden:v1")).toBe("1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan peringatan" }));
+    expectRowsHidden(false);
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+    expect(localStorage.getItem("seavx-health-alerts-hidden:v1")).toBeNull();
+  });
+
+  it("starts collapsed when the preference was saved", () => {
+    localStorage.setItem("seavx-health-alerts-hidden:v1", "1");
+    renderPanel();
+
+    expectRowsHidden(true);
+    expect(
+      screen.getByRole("button", { name: "Tampilkan peringatan" }),
+    ).toBeTruthy();
+    localStorage.clear();
+  });
 });

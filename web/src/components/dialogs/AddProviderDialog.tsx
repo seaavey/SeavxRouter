@@ -125,7 +125,9 @@ export function AddProviderDialog({
       title={result ? 'Provider Added' : 'Add Custom Provider'}
       description={
         result
-          ? 'API key verified. The provider is active after the server restarts.'
+          ? result.restart_required
+            ? 'API key verified. The provider is active after the server restarts.'
+            : 'API key verified. The provider is active now.'
           : 'Connect an OpenAI- or Anthropic-compatible endpoint.'
       }
       size="md"
@@ -306,7 +308,9 @@ function ProviderResult({ result }: { result: CustomProviderResult }) {
         </div>
       )}
       <p className="text-[12px] text-muted">
-        Restart the server to activate this provider, then use models as{' '}
+        {result.restart_required
+          ? 'Restart the server to activate this provider, then use models as '
+          : 'Use models as '}
         <span className="font-mono text-ink">{result.name}/&lt;model&gt;</span>.
       </p>
     </div>

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from './apiEndpoints'
-import { logStatsQueryOptions } from './queries'
+import { logStatsQueryOptions, usageBucketsQueryOptions, usageGranularity } from './queries'
 
 describe('logStatsQueryOptions', () => {
   afterEach(() => vi.restoreAllMocks())
@@ -61,5 +61,50 @@ describe('logStatsQueryOptions', () => {
     await (opts.queryFn as unknown as (ctx: unknown) => Promise<unknown>)({})
 
     expect(spy).toHaveBeenCalledWith({ start: '', end: undefined, provider: 'codex', model: undefined })
+  })
+})
+
+describe('usageBucketsQueryOptions', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('memakai granularitas jam untuk 24 jam dan hari untuk rentang lain', () => {
+    expect(usageGranularity('24h')).toBe('hour')
+    expect(usageGranularity('7d')).toBe('day')
+    expect(usageGranularity('30d')).toBe('day')
+    expect(usageGranularity('all')).toBe('day')
+  })
+
+  it('meminta group_by=hour untuk rentang 24 jam', async () => {
+    const spy = vi.spyOn(api, 'usage').mockResolvedValue({
+      object: 'usage',
+      generated_at: '2026-12-10T00:00:00Z',
+      totals: {
+        requests: 0,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        thinking_tokens: 0,
+        cached_tokens: 0,
+        total_tokens: 0,
+        cost_usd: 0,
+      },
+      data: [],
+    })
+    const opts = usageBucketsQueryOptions('codex', '24h')
+    expect(opts.queryKey).toContain('hour')
+    await (opts.queryFn as unknown as (ctx: unknown) => Promise<unknown>)({})
+    expect(spy).toHaveBeenCalledTimes(1)
+    const params = spy.mock.calls[0][0]
+    expect(params?.group_by).toBe('hour')
+    expect(params?.provider).toBe('codex')
+    expect(params?.start).toBeTruthy()
+  })
+
+  it('tidak memakai placeholder dari bentuk bucket yang berbeda', () => {
+    const opts = usageBucketsQueryOptions('codex', '24h')
+    const placeholder = opts.placeholderData as unknown as (prev: unknown) => unknown
+    const dayPrev = { data: [{ key: '2026-12-09' }] }
+    const hourPrev = { data: [{ key: '2026-12-09T20' }] }
+    expect(placeholder(dayPrev)).toBeUndefined()
+    expect(placeholder(hourPrev)).toBe(hourPrev)
   })
 })

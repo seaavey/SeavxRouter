@@ -44,9 +44,9 @@ are paid. The entry lands in
 them.
 
 Several keys for one custom provider rotate like any other provider, but all
-keys must share the same base URL. A running server builds custom engines at
-startup, so restart it after adding or removing a provider; additional keys for
-an existing custom provider are picked up live.
+keys must share the same base URL. A running server reconciles custom engines
+with the account store, so adding or removing a provider applies without a
+restart; additional keys for an existing custom provider are picked up live.
 
 ## Adapter behavior worth knowing
 

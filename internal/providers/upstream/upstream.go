@@ -46,6 +46,12 @@ type Engine struct {
 	cache   auth.AccountCache
 	next    int
 	catalog *backend.Catalog[[]backend.Model]
+
+	// quotaMu guards quotaErr, the per-account set of quota rejections
+	// observed on the chat path, reported through Quota so the panel shows
+	// an exhausted key as limited instead of ready.
+	quotaMu  sync.Mutex
+	quotaErr map[*auth.Auth]time.Time
 }
 
 var _ backend.BackendAPI = (*Engine)(nil)
@@ -132,6 +138,29 @@ func (e *Engine) snapshot() []*auth.Auth {
 	defer e.mu.Unlock()
 	e.auths = e.cache.Refresh(e.auths)
 	return append([]*auth.Auth(nil), e.auths...)
+}
+
+// trackQuota records a quota rejection for one account and clears it on the
+// next success, so /v1/quota reports a key that just ran out as limited
+// instead of ready. Auth failures are not quota: the account is broken, not
+// exhausted, and the panel already shows it through its identity.
+func (e *Engine) trackQuota(a *auth.Auth, err error) {
+	if a == nil {
+		return
+	}
+	e.quotaMu.Lock()
+	defer e.quotaMu.Unlock()
+	if err == nil {
+		delete(e.quotaErr, a)
+		return
+	}
+	if !backend.IsQuotaError(err) {
+		return
+	}
+	if e.quotaErr == nil {
+		e.quotaErr = map[*auth.Auth]time.Time{}
+	}
+	e.quotaErr[a] = time.Now()
 }
 
 type modelEntry struct {
@@ -246,6 +275,26 @@ func (e *Engine) Check(ctx context.Context) []backend.AccountCheck {
 	return out
 }
 
+// Quota reports per-account availability for GET /v1/quota. Upstreams behind
+// this engine expose no quota endpoint, so each stored key is reported with
+// the status this process observed: limited after a quota rejection on the
+// chat path, ready otherwise. Without it the panel shows no accounts at all
+// for API-key providers, even though their keys are stored and routing.
+func (e *Engine) Quota() auth.ProviderQuota {
+	auths := e.snapshot()
+	e.quotaMu.Lock()
+	limited := make(map[*auth.Auth]time.Time, len(e.quotaErr))
+	for a, t := range e.quotaErr {
+		limited[a] = t
+	}
+	e.quotaMu.Unlock()
+	q := auth.ProviderQuota{Provider: e.Name, DefaultModel: e.DefaultModel, Accounts: make([]auth.AccountQuota, 0, len(auths))}
+	for _, a := range auths {
+		q.Accounts = append(q.Accounts, auth.AccountStatus(e.Name, a, limited))
+	}
+	return q
+}
+
 func (e *Engine) HasModel(ctx context.Context, id string) bool {
 	models, err := e.Models(ctx)
 	if err != nil {
@@ -312,6 +361,9 @@ func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta fun
 	if req.ServiceTier != "" {
 		payload["service_tier"] = req.ServiceTier
 	}
+	if req.ReasoningEffort != "" {
+		payload["reasoning_effort"] = req.ReasoningEffort
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -320,6 +372,7 @@ func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta fun
 	for i, n := 0, e.count(); i < n; i++ {
 		a := e.pick()
 		result, started, err := e.chatOnce(ctx, a, data, onDelta)
+		e.trackQuota(a, err)
 		if err == nil {
 			result.Account = a.Label()
 			return result, nil

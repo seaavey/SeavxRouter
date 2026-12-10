@@ -105,11 +105,18 @@ describe("Provider detail delete", () => {
         </QueryClientProvider>,
       );
 
-      // Wait for the provider toolbar to render its delete control.
-      const deleteButton = await screen.findByRole("button", {
-        name: "Hapus provider",
-      });
-      fireEvent.click(deleteButton);
+      // Wait for the provider toolbar to render its action menu trigger
+      // (generous timeout: the full suite runs many jsdom environments in
+      // parallel and the default 1s is tight under that load).
+      const menuTrigger = await screen.findByRole(
+        "button",
+        { name: "Aksi provider lainnya" },
+        { timeout: 5000 },
+      );
+      fireEvent.click(menuTrigger);
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: "Hapus provider" }),
+      );
       const dialog = await screen.findByRole("dialog");
       expect(dialog.textContent).toContain('Hapus provider "Codex"?');
       expect(dialog.textContent).toContain("seavxrouter login");
@@ -130,9 +137,8 @@ describe("Provider detail delete", () => {
 
       // Reopen and confirm: exactly one DELETE goes out, then the router
       // navigates back to the provider list.
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Hapus provider" }),
-      );
+      fireEvent.click(menuTrigger);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Hapus provider" }));
       const reopened = await screen.findByRole("dialog");
       fireEvent.click(
         within(reopened).getByRole("button", { name: "Hapus provider" }),

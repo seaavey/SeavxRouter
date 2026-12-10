@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"seavxrouter/internal/auth"
+	"seavxrouter/internal/multi"
 )
 
 // newUpstreamStub starts a fake OpenAI-compatible endpoint. When ok is true it
@@ -114,5 +116,57 @@ func TestAdminCreateProviderRequiresStore(t *testing.T) {
 	rec := doRequest(s.Handler(), "POST", "/v1/admin/providers", "admin", `{}`)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+// With a ProviderSync wired, the panel's add endpoint must register the
+// engine before it answers: the provider is routable with no restart.
+func TestAdminCreateProviderActivatesWithoutRestart(t *testing.T) {
+	up := newUpstreamStub(t, true)
+	dir := t.TempDir()
+	store := auth.AuthStore{Path: filepath.Join(dir, "auth.jsonc")}
+	router := &multi.MultiBackend{Combos: multi.NewCombos(filepath.Join(dir, "combos.jsonc"))}
+	sync := NewProviderSync(store, router, "")
+	router.CustomSync = sync
+	s := NewServer(router, "admin", newTestUsageStore(t),
+		WithAuthStore(store),
+		WithProviderSync(sync),
+		WithCombos(router.Combos),
+		WithHiddenModelsFile(filepath.Join(dir, "hidden-models.txt")),
+	)
+
+	body := `{"name":"SubQ","base_url":"` + up.URL + `/v1","api_key":"sk-test","type":"openai"}`
+	rec := doRequest(s.Handler(), "POST", "/v1/admin/providers", "admin", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Name            string `json:"name"`
+		RestartRequired bool   `json:"restart_required"`
+	}
+	decodeBody(t, rec, &resp)
+	if resp.Name != "subq" || resp.RestartRequired {
+		t.Fatalf("response = %+v, want subq active without a restart", resp)
+	}
+
+	// The engine is live: a request for its model reaches the upstream now.
+	if _, err := router.Complete(context.Background(), "subq/gpt-4o-mini", "hi"); err != nil {
+		t.Fatalf("complete through newly added provider: %v", err)
+	}
+
+	// And the new engine reports its account in /v1/quota, so the panel's
+	// Account health is not empty for a provider whose key is stored.
+	quota := router.Quota()
+	found := false
+	for _, q := range quota {
+		if q.Provider == "subq" {
+			found = true
+			if len(q.Accounts) != 1 || q.Accounts[0].Status != "ready" {
+				t.Fatalf("subq quota = %+v, want one ready account", q)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("quota = %+v, want subq reported", quota)
 	}
 }

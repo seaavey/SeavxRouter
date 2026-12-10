@@ -2,29 +2,37 @@
 // diimpor test tanpa menjalankan createRoot. Routing berbasis kode
 // (bukan file-based): router plugin + generated route tree sengaja tidak
 // dipakai agar build tetap satu langkah `bun run build` tanpa codegen.
+// Semua page selain dashboard pakai React.lazy supaya Vite code-split tiap
+// halaman menjadi chunk terpisah yang baru didownload saat diakses. Layout
+// membungkus <Outlet /> dengan <Suspense> sebagai fallback saat chunk
+// halaman masih dimuat.
+import { lazy } from 'react'
 import { Link, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import Layout from './components/Layout'
 import LockScreen from './components/LockScreen'
 import { Spinner } from './components/ui'
 import DashboardPage from './pages/dashboard/DashboardPage'
-import ProvidersPage from './pages/providers/ProvidersPage'
-import ProviderDetailPage from './pages/provider-detail/ProviderDetailPage'
-import ComboPage from './pages/combo/ComboPage'
-import LogsPage from './pages/logs/LogsPage'
-import SettingsPage from './pages/settings/SettingsPage'
-import KeysPage from './pages/keys/KeysPage'
-import ModelsPage from './pages/models/ModelsPage'
-import { parseModelsSearch, type ModelsSearch } from './pages/models/modelsFilters'
-import PlaygroundPage from './pages/playground/PlaygroundPage'
-import UsagePage from './pages/usage/UsagePage'
-import AuditPage from './pages/audit/AuditPage'
 import { probeQueryOptions, type UsageRange } from './lib/queries'
 import useAuth from './hooks/useAuth'
 import type { ApiError } from '@/lib/apiClient'
+import { parseModelsSearch, type ModelsSearch } from './pages/models/modelsFilters'
 import { parseLogsSearch, type LogsSearch } from './pages/logs/logFilters'
 
 const RANGES: UsageRange[] = ['24h', '7d', '30d']
+
+// Halaman yang di-lazy-load: Vite buat chunk terpisah per halaman.
+const ProvidersPage = lazy(() => import('./pages/providers/ProvidersPage'))
+const ProviderDetailPage = lazy(() => import('./pages/provider-detail/ProviderDetailPage'))
+const ComboPage = lazy(() => import('./pages/combo/ComboPage'))
+const LogsPage = lazy(() => import('./pages/logs/LogsPage'))
+const LogDetailPage = lazy(() => import('./pages/logs/LogDetailPage'))
+const SettingsPage = lazy(() => import('./pages/settings/SettingsPage'))
+const KeysPage = lazy(() => import('./pages/keys/KeysPage'))
+const ModelsPage = lazy(() => import('./pages/models/ModelsPage'))
+const PlaygroundPage = lazy(() => import('./pages/playground/PlaygroundPage'))
+const UsagePage = lazy(() => import('./pages/usage/UsagePage'))
+const AuditPage = lazy(() => import('./pages/audit/AuditPage'))
 
 function NotFound() {
   return (
@@ -82,6 +90,8 @@ export function Root() {
 }
 
 export const rootRoute = createRootRoute({ component: Root })
+
+// Dashboard adalah landing: tetap statis supaya muatan awal cepat.
 export const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
@@ -94,21 +104,25 @@ export const indexRoute = createRoute({
   }),
   component: DashboardPage,
 })
+
 export const providersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/providers',
   component: ProvidersPage,
 })
+
 export const providerDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/providers/$name',
   component: ProviderDetailPage,
 })
+
 export const comboRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/combo',
   component: ComboPage,
 })
+
 // Filter tabel log hidup di search param (?q=&provider=&status=&range=)
 // supaya bisa dibagikan lewat URL dan tidak hilang saat refresh.
 export const logsRoute = createRoute({
@@ -118,20 +132,25 @@ export const logsRoute = createRoute({
     parseLogsSearch(search),
   component: LogsPage,
 })
+
 // Detail satu log bisa dibuka lewat URL (/admin/logs/<id>) supaya link dari
-// dashboard/notifikasi bisa membuka modal detail langsung.
+// dashboard/notifikasi bisa membuka halaman detail langsung. Filter tabel
+// tetap dibawa di search param agar tombol kembali mengembalikan daftar yang
+// sama.
 export const logDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/logs/$id',
   validateSearch: (search: Record<string, unknown>): LogsSearch =>
     parseLogsSearch(search),
-  component: LogsPage,
+  component: LogDetailPage,
 })
+
 export const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
   component: SettingsPage,
 })
+
 // Tenant keys dikelola di halaman tersendiri (/admin/keys), bukan section
 // di Settings — halaman ini hanya daftar/edit/revoke key tenant.
 export const keysRoute = createRoute({
@@ -139,6 +158,7 @@ export const keysRoute = createRoute({
   path: '/keys',
   component: KeysPage,
 })
+
 export const modelsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/models',
@@ -146,6 +166,7 @@ export const modelsRoute = createRoute({
     parseModelsSearch(search),
   component: ModelsPage,
 })
+
 // ?model= lets the Models page deep-link into a prefilled Playground test.
 export const playgroundRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -155,11 +176,13 @@ export const playgroundRoute = createRoute({
   }),
   component: PlaygroundPage,
 })
+
 export const usageRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/usage',
   component: UsagePage,
 })
+
 export const auditRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/audit',
@@ -203,3 +226,4 @@ declare module '@tanstack/react-router' {
     router: typeof router
   }
 }
+

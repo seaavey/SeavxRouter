@@ -70,6 +70,10 @@ type ChatRequest struct {
 	Temperature *float64         `json:"temperature,omitempty"`
 	MaxTokens   *int             `json:"max_tokens,omitempty"`
 	ServiceTier string           `json:"service_tier,omitempty"`
+	// ReasoningEffort selects how much the model should reason before
+	// answering. Providers that expose an effort control receive it as
+	// reasoning_effort (OpenAI-style) or an equivalent field.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // ChatDelta is one incremental update emitted while streaming a chat response.

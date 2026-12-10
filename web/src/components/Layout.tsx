@@ -107,6 +107,9 @@ export default function Layout({ connectionError }: { connectionError: boolean }
         />
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+          {/* Halaman admin itu dokumen panjang: viewport yang menggulir, bukan
+              <main>. Dengan begitu Topbar (sticky) dan dropdown portal selalu
+              berpatokan pada layar, bukan pada kotak ber-scroll tersendiri. */}
           <Outlet />
         </main>
       </div>

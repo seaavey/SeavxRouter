@@ -118,10 +118,11 @@ func TestCodeBuddyChat(t *testing.T) {
 	}
 	var deltas []backend.ChatDelta
 	req := &backend.ChatRequest{
-		Model:    "glm5.1",
-		Messages: []backend.ChatMessage{{Role: "user", Content: "weather?"}},
-		Tools:    []backend.ToolDefinition{{Name: "get_weather", Parameters: map[string]any{"type": "object"}}},
-		Stream:   true,
+		Model:           "glm5.1",
+		Messages:        []backend.ChatMessage{{Role: "user", Content: "weather?"}},
+		Tools:           []backend.ToolDefinition{{Name: "get_weather", Parameters: map[string]any{"type": "object"}}},
+		Stream:          true,
+		ReasoningEffort: "low",
 	}
 	res, err := e.Chat(context.Background(), req, func(d backend.ChatDelta) { deltas = append(deltas, d) })
 	if err != nil {
@@ -139,6 +140,9 @@ func TestCodeBuddyChat(t *testing.T) {
 	}
 	if upstream["stream"] != true {
 		t.Fatalf("upstream stream = %v, want true", upstream["stream"])
+	}
+	if upstream["reasoning_effort"] != "low" {
+		t.Fatalf("reasoning_effort = %v", upstream["reasoning_effort"])
 	}
 	if tools, ok := upstream["tools"].([]any); !ok || len(tools) != 1 {
 		t.Fatalf("tools = %v", upstream["tools"])

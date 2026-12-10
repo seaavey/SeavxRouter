@@ -116,11 +116,12 @@ func TestChatStreamAggregates(t *testing.T) {
 	maxTokens := 128
 	var deltas []backend.ChatDelta
 	res, err := e.Chat(context.Background(), &backend.ChatRequest{
-		Model:       "deepseek-v4.1-flash",
-		Messages:    []backend.ChatMessage{{Role: "user", Content: "hi"}},
-		Stream:      true,
-		Temperature: &temp,
-		MaxTokens:   &maxTokens,
+		Model:           "deepseek-v4.1-flash",
+		Messages:        []backend.ChatMessage{{Role: "user", Content: "hi"}},
+		Stream:          true,
+		Temperature:     &temp,
+		MaxTokens:       &maxTokens,
+		ReasoningEffort: "high",
 	}, func(d backend.ChatDelta) { deltas = append(deltas, d) })
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +142,9 @@ func TestChatStreamAggregates(t *testing.T) {
 	}
 	if gotBody["temperature"] != 0.2 || gotBody["max_tokens"] != float64(128) {
 		t.Fatalf("sampling params = %#v / %#v", gotBody["temperature"], gotBody["max_tokens"])
+	}
+	if gotBody["reasoning_effort"] != "high" {
+		t.Fatalf("reasoning_effort = %#v", gotBody["reasoning_effort"])
 	}
 
 	if res.Content != "Hello world" {

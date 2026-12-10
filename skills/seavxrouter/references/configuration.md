@@ -52,9 +52,9 @@ state survives the reload.
 Entries carrying `base_url` are custom OpenAI-compatible providers managed with
 `seavxrouter provider add|list|remove`. The bearer `access_token` is sent to that
 endpoint, and models use the `<provider>/<model>` prefix. Multiple keys for one
-custom provider rotate, but they must all use the same base URL. Unlike `login`,
-custom provider engines are built at startup: restart a running server after
-adding or removing one.
+custom provider rotate, but they must all use the same base URL. Like `login`,
+adding or removing a custom provider is picked up by the running server: its
+engines are reconciled with the account store on the next request.
 
 ## Environment variables
 
