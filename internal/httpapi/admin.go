@@ -657,6 +657,14 @@ func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) 
 			writeError(w, &apiError{http.StatusBadRequest, "model id is required", "invalid_request_error", "invalid_model_id"})
 			return
 		}
+		// Combo IDs are managed on the Combo page and must never be hidden:
+		// hiding one would remove it from the public catalog while its
+		// members keep working, which reads as a broken combo. Refuse on
+		// both hide and unhide so the state can never be written.
+		if strings.HasPrefix(id, multi.ComboPrefix) {
+			writeError(w, &apiError{http.StatusBadRequest, fmt.Sprintf("model %q is a combo and cannot be hidden or unhidden", id), "invalid_request_error", "combo_not_hideable"})
+			return
+		}
 		ids := s.hidden.IDs()
 		if ids == nil {
 			ids = []string{}
@@ -809,7 +817,9 @@ func hideExceptPlan(catalog []adminModel, rawIDs []string) (kept []string, snaps
 	}
 	snapshot = []string{}
 	for _, m := range catalog {
-		if !keptModels[m.ID] {
+		// Combos are never hideable, so hide_except must not sneak them into
+		// the snapshot either.
+		if !keptModels[m.ID] && !strings.HasPrefix(m.ID, multi.ComboPrefix) {
 			snapshot = append(snapshot, m.ID)
 		}
 	}

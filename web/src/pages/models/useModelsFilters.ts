@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
+  DEFAULT_STATUS_FILTER,
   type ModelsSearch,
   type ModelsStatusFilter,
   withModelsSearchPatch,
@@ -15,7 +16,7 @@ export default function useModelsFilters() {
   const [q, setQ] = useState(search.q ?? "");
   const [provider, setProvider] = useState(search.provider ?? "all");
   const [status, setStatus] = useState<ModelsStatusFilter>(
-    search.status ?? "all",
+    search.status ?? DEFAULT_STATUS_FILTER,
   );
 
   const pendingWrite = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -50,11 +51,13 @@ export default function useModelsFilters() {
   useEffect(() => {
     setQ(search.q ?? "");
     setProvider(search.provider ?? "all");
-    setStatus(search.status ?? "all");
+    setStatus(search.status ?? DEFAULT_STATUS_FILTER);
   }, [search.q, search.provider, search.status]);
 
   const hasFilters =
-    q !== "" || provider !== "all" || status !== "all";
+    q !== "" ||
+    provider !== "all" ||
+    status !== DEFAULT_STATUS_FILTER;
 
   return useMemo(
     () => ({
