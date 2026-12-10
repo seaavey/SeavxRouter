@@ -11,6 +11,15 @@ changing code — especially before touching `web/`.
   docs, rules under `.agents/`, test names, and commit messages.
 - Full details: [`.agents/rules/language.md`](.agents/rules/language.md).
 
+## Machine resources (mandatory)
+
+- Never run builds or dev servers on this machine: no `bun dev`,
+  `bun run build`, `go build`, `make build`, `make web`, or `make check`.
+  They saturate every CPU core and make the laptop unusable.
+- Verify with `go vet`, `go test`, `gofmt -l .`, `bun run typecheck` and
+  `bun run test` instead. Ask before any build.
+- Full details: [`.agents/rules/resources.md`](.agents/rules/resources.md).
+
 ## Mandatory for `web/`
 
 - Every React component / page file in `web/` **must** be named
