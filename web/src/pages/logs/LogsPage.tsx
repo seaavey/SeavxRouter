@@ -6,7 +6,7 @@ import {
   type PaginationState,
   type SortingState,
 } from "@tanstack/react-table";
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import type { LogEntry } from "@/lib/apiTypes";
 import {
   logBucketsQueryOptions,
@@ -32,18 +32,14 @@ import {
   withLogsSearchPatch,
   type LogsSearch,
 } from "./logFilters";
-import { LogDetailDialog } from "@/components/dialogs";
 
 // Kolom Logs statis (tidak bergantung pada state halaman).
 const columns = createLogColumns();
 
 export default function LogsPage() {
   // Filter hidup di search params URL supaya bisa di-share dan tidak hilang
-  // saat refresh/back/forward. `strict: false` karena komponen yang sama
-  // melayani /logs dan /logs/$id.
+  // saat refresh/back/forward.
   const search = useSearch({ strict: false }) as LogsSearch;
-  const params = useParams({ strict: false }) as { id?: string };
-  const routeId = params.id;
   const navigate = useNavigate();
 
   const q = search.q ?? "";
@@ -65,16 +61,9 @@ export default function LogsPage() {
     (patch: Partial<LogsSearch>) => {
       setPagination((p) => ({ ...p, pageIndex: 0 }));
       const next = withLogsSearchPatch(search, patch);
-      void (routeId
-        ? navigate({
-            to: "/logs/$id",
-            params: { id: routeId },
-            search: next,
-            replace: true,
-          })
-        : navigate({ to: "/logs", search: next, replace: true }));
+      void navigate({ to: "/logs", search: next, replace: true });
     },
-    [navigate, routeId, search],
+    [navigate, search],
   );
 
   const resetFilters = useCallback(() => {
@@ -183,10 +172,6 @@ export default function LogsPage() {
     [navigate, search],
   );
 
-  const closeDetail = useCallback(() => {
-    void navigate({ to: "/logs", search, replace: true });
-  }, [navigate, search]);
-
   const { toast } = useSonner();
   const [exporting, setExporting] = useState(false);
   // Export respects the active filters, capped at the server page size
@@ -287,8 +272,6 @@ export default function LogsPage() {
           />
         )}
       </div>
-
-      {routeId && <LogDetailDialog logId={routeId} onClose={closeDetail} />}
     </div>
   );
 }
