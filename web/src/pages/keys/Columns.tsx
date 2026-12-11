@@ -55,10 +55,8 @@ function UsageCell({ tenantKey, usage }: { tenantKey: TenantKey; usage?: KeyUsag
   return (
     <>
       <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="font-mono tabular-nums"
+        <button
+          type="button"
           aria-label={`Lihat pemakaian ${tenantKey.name}`}
           aria-haspopup="dialog"
           aria-expanded={open}
@@ -66,9 +64,10 @@ function UsageCell({ tenantKey, usage }: { tenantKey: TenantKey; usage?: KeyUsag
             setAnchor(event.currentTarget);
             setOpen((value) => !value);
           }}
+          className="rounded-md font-mono text-[12px] tabular-nums text-ink underline decoration-border decoration-dotted underline-offset-4 transition-colors hover:decoration-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         >
           {fmtUsd(usage.cost_usd)}
-        </Button>
+        </button>
         {pct !== undefined && <Badge tone={badgeTone}>{pct}%</Badge>}
       </div>
       {pct !== undefined && (

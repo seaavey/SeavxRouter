@@ -194,9 +194,7 @@ export default function KeysPage() {
         bodyClassName="px-0 py-0"
       >
         {keysQ.isPending ? (
-          <div className="px-4 py-4">
-            <TableSkeleton rows={5} cols={6} />
-          </div>
+          <TableSkeleton rows={5} cols={6} />
         ) : keysDisabled ? (
           <p className="px-4 py-4 text-sm text-muted">
             Keys-db tidak aktif di server ini — manajemen API key tenant
