@@ -3,6 +3,7 @@ import { adminStatusQueryOptions } from "@/lib/queries";
 import { PageHeader } from "@/components/ui";
 import ServerStatusCard from "./ServerStatusCard";
 import SecuritySessionCard from "./SecuritySessionCard";
+import KeyManagementCard from "./KeyManagementCard";
 import ConfigCard from "./ConfigCard";
 import CompressionCard from "./CompressionCard";
 import StorageCard from "./StorageCard";
@@ -14,7 +15,8 @@ import QuickstartCard from "./QuickstartCard";
  * up top, then effective configuration, setup checklist, live compression
  * controls, storage/retention, and API quickstart snippets. Model
  * management lives on the provider detail/models pages and tenant keys on
- * /keys, so neither is duplicated here.
+ * /keys, so neither is duplicated here; the require_keys opt-out switch
+ * lives in KeyManagementCard because it governs that /keys page.
  */
 export default function SettingsPage() {
   const statusQ = useQuery(adminStatusQueryOptions());
@@ -35,10 +37,16 @@ export default function SettingsPage() {
           />
         </div>
         <div className="lg:col-span-2">
-          <SecuritySessionCard
-            status={statusQ.data}
-            pending={statusQ.isPending}
-          />
+          <div className="space-y-4">
+            <SecuritySessionCard
+              status={statusQ.data}
+              pending={statusQ.isPending}
+            />
+            <KeyManagementCard
+              status={statusQ.data}
+              pending={statusQ.isPending}
+            />
+          </div>
         </div>
       </div>
 

@@ -626,3 +626,50 @@ func TestExplicitUnknownModelStillReturnsNotFound(t *testing.T) {
 		t.Fatalf("explicit unknown model: code %d, want 404", w.Code)
 	}
 }
+
+// fakeLogEntry records the annotations a completions handler makes.
+type fakeLogEntry struct {
+	firstTokens int
+}
+
+func (f *fakeLogEntry) SetRequestMeta(string, bool)                  {}
+func (f *fakeLogEntry) SetModel(string, string)                      {}
+func (f *fakeLogEntry) SetAccount(string)                            {}
+func (f *fakeLogEntry) SetResult(string, []backend.ToolCall, string) {}
+func (f *fakeLogEntry) SetUsage(backend.Usage)                       {}
+func (f *fakeLogEntry) SetError(int, string)                         {}
+func (f *fakeLogEntry) SetFirstToken()                               { f.firstTokens++ }
+
+// TestStreamingHandlersMarkFirstToken guards that every streaming handler
+// reports the first token to the log accessor as soon as it forwards a delta.
+// Deduplication lives in httpapi's logEntry.SetFirstToken, covered by
+// TestFirstTokenRecordedAsTTFT; here the fake counts every call.
+func TestStreamingHandlersMarkFirstToken(t *testing.T) {
+	deltas := []backend.ChatDelta{{Thinking: "hmm"}, {Content: "one"}, {Content: "two"}}
+	cases := []struct {
+		name string
+		body string
+		call func(s *Server, w http.ResponseWriter, r *http.Request)
+	}{
+		{"chat", `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`, (*Server).HandleChat},
+		{"messages", `{"model":"m","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"hi"}]}`, (*Server).HandleAnthropicMessages},
+		{"responses", `{"model":"m","stream":true,"input":"hi"}`, (*Server).HandleResponses},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := &fakeLogEntry{}
+			s := &Server{
+				backend:    &chatStub{result: &backend.ChatResult{Content: "done"}, deltas: deltas},
+				logFromCtx: func(context.Context) LogEntry { return entry },
+			}
+			w := httptest.NewRecorder()
+			tc.call(s, w, httptest.NewRequest("POST", "/v1/"+tc.name, strings.NewReader(tc.body)))
+			if w.Code != http.StatusOK {
+				t.Fatalf("code %d body %s", w.Code, w.Body.String())
+			}
+			if entry.firstTokens == 0 {
+				t.Fatal("no first-token mark for a streamed response")
+			}
+		})
+	}
+}

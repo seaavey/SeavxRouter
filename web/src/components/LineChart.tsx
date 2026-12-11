@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 export interface ChartPoint {
   /** Kunci titik, mis. tanggal ISO hari (YYYY-MM-DD). */
@@ -45,6 +45,8 @@ export function LineChart({
   height = 200,
   yTicks = 4,
   xLabelEvery,
+  area = false,
+  dots = false,
   emptyLabel = "Tidak ada data pada rentang ini.",
   ariaLabel,
 }: {
@@ -59,6 +61,10 @@ export function LineChart({
   yTicks?: number;
   /** Tampilkan setiap ke-N label sumbu-X; default otomatis. */
   xLabelEvery?: number;
+  /** Isi lembut di bawah garis (satu poligon per segmen kontinu). */
+  area?: boolean;
+  /** Titik penanda di setiap nilai; berguna saat jumlah titik sedikit. */
+  dots?: boolean;
   emptyLabel?: string;
   ariaLabel: string;
 }) {
@@ -129,6 +135,14 @@ export function LineChart({
     return Array.from({ length: yTicks + 1 }, (_, k) => k * step);
   }, [niceMax, yTicks]);
 
+  // Signature of the plotted values, used in the SVG keys below: a data
+  // change remounts the marks and replays their entry animation, while
+  // hover/active state changes (same data) leave them untouched.
+  const signature = useMemo(
+    () => points.map((p) => `${p.key}:${p.value ?? "n"}`).join("|"),
+    [points],
+  );
+
   // Jarak minimum antar label sumbu-X (px). Di layar sempit label yang terlalu
   // rapat dilewati supaya teks tidak bertumpuk.
   const labelGap = xLabelEvery ?? 44;
@@ -184,35 +198,92 @@ export function LineChart({
           </g>
         ))}
 
-        {/* Garis */}
-        {segments.map((seg, k) => (
-          <polyline
-            key={k}
-            fill="none"
-            stroke={color}
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-            points={seg
+        {/* Area lembut di bawah garis, digambar sebelum garis agar tidak
+            menutupinya. Satu poligon per segmen kontinu. */}
+        {area &&
+          segments.map((seg, k) => {
+            const base = pad.top + innerH;
+            const line = seg
               .map((p) => `${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`)
-              .join(" ")}
-          />
-        ))}
+              .join(" ");
+            return (
+              <polygon
+                key={`a${k}-${signature}`}
+                className="animate-chart-area-in motion-reduce:animate-none"
+                points={`${x(seg[0].i).toFixed(1)},${base} ${line} ${x(
+                  seg[seg.length - 1].i,
+                ).toFixed(1)},${base}`}
+                fill={color}
+                fillOpacity="0.08"
+              />
+            );
+          })}
+
+        {/* Garis */}
+        {segments.map((seg, k) => {
+          // Panjang path di ruang SVG, untuk animasi dash-offset draw-in.
+          const dash = Math.max(
+            0.001,
+            seg.reduce(
+              (sum, p, i) =>
+                i === 0
+                  ? 0
+                  : sum +
+                    Math.hypot(
+                      x(p.i) - x(seg[i - 1].i),
+                      y(p.v) - y(seg[i - 1].v),
+                    ),
+              0,
+            ),
+          );
+          return (
+            <polyline
+              key={`${k}-${signature}`}
+              className="animate-chart-line-in motion-reduce:animate-none"
+              style={{ "--chart-dash": dash } as CSSProperties}
+              fill="none"
+              stroke={color}
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+              strokeDasharray={dash}
+              points={seg
+                .map((p) => `${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`)
+                .join(" ")}
+            />
+          );
+        })}
 
         {/* Penanda titik: titik tunggal dan ujung tiap segmen, supaya garis
-            terputus oleh hari kosong tetap terbaca sebagai data yang ada. */}
+            terputus oleh hari kosong tetap terbaca sebagai data yang ada.
+            Mode `dots` menandai setiap nilai (jumlah titik sedikit). */}
         {segments.map((seg) =>
-          seg.length === 1 ? (
+          dots ? (
+            seg.map((p) => (
+              <circle
+                key={`p${p.i}-${signature}`}
+                className="animate-chart-dot-in motion-reduce:animate-none"
+                cx={x(p.i)}
+                cy={y(p.v)}
+                r="2"
+                fill={color}
+              />
+            ))
+          ) : seg.length === 1 ? (
             <circle
-              key={`d${seg[0].i}`}
+              key={`d${seg[0].i}-${signature}`}
+              className="animate-chart-dot-in motion-reduce:animate-none"
               cx={x(seg[0].i)}
               cy={y(seg[0].v)}
               r="2.5"
               fill={color}
             />
           ) : (
-            <g key={`e${seg[0].i}`}>
+            <g
+              key={`e${seg[0].i}-${signature}`}
+              className="animate-chart-dot-in motion-reduce:animate-none"
+            >
               <circle cx={x(seg[0].i)} cy={y(seg[0].v)} r="2" fill={color} />
               <circle
                 cx={x(seg[seg.length - 1].i)}

@@ -482,8 +482,13 @@ type chunk struct {
 	Usage   *wireUsage `json:"usage"`
 	Choices []struct {
 		Delta struct {
-			Content   string `json:"content"`
-			ToolCalls []struct {
+			Content string `json:"content"`
+			// Reasoning carries thinking deltas. Upstreams disagree on the
+			// field name: OpenRouter-style gateways send "reasoning",
+			// DeepSeek-style ones send "reasoning_content".
+			Reasoning        string `json:"reasoning"`
+			ReasoningContent string `json:"reasoning_content"`
+			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
 				Type     string `json:"type"`
@@ -563,6 +568,19 @@ func (e *Engine) chatOnce(ctx context.Context, a *auth.Auth, data []byte, onDelt
 						return nil, started, &backend.StreamError{Provider: e.Name, Message: ch.Error.Message}
 					}
 					for _, c := range ch.Choices {
+						// Reasoning streams before content and counts as stream
+						// start: clients must see the model thinking instead of
+						// silence until the first visible token.
+						reasoning := c.Delta.Reasoning
+						if reasoning == "" {
+							reasoning = c.Delta.ReasoningContent
+						}
+						if reasoning != "" {
+							started = true
+							if onDelta != nil {
+								onDelta(backend.ChatDelta{Thinking: reasoning})
+							}
+						}
 						if c.Delta.Content != "" {
 							full.WriteString(c.Delta.Content)
 							started = true
@@ -617,8 +635,10 @@ func decodeJSONResponse(body io.Reader, onDelta func(backend.ChatDelta)) (*backe
 		Usage   *wireUsage                `json:"usage"`
 		Choices []struct {
 			Message struct {
-				Content   string `json:"content"`
-				ToolCalls []struct {
+				Content          string `json:"content"`
+				Reasoning        string `json:"reasoning"`
+				ReasoningContent string `json:"reasoning_content"`
+				ToolCalls        []struct {
 					ID       string `json:"id"`
 					Type     string `json:"type"`
 					Function struct {
@@ -637,15 +657,26 @@ func decodeJSONResponse(body io.Reader, onDelta func(backend.ChatDelta)) (*backe
 		return nil, false, &backend.StreamError{Message: full.Error.Message}
 	}
 	var (
-		text   strings.Builder
-		calls  []*backend.ToolCall
-		finish string
-		usage  backend.Usage
+		text     strings.Builder
+		calls    []*backend.ToolCall
+		finish   string
+		usage    backend.Usage
+		reasoned bool
 	)
 	if full.Usage != nil {
 		usage = toUsage(full.Usage)
 	}
 	for _, c := range full.Choices {
+		reasoning := c.Message.Reasoning
+		if reasoning == "" {
+			reasoning = c.Message.ReasoningContent
+		}
+		if reasoning != "" {
+			reasoned = true
+			if onDelta != nil {
+				onDelta(backend.ChatDelta{Thinking: reasoning})
+			}
+		}
 		if c.Message.Content != "" {
 			text.WriteString(c.Message.Content)
 			if onDelta != nil {
@@ -659,7 +690,7 @@ func decodeJSONResponse(body io.Reader, onDelta func(backend.ChatDelta)) (*backe
 			finish = c.FinishReason
 		}
 	}
-	started := text.Len() > 0 || len(calls) > 0
+	started := reasoned || text.Len() > 0 || len(calls) > 0
 	return finishResult(&text, calls, usage, finish, started, onDelta), started, nil
 }
 

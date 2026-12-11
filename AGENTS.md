@@ -16,8 +16,12 @@ changing code — especially before touching `web/`.
 - Never run builds or dev servers on this machine: no `bun dev`,
   `bun run build`, `go build`, `make build`, `make web`, or `make check`.
   They saturate every CPU core and make the laptop unusable.
-- Verify with `go vet`, `go test`, `gofmt -l .`, `bun run typecheck` and
-  `bun run test` instead. Ask before any build.
+- Never run the whole web suite either: no `bun run test` or
+  `bun run typecheck`. Run the touched file instead, e.g.
+  `cd web && bunx vitest run src/pages/combo/ComboRow.test.tsx` and
+  `cd web && bunx tsc --noEmit ... src/pages/combo/ComboRow.tsx`.
+- Verify Go with `go vet`, `go test`, `gofmt -l .`. Ask before any build
+  or whole-suite run.
 - Full details: [`.agents/rules/resources.md`](.agents/rules/resources.md).
 
 ## Mandatory for `web/`

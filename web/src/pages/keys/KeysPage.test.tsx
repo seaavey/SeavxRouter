@@ -116,6 +116,11 @@ describe('KeysPage — revoke and edit', () => {
       expect(screen.queryByText('0 key terdaftar')).toBeNull()
       expect(screen.getByText('Manajemen key tidak tersedia di server ini')).toBeTruthy()
       expect((screen.getByRole('button', { name: 'Buat key' }) as HTMLButtonElement).disabled).toBe(true)
+      // Row actions are disabled too: a server that cannot manage keys must
+      // not offer an Edit/Revoke that would only fail on submit.
+      for (const action of screen.queryAllByRole('button', { name: /^(Edit|Revoke)$/ })) {
+        expect((action as HTMLButtonElement).disabled).toBe(true)
+      }
     } finally {
       queryClient.clear()
       fetchSpy.mockRestore()

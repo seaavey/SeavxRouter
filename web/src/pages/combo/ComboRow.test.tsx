@@ -57,7 +57,7 @@ describe('ComboRow', () => {
 
     expect(screen.getByText('coding')).toBeTruthy()
     expect(screen.getByText('3 model')).toBeTruthy()
-    expect(screen.getByText('a/one → b/two · +1 lagi')).toBeTruthy()
+    expect(screen.getByText('a/one → b/two · +1')).toBeTruthy()
     expect(screen.queryByText('Prioritas fallback')).toBeNull()
     expect(screen.queryByLabelText(/Seret untuk mengubah urutan/)).toBeNull()
 

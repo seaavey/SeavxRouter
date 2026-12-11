@@ -18,6 +18,7 @@ import useAuth from './hooks/useAuth'
 import type { ApiError } from '@/lib/apiClient'
 import { parseModelsSearch, type ModelsSearch } from './pages/models/modelsFilters'
 import { parseLogsSearch, type LogsSearch } from './pages/logs/logFilters'
+import { parseUsageSearch, type UsageSearch } from './pages/usage/usageFilters'
 
 const RANGES: UsageRange[] = ['24h', '7d', '30d']
 
@@ -177,9 +178,13 @@ export const playgroundRoute = createRoute({
   component: PlaygroundPage,
 })
 
+// Range and grouping live in the URL (?range=7d&groupBy=provider) so the
+// view survives refresh and is restored by browser back/forward.
 export const usageRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/usage',
+  validateSearch: (search: Record<string, unknown>): UsageSearch =>
+    parseUsageSearch(search),
   component: UsagePage,
 })
 

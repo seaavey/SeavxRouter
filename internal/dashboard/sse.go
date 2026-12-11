@@ -32,6 +32,7 @@ type sseLog struct {
 	User          string `json:"user"`
 	Status        int    `json:"status"`
 	DurationMS    int64  `json:"duration_ms"`
+	TTFTMS        int64  `json:"ttft_ms"`
 	Stream        bool   `json:"stream"`
 	RequestBytes  int64  `json:"request_bytes"`
 	ResponseBytes int64  `json:"response_bytes"`
@@ -56,6 +57,7 @@ func (e sseLog) summary() httpapi.LogSummary {
 			User:       e.User,
 			Status:     e.Status,
 			DurationMS: e.DurationMS,
+			TTFTMS:     e.TTFTMS,
 			Stream:     e.Stream,
 			Usage: backend.Usage{
 				InputTokens:     e.Usage.PromptTokens,

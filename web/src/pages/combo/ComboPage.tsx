@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
-import { api } from "@/lib/apiEndpoints"
-import { normalizeComboStats, normalizeCombos } from "@/lib/apiNormalizers"
+import { ChevronsDownUp, ChevronsUpDown, Plus } from "lucide-react";
+import { api } from "@/lib/apiEndpoints";
+import { normalizeComboStats, normalizeCombos } from "@/lib/apiNormalizers";
 import { type ApiError } from "@/lib/apiClient";
 import moveMember from "@/lib/combos";
 import { adminCombosQueryOptions, modelsQueryOptions } from "@/lib/queries";
@@ -10,22 +10,22 @@ import useDelayedFlag from "@/hooks/useDelayedFlag";
 import useSonner from "@/hooks/useSonner";
 import {
   Button,
-  Card,
   EmptyState,
   ErrorBox,
   PageHeader,
   ResponsiveDialog,
   SearchInput,
+  fmtNum,
 } from "@/components/ui";
 import ComboListSkeleton from "@/components/skeletons/combo/ComboListSkeleton";
 import { ComboDialog } from "@/components/dialogs";
 import ComboRow from "./ComboRow";
 
 /**
- * Combo management: a collapsed, scan-friendly list. Each combo expands
- * inline to reorder its members (that order is the fallback priority);
- * reordering edits a local draft until "Simpan urutan" sends the whole
- * member list at once. Create/edit/delete go through ComboDialog.
+ * Combo management: a scan-friendly list where each combo expands inline
+ * to reorder its members (that order is the fallback priority). Reordering
+ * edits a local draft until "Simpan urutan" sends the whole member list at
+ * once. Create/edit/delete go through ComboDialog.
  */
 export default function ComboPage() {
   const qc = useQueryClient();
@@ -46,10 +46,6 @@ export default function ComboPage() {
     [combos],
   );
   const models = modelsQ.data?.data ?? [];
-  const totalMembers = names.reduce(
-    (sum, name) => sum + (combos[name]?.length ?? 0),
-    0,
-  );
 
   const [search, setSearch] = useState("");
   const filtered = useMemo(() => {
@@ -64,20 +60,27 @@ export default function ComboPage() {
 
   // All combos start collapsed. Typing a search expands the combos whose
   // members match, so it is visible why they are in the results; clearing
-  // the search collapses everything back to the default.
+  // the search restores whatever was open before the search started.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const expandedBeforeSearch = useRef<ReadonlySet<string> | null>(null);
   const handleSearchChange = (value: string) => {
     setSearch(value);
     const q = value.trim().toLowerCase();
-    setExpanded(
-      q
-        ? new Set(
-            names.filter((name) =>
-              (combos[name] ?? []).some((m) => m.toLowerCase().includes(q)),
-            ),
-          )
-        : new Set(),
-    );
+    if (q) {
+      if (!expandedBeforeSearch.current) {
+        expandedBeforeSearch.current = expanded;
+      }
+      setExpanded(
+        new Set(
+          names.filter((name) =>
+            (combos[name] ?? []).some((m) => m.toLowerCase().includes(q)),
+          ),
+        ),
+      );
+      return;
+    }
+    setExpanded(expandedBeforeSearch.current ?? new Set());
+    expandedBeforeSearch.current = null;
   };
   const toggleExpanded = (name: string) =>
     setExpanded((prev) => {
@@ -89,6 +92,16 @@ export default function ComboPage() {
       }
       return next;
     });
+
+  const allFilteredExpanded =
+    filtered.length > 0 && filtered.every((name) => expanded.has(name));
+  const toggleAll = () => {
+    if (allFilteredExpanded) {
+      setExpanded(new Set());
+    } else {
+      setExpanded(new Set(filtered));
+    }
+  };
 
   // Local draft order per combo: arrows/drag fill the draft, and Save
   // sends the whole member list at once (order = fallback priority).
@@ -163,6 +176,21 @@ export default function ComboPage() {
     });
   };
 
+  const dirtyCount = names.filter(
+    (name) =>
+      drafts[name] !== undefined &&
+      drafts[name].join("\n") !== (combos[name] ?? []).join("\n"),
+  ).length;
+  const visibleMembers = filtered.reduce(
+    (sum, name) => sum + (combos[name]?.length ?? 0),
+    0,
+  );
+  const visibleFailures = filtered.reduce(
+    (sum, name) =>
+      sum + (statsByCombo[name] ?? []).reduce((x, s) => x + s.failures, 0),
+    0,
+  );
+
   const combosUnavailable =
     combosQ.isError && [404, 503].includes((combosQ.error as ApiError)?.status ?? 0);
 
@@ -170,33 +198,92 @@ export default function ComboPage() {
   // already cached and arrive before that.
   const skeletonVisible = useDelayedFlag(120);
 
+  const deleteMembers = pendingDelete ? (combos[pendingDelete] ?? []) : [];
+
   return (
     <div className="space-y-4">
       <PageHeader
         title="Combo"
         description="Urutan model fallback per combo. Model pertama dicoba lebih dulu, berikutnya dipakai saat gagal."
         actions={
-          <>
-            <SearchInput
-              value={search}
-              onChange={handleSearchChange}
-              placeholder="Cari combo / model"
-              ariaLabel="Cari combo atau model"
-              className="w-44 max-w-full sm:w-56"
-            />
-            <Button onClick={() => setDialog({ mode: "create" })}>
-              <Plus size={16} aria-hidden="true" />
-              Buat combo
-            </Button>
-          </>
+          <Button onClick={() => setDialog({ mode: "create" })}>
+            <Plus size={16} aria-hidden="true" />
+            Buat combo
+          </Button>
         }
       />
 
-      <Card
-        title="Daftar combo"
-        subtitle={`${names.length} combo · ${totalMembers} model anggota`}
-        bodyClassName="!px-0 !py-0"
-      >
+      <section className="overflow-clip rounded-xl border border-border bg-surface">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-3 py-2.5">
+          <SearchInput
+            value={search}
+            onChange={handleSearchChange}
+            placeholder="Cari combo / model"
+            ariaLabel="Cari combo atau model"
+            className="w-full sm:w-64"
+          />
+          <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
+            {!combosQ.isPending && !combosQ.isError && (
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted tabular-nums">
+                <span>
+                  {search ? (
+                    <>
+                      <span className="font-medium text-ink">
+                        {fmtNum(filtered.length)}
+                      </span>{" "}
+                      dari {fmtNum(names.length)} combo
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-medium text-ink">
+                        {fmtNum(names.length)}
+                      </span>{" "}
+                      combo
+                    </>
+                  )}
+                </span>
+                <span aria-hidden="true" className="text-border-strong">
+                  ·
+                </span>
+                <span>{fmtNum(visibleMembers)} model</span>
+                {visibleFailures > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-border-strong">
+                      ·
+                    </span>
+                    <span className="text-danger">
+                      {fmtNum(visibleFailures)} gagal
+                    </span>
+                  </>
+                )}
+                {dirtyCount > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-border-strong">
+                      ·
+                    </span>
+                    <span className="text-warning">
+                      {fmtNum(dirtyCount)} belum disimpan
+                    </span>
+                  </>
+                )}
+              </p>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={toggleAll}
+              disabled={filtered.length === 0}
+            >
+              {allFilteredExpanded ? (
+                <ChevronsDownUp size={13} aria-hidden="true" />
+              ) : (
+                <ChevronsUpDown size={13} aria-hidden="true" />
+              )}
+              {allFilteredExpanded ? "Tutup semua" : "Buka semua"}
+            </Button>
+          </div>
+        </div>
+
         {combosQ.isPending ? (
           skeletonVisible ? (
             <ComboListSkeleton rows={4} />
@@ -221,7 +308,7 @@ export default function ComboPage() {
           <div className="px-4 py-4">
             <EmptyState
               title="Belum ada combo"
-              hint="Buat combo pertama: beri nama, lalu pilih model anggotanya."
+              hint="Combo menggabungkan beberapa model menjadi satu id combo/nama. Model dicoba berurutan sampai ada yang berhasil."
               action={
                 <Button onClick={() => setDialog({ mode: "create" })}>
                   <Plus size={16} aria-hidden="true" />
@@ -234,7 +321,7 @@ export default function ComboPage() {
           <div className="px-4 py-4">
             <EmptyState
               title="Tidak ada hasil"
-              hint={`Tidak ada combo yang cocok dengan "${search}".`}
+              hint={`Tidak ada combo atau model anggota yang cocok dengan "${search}".`}
               action={
                 <Button variant="ghost" onClick={() => handleSearchChange("")}>
                   Bersihkan pencarian
@@ -273,7 +360,7 @@ export default function ComboPage() {
             })}
           </ul>
         )}
-      </Card>
+      </section>
 
       {dialog && (
         <ComboDialog
@@ -296,27 +383,50 @@ export default function ComboPage() {
       <ResponsiveDialog
         open={pendingDelete !== null}
         title={`Hapus combo "${pendingDelete ?? ""}"?`}
-        description="Combo akan dihapus dari konfigurasi. Tindakan ini tidak bisa dibatalkan."
-        onClose={() => setPendingDelete(null)}
+        description="Combo dihapus dari konfigurasi dan tidak bisa dipanggil lagi sebagai model. Tindakan ini tidak bisa dibatalkan."
+        onClose={() => {
+          if (!removeCombo.isPending) setPendingDelete(null);
+        }}
         size="sm"
         footer={
           <>
-            <Button variant="ghost" data-autofocus onClick={() => setPendingDelete(null)}>
+            <Button
+              variant="ghost"
+              data-autofocus
+              disabled={removeCombo.isPending}
+              onClick={() => setPendingDelete(null)}
+            >
               Batal
             </Button>
             <Button
               variant="dangerSolid"
               disabled={removeCombo.isPending}
               onClick={() => {
-                if (pendingDelete) removeCombo.mutate(pendingDelete);
-                setPendingDelete(null);
+                if (!pendingDelete) return;
+                removeCombo.mutate(pendingDelete, {
+                  onSettled: () => setPendingDelete(null),
+                });
               }}
             >
-              {removeCombo.isPending ? "Memproses…" : "Hapus"}
+              {removeCombo.isPending ? "Menghapus…" : "Hapus combo"}
             </Button>
           </>
         }
-      />
+      >
+        {deleteMembers.length > 0 && (
+          <div className="text-[13px]">
+            <p className="text-muted">
+              <span className="font-medium text-ink tabular-nums">
+                {fmtNum(deleteMembers.length)} model
+              </span>{" "}
+              anggota ikut terlepas dari combo ini:
+            </p>
+            <p className="mt-1.5 font-mono text-[12px] break-words text-ink">
+              {deleteMembers.join(", ")}
+            </p>
+          </div>
+        )}
+      </ResponsiveDialog>
     </div>
   );
 }

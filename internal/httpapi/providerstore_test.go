@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"seavxrouter/internal/auth"
@@ -251,6 +252,32 @@ func TestProviderStoreHasAccountsFollowsDelete(t *testing.T) {
 	if !store.HasAccounts("codex") {
 		t.Fatal("a re-saved account must revive the provider")
 	}
+}
+
+// The routing hot path reads Disabled while the admin endpoints write it;
+// this must stay race-free (run with -race).
+func TestProviderStoreDisabledConcurrentReadWrite(t *testing.T) {
+	_, store, _ := newProviderStoreDB(t)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				_ = store.Disabled("groq")
+			}
+		}()
+		go func(n int) {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				if err := store.SetDisabled("groq", "custom", n%2 == 0); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
 }
 
 // A marker written without a fingerprint (an older build, or a boot without

@@ -50,6 +50,16 @@ export const api = {
       body: JSON.stringify(body),
     }),
   adminStatus: () => apiFetch<AdminStatus>('/v1/admin/status'),
+  /**
+   * Ubah setting runtime dari panel. Saat ini hanya require_keys (opt-out
+   * manajemen key tenant). Server menolak mematikan saat -api-key aktif
+   * atau listener bukan loopback.
+   */
+  setAdminSettings: (patch: { require_keys: boolean }) =>
+    apiFetch<{ object: string; require_keys: boolean; key_management_open: boolean }>(
+      '/v1/admin/settings',
+      { method: 'POST', body: JSON.stringify(patch) },
+    ),
   adminPricing: () => apiFetch<PricingResponse>('/v1/admin/pricing'),
   setPrice: (key: string, price: { input: number; output: number; cached: number }) =>
     apiFetch<{ key: string; persisted: boolean }>('/v1/admin/pricing', {

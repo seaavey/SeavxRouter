@@ -149,8 +149,9 @@ export default function KeysPage() {
         onEdit: (key) => setDialog({ mode: "edit", key }),
         onRevoke: setPendingDelete,
         usageByKey,
+        disabled: managementDisabled,
       }),
-    [usageByKey],
+    [usageByKey, managementDisabled],
   );
 
   const table = useReactTable({
@@ -182,7 +183,7 @@ export default function KeysPage() {
       />
 
       {keysOpenWithoutMaster && !keysQ.isError && !managementDisabled && (
-        <div className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-[12.5px] text-warning">
+        <div className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[12.5px] text-danger">
           Key management terbuka tanpa master key (<span className="font-mono">require_keys = false</span>).
           Siapa pun yang bisa menjangkau alamat loopback server ini dapat
           membuat dan me-revoke tenant key. Aktifkan lagi dengan{" "}

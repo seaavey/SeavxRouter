@@ -50,4 +50,19 @@ describe('LineChart', () => {
     const live = container.querySelector('[aria-live="polite"]')
     expect(live).toBeTruthy()
   })
+
+  it('menggambar area per segmen kontinu saat diminta', () => {
+    const { container } = render(
+      <LineChart points={pts([1, null, 2])} ariaLabel="Uji" area />,
+    )
+    expect(container.querySelectorAll('polygon[fill-opacity="0.08"]').length).toBe(2)
+  })
+
+  it('menandai setiap titik dengan dots, bukan hanya ujung segmen', () => {
+    const plain = render(<LineChart points={pts([1, 2, 3])} ariaLabel="Uji" />)
+    expect(plain.container.querySelectorAll('circle').length).toBe(2)
+    plain.unmount()
+    const dotted = render(<LineChart points={pts([1, 2, 3])} ariaLabel="Uji" dots />)
+    expect(dotted.container.querySelectorAll('circle').length).toBe(3)
+  })
 })

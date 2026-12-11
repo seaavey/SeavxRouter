@@ -28,14 +28,19 @@ type Server struct {
 	keys    *KeyStore
 	// requireKeys keeps /v1/keys behind the master key. Default true; the
 	// opt-out lives in seavx.db (app_secrets.require_keys) and only applies
-	// to a loopback listener.
-	requireKeys bool
-	usage       *UsageStore
-	logs        *logBroker
-	compressor  *compress.Engine
-	pricing     atomic.Pointer[Pricing]
-	wire        *completions.Server
-	hidden      *HiddenModels
+	// to a loopback listener. requireKeysMu guards it because the admin
+	// settings endpoint can change it while requests are served.
+	requireKeys   bool
+	requireKeysMu sync.RWMutex
+	// settings persists admin-panel setting changes (seavx.db). Nil means
+	// POST /v1/admin/settings answers 503 (legacy -db off layout).
+	settings   settingsStore
+	usage      *UsageStore
+	logs       *logBroker
+	compressor *compress.Engine
+	pricing    atomic.Pointer[Pricing]
+	wire       *completions.Server
+	hidden     *HiddenModels
 	// startedAt is when the server was built, for uptime in /v1/admin/status.
 	startedAt time.Time
 	// listenAddr is the -listen value, reported by /v1/admin/status.
@@ -105,9 +110,15 @@ func WithKeys(ks *KeyStore) ServerOption {
 
 // WithRequireKeys sets whether key management still needs a master key. The
 // default is true; false is the explicit opt-in stored in seavx.db and is only
-// honored for a loopback listener (see RequireKeysAllowed).
+// honored for a loopback listener (see keysManagementOpen).
 func WithRequireKeys(required bool) ServerOption {
 	return func(s *Server) { s.requireKeys = required }
+}
+
+// WithSettingsStore enables changing settings from the admin panel
+// (POST /v1/admin/settings). Without it that endpoint answers 503.
+func WithSettingsStore(store settingsStore) ServerOption {
+	return func(s *Server) { s.settings = store }
 }
 
 // WithAuthStore enables adding custom providers via POST /v1/admin/providers.
@@ -276,6 +287,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/logging/stream", s.auth(s.requireMaster(s.handleLogStream)))
 	mux.HandleFunc("GET /v1/logging/{id}", s.auth(s.requireMaster(s.handleLog)))
 	mux.HandleFunc("GET /v1/admin/status", s.auth(s.requireMaster(s.handleAdminStatus)))
+	mux.HandleFunc("POST /v1/admin/settings", s.auth(s.requireMaster(s.handleAdminSetSettings)))
 	mux.HandleFunc("GET /v1/admin/providers", s.auth(s.requireMaster(s.handleAdminProviders)))
 	mux.HandleFunc("POST /v1/admin/providers", s.auth(s.requireMaster(s.handleAdminCreateProvider)))
 	mux.HandleFunc("GET /v1/admin/favicon", s.auth(s.requireMaster(s.handleAdminFavicon)))
@@ -395,12 +407,27 @@ func (s *Server) keysManagementOpen() bool {
 	if s.apiKey != "" {
 		return true
 	}
-	return !s.requireKeys && IsLoopbackAddr(s.listenAddr)
+	return !s.requireKeysEnabled() && IsLoopbackAddr(s.listenAddr)
+}
+
+// requireKeysEnabled reads the require_keys flag under its lock.
+func (s *Server) requireKeysEnabled() bool {
+	s.requireKeysMu.RLock()
+	defer s.requireKeysMu.RUnlock()
+	return s.requireKeys
+}
+
+// setRequireKeys swaps the flag at runtime (admin settings endpoint).
+func (s *Server) setRequireKeys(required bool) {
+	s.requireKeysMu.Lock()
+	defer s.requireKeysMu.Unlock()
+	s.requireKeys = required
 }
 
 // IsLoopbackAddr reports whether a listen address binds only to the local
 // machine. An empty address is treated as loopback because that is the default
-// the flag documents; anything that parses to a non-loopback IP is not.
+// the flag documents. A missing host (":20128") is NOT loopback: net.Listen
+// binds every interface for it, so only an explicit loopback host qualifies.
 func IsLoopbackAddr(addr string) bool {
 	addr = strings.TrimSpace(addr)
 	if addr == "" {
@@ -408,11 +435,11 @@ func IsLoopbackAddr(addr string) bool {
 	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		// Bare host or ":port": strip a leading colon and retry.
-		host = strings.TrimPrefix(addr, ":")
+		// Bare host (no port): use it as-is.
+		host = addr
 	}
 	if host == "" {
-		return true
+		return false
 	}
 	if strings.EqualFold(host, "localhost") {
 		return true

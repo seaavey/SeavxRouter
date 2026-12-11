@@ -62,6 +62,7 @@ const requestsSchema = `CREATE TABLE IF NOT EXISTS requests (
 	api_key_id INTEGER REFERENCES api_keys(id) ON DELETE SET NULL,
 	status INTEGER NOT NULL DEFAULT 0,
 	duration_ms INTEGER NOT NULL DEFAULT 0,
+	ttft_ms INTEGER NOT NULL DEFAULT 0,
 	stream INTEGER NOT NULL DEFAULT 0,
 	prompt_tokens INTEGER NOT NULL DEFAULT 0,
 	cached_tokens INTEGER NOT NULL DEFAULT 0,
@@ -151,6 +152,11 @@ func ensureSeavxSchema(db *sql.DB) error {
 	// accounts column added; CREATE TABLE IF NOT EXISTS leaves them alone.
 	if err := ensureProvidersAccountsColumn(db); err != nil {
 		return err
+	}
+	// Time-to-first-token was added after the requests table shipped; older
+	// databases keep their rows with a zero default.
+	if err := ensureColumn(db, "requests", "ttft_ms", "ALTER TABLE requests ADD COLUMN ttft_ms INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return fmt.Errorf("migrating requests table: %w", err)
 	}
 	for _, index := range []string{
 		"CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts)",

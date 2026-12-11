@@ -74,8 +74,11 @@ func ensureProvidersAccountsColumn(db *sql.DB) error {
 // Disabled is called from the routing hot path and must serve from the
 // in-memory snapshot only; implementations never query storage per call.
 type ProviderStore struct {
-	db       *DB
-	disabled map[string]bool
+	db *DB
+	// disabledMu guards the disabled snapshot: Disabled reads it on the
+	// routing hot path while the admin endpoints mutate it.
+	disabledMu sync.RWMutex
+	disabled   map[string]bool
 	// accountsMu guards the stored-account set read by the routing guard.
 	// The set is refreshed from storage on every read, so a delete (or a
 	// login from another process) applies to the running server at once.
@@ -122,6 +125,8 @@ func NewProviderStore(d *DB) *ProviderStore {
 // Disabled reports the cached state for a canonical provider name. It never
 // queries storage: engine calls reach it on every routed request.
 func (s *ProviderStore) Disabled(name string) bool {
+	s.disabledMu.RLock()
+	defer s.disabledMu.RUnlock()
 	return s.disabled[canonicalProviderName(name)]
 }
 
@@ -159,11 +164,13 @@ func (s *ProviderStore) SetDisabled(name, providerType string, disabled bool) er
 	if err != nil {
 		return fmt.Errorf("setting provider disabled state: %w", err)
 	}
+	s.disabledMu.Lock()
 	if disabled {
 		s.disabled[name] = true
 	} else {
 		delete(s.disabled, name)
 	}
+	s.disabledMu.Unlock()
 	return nil
 }
 
@@ -174,7 +181,9 @@ func (s *ProviderStore) Delete(name string) error {
 	if _, err := s.db.Write().Exec(`DELETE FROM providers WHERE name = ?`, name); err != nil {
 		return fmt.Errorf("deleting provider state: %w", err)
 	}
+	s.disabledMu.Lock()
 	delete(s.disabled, name)
+	s.disabledMu.Unlock()
 	// The row is gone, so the next HasAccounts read must not trust the
 	// snapshot taken before this write.
 	s.InvalidateAccounts()

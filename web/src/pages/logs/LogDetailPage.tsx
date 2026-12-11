@@ -155,6 +155,11 @@ function LogDetailContent({ detail }: { detail: LogEntry }) {
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[12px] sm:grid-cols-3">
           <Meta label="Status" value={detail.status ? String(detail.status) : undefined} mono />
           <Meta label="Latency" value={fmtDuration(detail.duration_ms)} mono />
+          <Meta
+            label="TTFT"
+            value={detail.ttft_ms ? fmtDuration(detail.ttft_ms) : undefined}
+            mono
+          />
           <Meta label="Token total" value={fmtNum(detail.usage?.total_tokens)} mono />
           <Meta label="Prompt" value={fmtNum(detail.usage?.prompt_tokens)} mono />
           <Meta label="Completion" value={fmtNum(detail.usage?.completion_tokens)} mono />

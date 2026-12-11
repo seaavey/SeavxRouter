@@ -36,6 +36,8 @@ type LogEntry interface {
 	SetResult(content string, toolCalls []backend.ToolCall, finishReason string)
 	SetUsage(u backend.Usage)
 	SetError(status int, message string)
+	// SetFirstToken records when the first streamed delta was forwarded.
+	SetFirstToken()
 }
 
 // LogAccessor returns the in-flight log entry attached to a request context, or
@@ -311,6 +313,17 @@ func (s *Server) setRequestMeta(r *http.Request, model string, stream bool) {
 	}
 	if entry := s.logFromCtx(r.Context()); entry != nil {
 		entry.SetRequestMeta(model, stream)
+	}
+}
+
+// markFirstToken reports the first forwarded stream delta so the request log
+// can record time-to-first-token.
+func (s *Server) markFirstToken(r *http.Request) {
+	if s.logFromCtx == nil {
+		return
+	}
+	if entry := s.logFromCtx(r.Context()); entry != nil {
+		entry.SetFirstToken()
 	}
 }
 

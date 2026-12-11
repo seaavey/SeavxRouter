@@ -148,7 +148,7 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		"auth_enabled":   s.apiKey != "",
 		// Whether /v1/keys still demands a master key. When false the keys
 		// page can manage tenant keys without one (loopback listeners only).
-		"require_keys":        s.requireKeys,
+		"require_keys":        s.requireKeysEnabled(),
 		"key_management_open": s.keysManagementOpen(),
 		"providers":           providers,
 		"accounts":            accounts,

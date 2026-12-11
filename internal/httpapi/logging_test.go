@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"seavxrouter/internal/backend"
+	"seavxrouter/internal/completions"
 )
 
 func newLoggingServer(t *testing.T, stub *chatStub) (*Server, string) {
@@ -1070,6 +1071,49 @@ func TestClientRequestIDIgnored(t *testing.T) {
 	}
 }
 
+// TestFirstTokenRecordedAsTTFT guards that the first forwarded stream delta
+// stamps ttft_ms on the request log and that a later delta cannot move it,
+// while a request that never streams a delta keeps it at zero.
+func TestFirstTokenRecordedAsTTFT(t *testing.T) {
+	s, _, usage := newUnifiedServer(t)
+	h := s.logged("chat", func(w http.ResponseWriter, r *http.Request) {
+		entry := logFromContext(r.Context())
+		entry.SetRequestMeta("m", true)
+		time.Sleep(20 * time.Millisecond)
+		entry.SetFirstToken()
+		time.Sleep(20 * time.Millisecond)
+		entry.SetFirstToken()
+	})
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest("POST", "/v1/chat/completions", nil))
+
+	noToken := s.logged("chat", func(w http.ResponseWriter, r *http.Request) {
+		logFromContext(r.Context()).SetRequestMeta("m", false)
+	})
+	recNoToken := httptest.NewRecorder()
+	noToken(recNoToken, httptest.NewRequest("POST", "/v1/chat/completions", nil))
+
+	if err := usage.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var ttft, duration int64
+	if err := s.usage.db.QueryRow(`SELECT ttft_ms, duration_ms FROM requests WHERE id=?`,
+		rec.Header().Get("X-Request-Id")).Scan(&ttft, &duration); err != nil {
+		t.Fatal(err)
+	}
+	if ttft < 20 || ttft > duration-10 {
+		t.Fatalf("ttft_ms = %d (duration %d), want the first delta's ~20ms, not the second", ttft, duration)
+	}
+	var none int64
+	if err := s.usage.db.QueryRow(`SELECT ttft_ms FROM requests WHERE id=?`,
+		recNoToken.Header().Get("X-Request-Id")).Scan(&none); err != nil {
+		t.Fatal(err)
+	}
+	if none != 0 {
+		t.Fatalf("ttft_ms without a delta = %d, want 0", none)
+	}
+}
+
 func TestRequestBytesPartialRead(t *testing.T) {
 	s, _, usage := newUnifiedServer(t)
 	h := s.logged("chat", func(w http.ResponseWriter, r *http.Request) {
@@ -1089,6 +1133,81 @@ func TestRequestBytesPartialRead(t *testing.T) {
 	}
 	if reqBytes != 4 {
 		t.Fatalf("request_bytes = %d, want 4", reqBytes)
+	}
+}
+
+// slowChatStub delays the first delta so TTFT is measurable in whole
+// milliseconds; the stock stub answers instantly, rounding both to zero.
+type slowChatStub struct {
+	chatStub
+}
+
+func (c *slowChatStub) Chat(_ context.Context, _ *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
+	time.Sleep(15 * time.Millisecond)
+	onDelta(backend.ChatDelta{Content: "one "})
+	time.Sleep(15 * time.Millisecond)
+	onDelta(backend.ChatDelta{Content: "two"})
+	return &backend.ChatResult{Content: "one two", FinishReason: "stop",
+		Usage: backend.Usage{InputTokens: 3, OutputTokens: 2, TotalTokens: 5}}, nil
+}
+
+// TestStreamedChatRecordsTTFTEndToEnd drives a real streaming chat request
+// through the HTTP handler and checks that time-to-first-token lands in the
+// unified requests table and in the logging API, while the total duration
+// stays larger than the first-token time.
+func TestStreamedChatRecordsTTFTEndToEnd(t *testing.T) {
+	stub := &slowChatStub{}
+	s, _, usage := newUnifiedServer(t)
+	s.wire = completions.New(stub, completions.WithLogAccessor(func(ctx context.Context) completions.LogEntry {
+		entry := logFromContext(ctx)
+		if entry == nil {
+			return nil
+		}
+		return entry
+	}))
+
+	body := `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer master")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("chat code %d body %s", w.Code, w.Body.String())
+	}
+	id := w.Header().Get("X-Request-Id")
+	if err := usage.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	var ttft, duration int64
+	if err := s.usage.db.QueryRow(`SELECT ttft_ms, duration_ms FROM requests WHERE id=?`, id).Scan(&ttft, &duration); err != nil {
+		t.Fatal(err)
+	}
+	if ttft <= 0 || duration < ttft {
+		t.Fatalf("ttft_ms = %d, duration_ms = %d; want 0 < ttft <= duration", ttft, duration)
+	}
+	// The stub sleeps 15ms before the first delta and 15ms before the second:
+	// a sane TTFT sits near the first sleep, well under the total.
+	if ttft < 10 || ttft > duration-10 {
+		t.Fatalf("ttft_ms = %d, duration_ms = %d; want ~15ms and clearly under the total", ttft, duration)
+	}
+
+	w = httptest.NewRecorder()
+	detailReq := httptest.NewRequest("GET", "/v1/logging/"+id, nil)
+	detailReq.Header.Set("Authorization", "Bearer master")
+	s.Handler().ServeHTTP(w, detailReq)
+	if w.Code != 200 {
+		t.Fatalf("logging detail code %d body %s", w.Code, w.Body.String())
+	}
+	var detail struct {
+		TTFTMS     int64 `json:"ttft_ms"`
+		DurationMS int64 `json:"duration_ms"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.TTFTMS != ttft || detail.DurationMS != duration {
+		t.Fatalf("logging API ttft/duration = %d/%d, table = %d/%d", detail.TTFTMS, detail.DurationMS, ttft, duration)
 	}
 }
 

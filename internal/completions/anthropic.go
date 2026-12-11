@@ -343,6 +343,7 @@ func (s *Server) HandleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 		if d.Content == "" && len(d.ToolCalls) == 0 {
 			return
 		}
+		s.markFirstToken(r)
 		if d.Content != "" {
 			if !textOpen {
 				send("content_block_start", map[string]any{"index": blockIdx, "content_block": map[string]any{"type": "text", "text": ""}})

@@ -590,7 +590,7 @@ func main() {
 		httpapi.WithProviderSync(providerSync),
 	}
 	if unified {
-		serverOpts = append(serverOpts, httpapi.WithSeavxDB(*dbFlag), httpapi.WithProviderStore(providerStore))
+		serverOpts = append(serverOpts, httpapi.WithSeavxDB(*dbFlag), httpapi.WithProviderStore(providerStore), httpapi.WithSettingsStore(seavxDB))
 	} else {
 		if usageStore != nil {
 			serverOpts = append(serverOpts, httpapi.WithUsageDBPath(*usageDB))
@@ -641,7 +641,13 @@ func main() {
 		Addr:              *listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		BaseContext:       func(net.Listener) context.Context { return ctx },
+		// ReadTimeout bounds how long one request body may take to arrive, so a
+		// client that trickles bytes cannot hold the connection open forever.
+		// No WriteTimeout: streaming completions and the SSE log tail are
+		// long-lived responses that a fixed deadline would cut off.
+		ReadTimeout: 2 * time.Minute,
+		IdleTimeout: 2 * time.Minute,
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
 	ln, err := net.Listen("tcp", *listen)

@@ -41,10 +41,13 @@ type RequestLog struct {
 	APIKeyID   int64
 	Status     int
 	DurationMS int64
-	Stream     bool
-	Request    string
-	Response   string
-	CostUSD    float64
+	// TTFTMS is time-to-first-token in milliseconds. Unified storage records
+	// it from the first forwarded stream delta; 0 means none was observed.
+	TTFTMS   int64
+	Stream   bool
+	Request  string
+	Response string
+	CostUSD  float64
 	// RequestBytes and ResponseBytes are the counted body sizes. Legacy
 	// storage derives them from the retained bodies; unified storage records
 	// them without keeping the bodies.
@@ -146,16 +149,16 @@ func (s *UsageStore) insertLog(db execer, e *RequestLog) error {
 }
 
 const insertRequestSQL = `INSERT INTO requests (id, ts, endpoint, provider, model, account, user, api_key_id,
-	status, duration_ms, stream, prompt_tokens, cached_tokens, completion_tokens, thinking_tokens, total_tokens,
+	status, duration_ms, ttft_ms, stream, prompt_tokens, cached_tokens, completion_tokens, thinking_tokens, total_tokens,
 	cost_usd, request_bytes, response_bytes, ip, user_agent)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // insertRequest writes one metadata-only row to the unified requests table.
 // Request and response bodies are never stored there.
 func insertRequest(db execer, e *RequestLog) error {
 	_, err := db.Exec(insertRequestSQL,
 		e.ID, e.TS, e.Endpoint, e.Provider, e.Model, e.Account, e.User, nullableID(e.APIKeyID),
-		e.Status, e.DurationMS, e.Stream,
+		e.Status, e.DurationMS, e.TTFTMS, e.Stream,
 		e.InputTokens, e.CacheReadTokens, e.OutputTokens, e.ThinkingTokens, e.TotalTokens,
 		e.CostUSD, e.RequestBytes, e.ResponseBytes, e.IP, e.UserAgent,
 	)
@@ -197,7 +200,7 @@ func scanRequestLog(row interface{ Scan(...any) error }) (RequestLog, error) {
 // unifiedRequestLogColumns mirrors requestLogColumns over the requests table:
 // bodies are never stored, so they are selected as empty strings, and the
 // metadata only the unified table keeps is appended.
-const unifiedRequestLogColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
+const unifiedRequestLogColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, ttft_ms, stream,
 	'' AS request, '' AS response,
 	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens,
 	request_bytes, response_bytes, ip, user_agent`
@@ -205,7 +208,7 @@ const unifiedRequestLogColumns = `id, ts, endpoint, provider, model, account, us
 func scanUnifiedRequestLog(row interface{ Scan(...any) error }) (RequestLog, error) {
 	var e RequestLog
 	err := row.Scan(&e.ID, &e.TS, &e.Endpoint, &e.Provider, &e.Model, &e.Account, &e.User,
-		&e.Status, &e.DurationMS, &e.Stream, &e.Request, &e.Response,
+		&e.Status, &e.DurationMS, &e.TTFTMS, &e.Stream, &e.Request, &e.Response,
 		&e.InputTokens, &e.OutputTokens, &e.ThinkingTokens, &e.CacheReadTokens, &e.TotalTokens,
 		&e.RequestBytes, &e.ResponseBytes, &e.IP, &e.UserAgent)
 	return e, err
@@ -261,13 +264,16 @@ type LogSummary struct {
 	HasBody bool
 }
 
-const requestLogSummaryColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
+// requestLogSummaryColumns keeps the legacy pair's shape identical to
+// unifiedLogSummaryColumns: TTFT is only recorded by unified storage, so
+// legacy rows select a literal 0.
+const requestLogSummaryColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, 0 AS ttft_ms, stream,
 	length(CAST(request AS BLOB)), length(CAST(response AS BLOB)),
 	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens`
 
 // unifiedLogSummaryColumns is requestLogSummaryColumns over the requests
 // table: the counted wire sizes replace the retained-body lengths.
-const unifiedLogSummaryColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
+const unifiedLogSummaryColumns = `id, ts, endpoint, provider, model, account, user, status, duration_ms, ttft_ms, stream,
 	request_bytes, response_bytes,
 	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens`
 
@@ -300,7 +306,7 @@ func (s *UsageStore) queryLogSummaries(limit, offset int) ([]LogSummary, error) 
 	for rows.Next() {
 		var e LogSummary
 		err := rows.Scan(&e.ID, &e.TS, &e.Endpoint, &e.Provider, &e.Model, &e.Account, &e.User,
-			&e.Status, &e.DurationMS, &e.Stream, &e.RequestBytes, &e.ResponseBytes,
+			&e.Status, &e.DurationMS, &e.TTFTMS, &e.Stream, &e.RequestBytes, &e.ResponseBytes,
 			&e.InputTokens, &e.OutputTokens, &e.ThinkingTokens, &e.CacheReadTokens, &e.TotalTokens)
 		if err != nil {
 			return nil, err
@@ -642,13 +648,16 @@ func logHistoryOrder(sort string) (string, *apiError) {
 }
 
 // logHistoryColumns is the full-history projection. has_body is a literal 0
-// in unified mode: bodies are never stored there.
+// in unified mode: bodies are never stored there. TTFT is a literal 0 on the
+// legacy stats ledger, which never recorded it.
 func (s *UsageStore) logHistoryColumns() string {
-	hasBody := "0"
+	hasBody, ttft := "0", "0"
 	if !s.unified {
 		hasBody = `(id <> '' AND EXISTS(SELECT 1 FROM request_logs WHERE request_logs.id = request_stats.id))`
+	} else {
+		ttft = "ttft_ms"
 	}
-	return `id, ts, endpoint, provider, model, account, user, status, duration_ms, stream,
+	return `id, ts, endpoint, provider, model, account, user, status, duration_ms, ` + ttft + ` AS ttft_ms, stream,
 	prompt_tokens, completion_tokens, thinking_tokens, cached_tokens, total_tokens,
 	request_bytes, response_bytes, ` + hasBody
 }
@@ -689,7 +698,7 @@ func (s *UsageStore) QueryLogHistory(f LogHistoryFilter, sort string, limit, off
 			hasBody   int
 		)
 		err := rows.Scan(&e.ID, &e.TS, &e.Endpoint, &e.Provider, &e.Model, &e.Account, &e.User,
-			&e.Status, &e.DurationMS, &streamInt,
+			&e.Status, &e.DurationMS, &e.TTFTMS, &streamInt,
 			&e.InputTokens, &e.OutputTokens, &e.ThinkingTokens, &e.CacheReadTokens, &e.TotalTokens,
 			&e.RequestBytes, &e.ResponseBytes, &hasBody)
 		if err != nil {
@@ -830,6 +839,7 @@ func (s *UsageStore) QueryLogBuckets(f LogHistoryFilter) ([]LogBucket, error) {
 type logEntry struct {
 	RequestLog
 	started        time.Time
+	firstToken     time.Time
 	statusOverride int
 }
 
@@ -853,6 +863,14 @@ func logFromContext(ctx context.Context) *logEntry {
 func (e *logEntry) SetRequestMeta(model string, stream bool) {
 	e.Model = model
 	e.Stream = stream
+}
+
+// SetFirstToken records when the first streamed delta was forwarded. Only the
+// first call counts, so a handler callback that fires per delta stays cheap.
+func (e *logEntry) SetFirstToken() {
+	if e.firstToken.IsZero() {
+		e.firstToken = time.Now()
+	}
 }
 
 // SetModel records which model and provider served the request.
@@ -1017,6 +1035,9 @@ func (s *Server) logged(endpoint string, next http.HandlerFunc) http.HandlerFunc
 			entry.Provider = s.ownerOf(r.Context(), entry.Model)
 		}
 		entry.DurationMS = time.Since(entry.started).Milliseconds()
+		if !entry.firstToken.IsZero() {
+			entry.TTFTMS = entry.firstToken.Sub(entry.started).Milliseconds()
+		}
 		entry.TS = entry.started.UTC().Format(usageTimestampLayout)
 		if entry.Model != "" {
 			entry.CostUSD = s.pricing.Load().Cost(entry.Model, entry.Usage)
@@ -1096,6 +1117,7 @@ func requestLogMeta(e RequestLog) map[string]any {
 		"user":        e.User,
 		"status":      e.Status,
 		"duration_ms": e.DurationMS,
+		"ttft_ms":     e.TTFTMS,
 		"stream":      e.Stream,
 		// request_bytes/response_bytes are the counted wire sizes in unified
 		// mode and the retained-body lengths in legacy mode. ip/user_agent are

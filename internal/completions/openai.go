@@ -349,6 +349,7 @@ func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 		if d.Content == "" && d.Thinking == "" && len(d.ToolCalls) == 0 {
 			return
 		}
+		s.markFirstToken(r)
 		commitStream()
 		if d.Thinking != "" {
 			chunk(map[string]any{"reasoning_content": d.Thinking}, nil)
@@ -637,6 +638,7 @@ func (s *Server) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		if d.Content == "" {
 			return
 		}
+		s.markFirstToken(r)
 		full.WriteString(d.Content)
 		send("response.output_text.delta", map[string]any{"item_id": item.ID, "output_index": 0, "content_index": 0, "delta": d.Content})
 	})

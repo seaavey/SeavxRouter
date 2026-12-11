@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -84,7 +85,7 @@ func newTestProxy(t *testing.T, handler http.Handler) (*faviconProxy, *[]string)
 		req.Host = strings.TrimPrefix(srv.URL, "http://")
 		return http.DefaultTransport.RoundTrip(req)
 	})}
-	return &faviconProxy{client: client, cache: make(map[string]faviconEntry)}, &paths
+	return &faviconProxy{client: client, sem: make(chan struct{}, faviconMaxConcurrent), cache: make(map[string]faviconEntry)}, &paths
 }
 
 func TestFaviconProxyFallsBackToBaseDomain(t *testing.T) {
@@ -147,6 +148,39 @@ func TestFaviconProxyRejectsNonImage(t *testing.T) {
 	}))
 	if _, _, ok := p.icon(t.Context(), "http://spa.example.dev/v1"); ok {
 		t.Fatal("HTML must not be treated as an icon")
+	}
+}
+
+// The favicon proxy is a server-side fetch, so its dialer must refuse
+// loopback, private and link-local addresses. The test server listens on
+// loopback, which makes it the perfect blocked destination: with an
+// unguarded dialer this call would connect.
+func TestSafeDialContextRefusesNonPublicHosts(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	conn, err := safeDialContext(&net.Dialer{})(t.Context(), "tcp", addr)
+	if err == nil {
+		conn.Close()
+		t.Fatalf("dialing %s must be refused", addr)
+	}
+	if !strings.Contains(err.Error(), "non-public") {
+		t.Fatalf("error = %v, want a non-public refusal", err)
+	}
+}
+
+func TestBlockedFaviconIP(t *testing.T) {
+	blocked := []string{"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.169.254", "::1", "::", "fe80::1"}
+	for _, raw := range blocked {
+		if !blockedFaviconIP(net.ParseIP(raw)) {
+			t.Errorf("blockedFaviconIP(%s) = false, want true", raw)
+		}
+	}
+	for _, raw := range []string{"8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"} {
+		if blockedFaviconIP(net.ParseIP(raw)) {
+			t.Errorf("blockedFaviconIP(%s) = true, want false", raw)
+		}
 	}
 }
 

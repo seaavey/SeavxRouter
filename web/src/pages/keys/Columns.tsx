@@ -126,10 +126,13 @@ export function keyColumns({
   onEdit,
   onRevoke,
   usageByKey,
+  disabled = false,
 }: {
   onEdit: (key: TenantKey) => void;
   onRevoke: (key: TenantKey) => void;
   usageByKey: KeyUsageMap;
+  /** True when the server cannot manage keys (no master key / keys-db off). */
+  disabled?: boolean;
 }) {
   return [
     columnHelper.accessor("name", {
@@ -208,10 +211,20 @@ export function keyColumns({
         if (row.revoked_at) return <span className="text-faint">—</span>;
         return (
           <div className="flex items-center justify-end gap-1.5">
-            <Button variant="ghost" size="sm" onClick={() => onEdit(row)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={disabled}
+              onClick={() => onEdit(row)}
+            >
               Edit
             </Button>
-            <Button variant="danger" size="sm" onClick={() => onRevoke(row)}>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={disabled}
+              onClick={() => onRevoke(row)}
+            >
               Revoke
             </Button>
           </div>

@@ -11,7 +11,12 @@ import {
   Input,
   Label,
   ResponsiveDialog,
+  fmtNum,
 } from "@/components/ui";
+
+// Mirrors the server rule (normalizeComboName in internal/httpapi/admin.go):
+// lowercase a-z, digits, _ or -, starting with a letter, max 32 chars.
+const COMBO_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 
 /**
  * Dialog buat/edit combo. `initial` null = buat baru; selain itu edit combo
@@ -38,6 +43,7 @@ export default function ComboDialog({
   const { toast } = useSonner();
   const formId = useId();
   const nameId = useId();
+  const nameErrorId = `${nameId}-err`;
 
   const save = useMutation({
     mutationFn: (v: { name: string; models: string[] }) =>
@@ -57,7 +63,10 @@ export default function ComboDialog({
     onError: (e) => toast.error((e as Error).message),
   });
 
-  const canSubmit = name.trim() !== "" && members.length > 0 && !save.isPending;
+  const trimmedName = name.trim().toLowerCase();
+  const nameInvalid = trimmedName !== "" && !COMBO_NAME_RE.test(trimmedName);
+  const canSubmit =
+    trimmedName !== "" && !nameInvalid && members.length > 0 && !save.isPending;
 
   return (
     <>
@@ -101,7 +110,7 @@ export default function ComboDialog({
           onSubmit={(e) => {
             e.preventDefault();
             if (!canSubmit) return;
-            save.mutate({ name: name.trim(), models: members });
+            save.mutate({ name: trimmedName, models: members });
           }}
         >
           <div>
@@ -113,15 +122,43 @@ export default function ComboDialog({
               placeholder="mis. coding"
               autoComplete="off"
               data-autofocus
+              aria-invalid={nameInvalid || undefined}
+              aria-describedby={nameErrorId}
               className="font-mono"
             />
-            <span className="mt-1 block text-[12px] font-normal text-muted">
-              Huruf kecil, angka, _ atau -; diawali huruf.
-            </span>
+            {nameInvalid ? (
+              <span
+                id={nameErrorId}
+                aria-live="polite"
+                className="mt-1 block text-[12px] font-normal text-danger"
+              >
+                Nama tidak valid: huruf kecil, angka, _ atau -, diawali huruf,
+                maks 32 karakter.
+              </span>
+            ) : (
+              <span
+                id={nameErrorId}
+                className="mt-1 block text-[12px] font-normal text-muted"
+              >
+                Huruf kecil, angka, _ atau -; diawali huruf.
+                {trimmedName !== "" && (
+                  <span className="ml-1 font-mono text-faint">
+                    id: combo/{trimmedName}
+                  </span>
+                )}
+              </span>
+            )}
           </div>
           <div className="block text-[13px] font-medium text-ink">
             <div className="flex items-center justify-between gap-2">
-              <span>Model anggota</span>
+              <span>
+                Model anggota
+                {members.length > 0 && (
+                  <span className="ml-1.5 text-[12px] font-normal text-muted tabular-nums">
+                    {fmtNum(members.length)}
+                  </span>
+                )}
+              </span>
               <Button
                 variant="ghost"
                 size="sm"

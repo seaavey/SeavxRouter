@@ -47,13 +47,15 @@ func TestRequireKeysSettingRoundTrip(t *testing.T) {
 }
 
 func TestIsLoopbackAddr(t *testing.T) {
-	loopback := []string{"", "127.0.0.1:20128", "localhost:20128", "[::1]:20128", ":20128", "127.0.0.1"}
+	loopback := []string{"", "127.0.0.1:20128", "localhost:20128", "[::1]:20128", "127.0.0.1"}
 	for _, addr := range loopback {
 		if !IsLoopbackAddr(addr) {
 			t.Errorf("IsLoopbackAddr(%q) = false, want true", addr)
 		}
 	}
-	public := []string{"0.0.0.0:20128", "192.168.1.10:20128", "10.0.0.5:8080", "[::]:20128", "example.com:443"}
+	// ":20128" has no host, so net.Listen binds every interface: it must not
+	// count as loopback.
+	public := []string{":20128", "0.0.0.0:20128", "192.168.1.10:20128", "10.0.0.5:8080", "[::]:20128", "example.com:443"}
 	for _, addr := range public {
 		if IsLoopbackAddr(addr) {
 			t.Errorf("IsLoopbackAddr(%q) = true, want false", addr)

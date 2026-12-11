@@ -4,6 +4,7 @@ export * from "./format";
 export { default as Button } from "./button";
 export { Input } from "./inputs";
 export { default as Checkbox } from "./checkbox";
+export { default as Switch } from "./switch";
 export * from "./select";
 export { default as SearchInput } from "./search-input";
 export { default as Textarea } from "./textarea";

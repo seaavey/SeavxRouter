@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -42,14 +43,62 @@ type faviconEntry struct {
 // even when the provider site sends no CORS headers.
 type faviconProxy struct {
 	client *http.Client
-	mu     sync.Mutex
-	cache  map[string]faviconEntry
+	// sem caps concurrent upstream fetches (faviconMaxConcurrent).
+	sem   chan struct{}
+	mu    sync.Mutex
+	cache map[string]faviconEntry
 }
+
+// faviconMaxConcurrent bounds the upstream fetches running at once. Without
+// it, distinct uncached URLs each hold a goroutine and a connection for up to
+// faviconOverallTimeout, so a caller can pile them up faster than they drain.
+const faviconMaxConcurrent = 8
 
 func newFaviconProxy() *faviconProxy {
 	return &faviconProxy{
-		client: &http.Client{Timeout: faviconTimeout},
-		cache:  make(map[string]faviconEntry),
+		// DialContext re-checks the resolved address, which closes the
+		// DNS-rebinding gap left by checking the hostname up front:
+		// a public name that resolves to loopback never gets a connection.
+		client: &http.Client{
+			Timeout: faviconTimeout,
+			Transport: &http.Transport{
+				DialContext: safeDialContext(&net.Dialer{Timeout: faviconTimeout}),
+			},
+		},
+		sem:   make(chan struct{}, faviconMaxConcurrent),
+		cache: make(map[string]faviconEntry),
+	}
+}
+
+// blockedFaviconIP reports whether an address must never be fetched: loopback,
+// private, link-local (cloud metadata lives at 169.254.169.254), multicast and
+// the unspecified address are all server-side only.
+func blockedFaviconIP(ip net.IP) bool {
+	return ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+}
+
+// safeDialContext dials only public addresses. The host is resolved here, so
+// the exact IP that passed the check is the one connected to.
+func safeDialContext(d *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		for _, ip := range ips {
+			if blockedFaviconIP(ip.IP) {
+				return nil, fmt.Errorf("favicon: refusing to connect to non-public address %s", ip.IP)
+			}
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("favicon: %s did not resolve", host)
+		}
+		return d.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
 	}
 }
 
@@ -108,6 +157,17 @@ func (p *faviconProxy) icon(ctx context.Context, raw string) (data []byte, conte
 	}
 	ctx, cancel := context.WithTimeout(ctx, faviconOverallTimeout)
 	defer cancel()
+	// Wait for a fetch slot; a cancelled request stops waiting instead of
+	// queuing forever behind slow upstreams. A nil sem (hand-built proxy in
+	// tests) means no limit.
+	if p.sem != nil {
+		select {
+		case p.sem <- struct{}{}:
+			defer func() { <-p.sem }()
+		case <-ctx.Done():
+			return nil, "", false
+		}
+	}
 
 	var icon []byte
 	var ctype string

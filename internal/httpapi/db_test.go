@@ -51,6 +51,48 @@ func TestOpenSeavxDBCreatesSchemaAndHandles(t *testing.T) {
 	}
 }
 
+// TestOpenSeavxDBAddsTTFTColumn guards that a requests table created before
+// ttft_ms existed gains the column on open, keeping old rows at zero.
+func TestOpenSeavxDBAddsTTFTColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "seavx.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`CREATE TABLE requests (
+		id TEXT PRIMARY KEY, ts TEXT NOT NULL, endpoint TEXT NOT NULL DEFAULT '',
+		provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+		account TEXT NOT NULL DEFAULT '', user TEXT NOT NULL DEFAULT '',
+		api_key_id INTEGER, status INTEGER NOT NULL DEFAULT 0,
+		duration_ms INTEGER NOT NULL DEFAULT 0, stream INTEGER NOT NULL DEFAULT 0,
+		prompt_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0,
+		completion_tokens INTEGER NOT NULL DEFAULT 0, thinking_tokens INTEGER NOT NULL DEFAULT 0,
+		total_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0,
+		request_bytes INTEGER NOT NULL DEFAULT 0, response_bytes INTEGER NOT NULL DEFAULT 0,
+		ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO requests (id, ts) VALUES ('old', '2026-12-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := OpenSeavxDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var ttft int64
+	if err := db.Write().QueryRow(`SELECT ttft_ms FROM requests WHERE id='old'`).Scan(&ttft); err != nil {
+		t.Fatalf("ttft_ms missing after migration: %v", err)
+	}
+	if ttft != 0 {
+		t.Fatalf("ttft_ms = %d, want 0 for a pre-migration row", ttft)
+	}
+}
+
 func TestOpenSeavxDBFilePermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix permissions")

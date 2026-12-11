@@ -97,6 +97,71 @@ func TestCCodeSendsPinnedUserAgentToModelsAndChat(t *testing.T) {
 	}
 }
 
+func TestChatForwardsReasoningDeltas(t *testing.T) {
+	e, _ := newTestEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(
+			"data: {\"choices\":[{\"delta\":{\"reasoning\":\"think \"}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"more\"}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\n" +
+				"data: [DONE]\n\n"))
+	})
+	var thinking, content []string
+	res, err := e.Chat(context.Background(), &backend.ChatRequest{
+		Model:    "test-model",
+		Messages: []backend.ChatMessage{{Role: "user", Content: "hi"}},
+	}, func(d backend.ChatDelta) {
+		if d.Thinking != "" {
+			thinking = append(thinking, d.Thinking)
+		}
+		if d.Content != "" {
+			content = append(content, d.Content)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(thinking, "") != "think more" {
+		t.Fatalf("thinking deltas = %v, want both reasoning field spellings", thinking)
+	}
+	if strings.Join(content, "") != "answer" || res.Content != "answer" {
+		t.Fatalf("content deltas = %v, result = %+v", content, res)
+	}
+}
+
+// TestReasoningCountsAsStreamStart guards that a stream that already emitted
+// reasoning is not retried on another account when the provider aborts: the
+// client has already received part of the answer.
+func TestReasoningCountsAsStreamStart(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(
+			"data: {\"choices\":[{\"delta\":{\"reasoning\":\"hmm\"}}]}\n\n" +
+				"data: {\"error\":{\"message\":\"boom\"}}\n\n"))
+	}))
+	defer srv.Close()
+	e, err := NewEngine("groq", srv.URL, auth.AuthStore{}, []*auth.Auth{
+		{Provider: "groq", AccessToken: "one"},
+		{Provider: "groq", AccessToken: "two"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.HTTP = srv.Client()
+	_, err = e.Chat(context.Background(), &backend.ChatRequest{
+		Model:    "test-model",
+		Messages: []backend.ChatMessage{{Role: "user", Content: "hi"}},
+	}, nil)
+	if err == nil {
+		t.Fatal("expected the in-stream provider error to surface")
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1: reasoning already started the stream, no failover", calls)
+	}
+}
+
 func TestChatFoldsSSEStream(t *testing.T) {
 	e, _ := newTestEngine(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/chat/completions" {
