@@ -96,6 +96,8 @@ export interface LogEntry {
   user: string
   status: number
   duration_ms: number
+  /** Waktu sampai token pertama; 0 berarti tidak tercatat. */
+  ttft_ms?: number
   stream: boolean
   usage: LogUsage
   /** Only legacy servers keep request/response bodies. */
@@ -193,6 +195,10 @@ export interface AdminStatus {
   keys_db?: boolean
   /** True bila server berjalan dengan master API key (-api-key). */
   auth_enabled?: boolean
+  /** False bila `app_secrets.require_keys` = false (opt-in mode lokal). */
+  require_keys?: boolean
+  /** True bila /v1/keys bisa dipakai tanpa master key saat ini. */
+  key_management_open?: boolean
   models_error?: string
   providers?: number
   accounts?: number

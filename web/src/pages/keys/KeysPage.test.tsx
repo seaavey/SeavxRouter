@@ -298,6 +298,63 @@ describe('KeysPage — usage, limits and stats', () => {
     }
   })
 
+  it('warns that management is open without a master key when require_keys is off', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.startsWith('/v1/keys')) return jsonResponse({ keys: [activeRow] })
+      if (url.startsWith('/v1/admin/status')) {
+        return jsonResponse({
+          object: 'admin_status',
+          auth_enabled: false,
+          require_keys: false,
+          key_management_open: true,
+        })
+      }
+      return jsonResponse({}, 404)
+    })
+    const queryClient = renderPage()
+    try {
+      await screen.findByText('tim-backend')
+      expect(screen.getByText(/Key management terbuka tanpa master key/)).toBeTruthy()
+      // The keys still work: the table row is there and Create is enabled.
+      expect((screen.getByRole('button', { name: 'Buat key' }) as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      queryClient.clear()
+      fetchSpy.mockRestore()
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('explains the loopback guard when require_keys is off on a public listener', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.startsWith('/v1/keys')) {
+        return jsonResponse(
+          { error: { message: 'API key management requires -api-key', code: 'key_management_disabled' } },
+          403,
+        )
+      }
+      if (url.startsWith('/v1/admin/status')) {
+        return jsonResponse({
+          object: 'admin_status',
+          auth_enabled: false,
+          require_keys: false,
+          key_management_open: false,
+        })
+      }
+      return jsonResponse({}, 404)
+    })
+    const queryClient = renderPage()
+    try {
+      expect(await screen.findByText(/hanya berlaku bila server listen di alamat loopback/)).toBeTruthy()
+      expect(screen.queryByText(/membutuhkan master key di server/)).toBeNull()
+    } finally {
+      queryClient.clear()
+      fetchSpy.mockRestore()
+      vi.restoreAllMocks()
+    }
+  })
+
   it('shows an em dash when the usage query is unavailable', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)

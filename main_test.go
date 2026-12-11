@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"seavxrouter/internal/auth"
+	"seavxrouter/internal/httpapi"
 )
 
 func TestLocalServerURL(t *testing.T) {
@@ -133,6 +134,37 @@ func TestRunKeyCmd(t *testing.T) {
 	if code := runKeyCmd(withDB("create", "bad-limit", "-limit-token", "-1"), io.Discard, io.Discard); code != 1 {
 		t.Fatalf("negative limit create exit = %d", code)
 	}
+
+	// require-keys is a seavx.db setting: off persists the opt-out and on
+	// restores the default, both readable through the same database.
+	out.Reset()
+	if code := runKeyCmd(withDB("require-keys", "off"), &out, &errOut); code != 0 {
+		t.Fatalf("require-keys off exit = %d, stderr = %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "require_keys = false") {
+		t.Fatalf("require-keys off output = %s", out.String())
+	}
+	checkDB, err := httpapi.OpenSeavxDB(db)
+	if err != nil {
+		t.Fatalf("reopen seavx db: %v", err)
+	}
+	if required, err := checkDB.RequireKeys(); err != nil || required {
+		checkDB.Close()
+		t.Fatalf("RequireKeys after off = %v, %v; want false", required, err)
+	}
+	checkDB.Close()
+
+	out.Reset()
+	if code := runKeyCmd(withDB("require-keys", "on"), &out, &errOut); code != 0 {
+		t.Fatalf("require-keys on exit = %d, stderr = %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "require_keys = true") {
+		t.Fatalf("require-keys on output = %s", out.String())
+	}
+	if code := runKeyCmd(withDB("require-keys", "maybe"), io.Discard, io.Discard); code != 2 {
+		t.Fatalf("require-keys invalid argument exit = %d", code)
+	}
+
 	if code := runKeyCmd(withDB("bogus"), io.Discard, io.Discard); code != 2 {
 		t.Fatalf("unknown action exit = %d", code)
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -22,15 +23,19 @@ import (
 // backed by a single backend. Wire-format translation lives in the completions
 // package; this type owns routing, auth, usage storage and request logging.
 type Server struct {
-	backend    backend.BackendAPI
-	apiKey     string
-	keys       *KeyStore
-	usage      *UsageStore
-	logs       *logBroker
-	compressor *compress.Engine
-	pricing    atomic.Pointer[Pricing]
-	wire       *completions.Server
-	hidden     *HiddenModels
+	backend backend.BackendAPI
+	apiKey  string
+	keys    *KeyStore
+	// requireKeys keeps /v1/keys behind the master key. Default true; the
+	// opt-out lives in seavx.db (app_secrets.require_keys) and only applies
+	// to a loopback listener.
+	requireKeys bool
+	usage       *UsageStore
+	logs        *logBroker
+	compressor  *compress.Engine
+	pricing     atomic.Pointer[Pricing]
+	wire        *completions.Server
+	hidden      *HiddenModels
 	// startedAt is when the server was built, for uptime in /v1/admin/status.
 	startedAt time.Time
 	// listenAddr is the -listen value, reported by /v1/admin/status.
@@ -98,6 +103,13 @@ func WithKeys(ks *KeyStore) ServerOption {
 	return func(s *Server) { s.keys = ks }
 }
 
+// WithRequireKeys sets whether key management still needs a master key. The
+// default is true; false is the explicit opt-in stored in seavx.db and is only
+// honored for a loopback listener (see RequireKeysAllowed).
+func WithRequireKeys(required bool) ServerOption {
+	return func(s *Server) { s.requireKeys = required }
+}
+
 // WithAuthStore enables adding custom providers via POST /v1/admin/providers.
 // Without it that endpoint answers 503.
 func WithAuthStore(store auth.AuthStore) ServerOption {
@@ -160,7 +172,7 @@ func WithWebUI(dir string) ServerOption {
 }
 
 func NewServer(b backend.BackendAPI, apiKey string, usage *UsageStore, opts ...ServerOption) *Server {
-	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault(), startedAt: time.Now(), favicons: newFaviconProxy()}
+	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault(), startedAt: time.Now(), favicons: newFaviconProxy(), requireKeys: true}
 	s.pricing.Store(DefaultPricing())
 	for _, opt := range opts {
 		opt(s)
@@ -363,7 +375,7 @@ func (s *Server) requireMaster(next http.HandlerFunc) http.HandlerFunc {
 // can never mint keys that would activate later.
 func (s *Server) requireKeysAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.apiKey == "" {
+		if !s.keysManagementOpen() {
 			writeError(w, &apiError{http.StatusForbidden, "API key management requires -api-key", "invalid_request_error", "key_management_disabled"})
 			return
 		}
@@ -373,6 +385,40 @@ func (s *Server) requireKeysAdmin(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// keysManagementOpen reports whether /v1/keys may run. A master key always
+// qualifies. Without one it needs the explicit require_keys=false setting, and
+// even then only on a loopback listener: an open server reachable from the
+// network must never mint tenant keys.
+func (s *Server) keysManagementOpen() bool {
+	if s.apiKey != "" {
+		return true
+	}
+	return !s.requireKeys && IsLoopbackAddr(s.listenAddr)
+}
+
+// IsLoopbackAddr reports whether a listen address binds only to the local
+// machine. An empty address is treated as loopback because that is the default
+// the flag documents; anything that parses to a non-loopback IP is not.
+func IsLoopbackAddr(addr string) bool {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return true
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		// Bare host or ":port": strip a leading colon and retry.
+		host = strings.TrimPrefix(addr, ":")
+	}
+	if host == "" {
+		return true
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // limits rejects inference requests from tenant keys that exhausted their

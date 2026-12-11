@@ -12,7 +12,7 @@ import { Plus } from "lucide-react";
 import { api } from "@/lib/apiEndpoints";
 import { type ApiError } from "@/lib/apiClient";
 import { type TenantKey } from "@/lib/apiTypes";
-import { keysQueryOptions, usageByUserMonthQueryOptions } from "@/lib/queries";
+import { keysQueryOptions, adminStatusQueryOptions, usageByUserMonthQueryOptions } from "@/lib/queries";
 import useSonner from "@/hooks/useSonner";
 import { TenantKeyDialog } from "@/components/dialogs";
 import {
@@ -55,6 +55,12 @@ export default function KeysPage() {
     () => buildUsageMap(usageQ.data?.data ?? []),
     [usageQ.data],
   );
+  // The 403 body cannot tell "no master key" from "require_keys=true"; the
+  // status probe knows. It also flags when management is open without a
+  // master key, so the page can say so instead of pretending it is locked.
+  const statusQ = useQuery(adminStatusQueryOptions());
+  const requireKeys = statusQ.data?.require_keys !== false;
+  const keysOpenWithoutMaster = statusQ.data?.key_management_open === true;
   const keys = useMemo(
     () => (keysQ.data ? normalizeKeys(keysQ.data) : []),
     [keysQ.data],
@@ -175,6 +181,16 @@ export default function KeysPage() {
         }
       />
 
+      {keysOpenWithoutMaster && !keysQ.isError && !managementDisabled && (
+        <div className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-[12.5px] text-warning">
+          Key management terbuka tanpa master key (<span className="font-mono">require_keys = false</span>).
+          Siapa pun yang bisa menjangkau alamat loopback server ini dapat
+          membuat dan me-revoke tenant key. Aktifkan lagi dengan{" "}
+          <span className="font-mono">seavxrouter key require-keys on</span>{" "}
+          lalu restart server.
+        </div>
+      )}
+
       {!managementDisabled && keys.length > 0 && (
         <KeysStats
           keys={keys}
@@ -204,12 +220,30 @@ export default function KeysPage() {
           </p>
         ) : keysNeedsMaster ? (
           <p className="px-4 py-4 text-sm text-muted">
-            Manajemen API key tenant membutuhkan master key di server —
-            server ini berjalan tanpa{" "}
-            <span className="font-mono">-api-key</span>, jadi key tidak bisa
-            dibuat atau direvoke dengan aman. Jalankan ulang server dengan{" "}
-            <span className="font-mono">-api-key &lt;kunci&gt;</span> lalu
-            masukkan kunci yang sama di layar kunci panel.
+            {requireKeys ? (
+              <>
+                Manajemen API key tenant membutuhkan master key di server —
+                server ini berjalan tanpa{" "}
+                <span className="font-mono">-api-key</span>, jadi key tidak
+                bisa dibuat atau direvoke dengan aman. Jalankan ulang server
+                dengan <span className="font-mono">-api-key &lt;kunci&gt;</span>{" "}
+                lalu masukkan kunci yang sama di layar kunci panel. Untuk
+                deployment lokal, matikan pengamannya dengan{" "}
+                <span className="font-mono">seavxrouter key require-keys off</span>{" "}
+                lalu restart server.
+              </>
+            ) : (
+              <>
+                Manajemen key belum aktif:{" "}
+                <span className="font-mono">require_keys = false</span> hanya
+                berlaku bila server listen di alamat loopback. Listener saat
+                ini tidak loopback, jadi key management tetap terkunci —
+                jalankan dengan{" "}
+                <span className="font-mono">-api-key &lt;kunci&gt;</span> atau
+                pindahkan <span className="font-mono">-listen</span> ke
+                127.0.0.1.
+              </>
+            )}
           </p>
         ) : keysQ.isError ? (
           <div className="px-4 py-4">

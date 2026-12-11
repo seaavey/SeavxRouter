@@ -21,19 +21,22 @@
      tenant key works end to end.
 - **Do not** relax `requireKeysAdmin` to allow key management without a
   master key — except through the explicit opt-in below.
-- **Planned feature: `require_key = false` mode.** Add an explicit,
-  opt-in `require_key` setting (default `true`, preserving today's
-  behavior) so a trusted local deployment can set `require_key = false`
-  and manage tenant keys without a master key. Open questions for the
-  design:
-  - Scope: keys endpoints only, or every master-only route
-    (`/v1/usage`, `/v1/logging`, `/v1/admin/*`, `/v1/quota`)?
-  - Form factor: a `-require-key=false` CLI flag, or a row in the future
-    SQLite config table (see the migration item below)?
-  - Guardrails: startup warning when `require_key = false`, and refuse
-    (or loudly warn) when the listen address is not loopback-only.
-  - Panel: a visible warning while `require_key = false`, and audit
-    entries attributed to local/anonymous instead of `master`.
+- **`require_keys` setting (implemented).** `app_secrets.require_keys` in
+  `seavx.db` holds the opt-out, default `true`:
+  - `seavxrouter key require-keys off` then restart → `/v1/keys` works
+    without `-api-key`.
+  - Guardrail: the opt-out is honored only when `-listen` is loopback
+    (`IsLoopbackAddr`). A public listener logs an error and stays locked,
+    and the request gate re-checks, so a stale setting cannot open the
+    management plane over the network.
+  - A configured `-api-key` always wins: `require_keys` is forced back to
+    `true` at startup.
+  - Startup logs a warning while the mode is active; `/v1/admin/status`
+    reports `require_keys` and `key_management_open`, and `/admin/keys`
+    shows a warning banner.
+  - Scope is deliberately keys-only. Operator routes (`/v1/usage`,
+    `/v1/logging`, `/v1/admin/*`, `/v1/quota`) keep `requireMaster`, which
+    is already open when no master key is configured.
 
 ## Migrate file-based state to SQLite globally
 

@@ -146,10 +146,14 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		"usage_db":       s.usage != nil,
 		"keys_db":        s.keys != nil,
 		"auth_enabled":   s.apiKey != "",
-		"providers":      providers,
-		"accounts":       accounts,
-		"models":         models,
-		"combos":         combos,
+		// Whether /v1/keys still demands a master key. When false the keys
+		// page can manage tenant keys without one (loopback listeners only).
+		"require_keys":        s.requireKeys,
+		"key_management_open": s.keysManagementOpen(),
+		"providers":           providers,
+		"accounts":            accounts,
+		"models":              models,
+		"combos":              combos,
 		"config": map[string]any{
 			"listen_addr":        s.listenAddr,
 			"default_model":      s.defaultModel,

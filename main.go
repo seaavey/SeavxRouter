@@ -600,7 +600,37 @@ func main() {
 		}
 	}
 	if keyStore != nil {
-		serverOpts = append(serverOpts, httpapi.WithKeys(keyStore))
+		// require_keys lives in seavx.db so a local deployment can manage
+		// tenant keys without -api-key. The value is read once at startup;
+		// the guardrail (loopback-only) is enforced here and again inside the
+		// request gate, so a stale setting can never open the management
+		// plane on a network-exposed listener.
+		requireKeys := true
+		if unified {
+			stored, err := seavxDB.RequireKeys()
+			if err != nil {
+				slog.Error("cannot read require_keys setting", "err", err)
+				os.Exit(1)
+			}
+			requireKeys = stored
+		}
+		if *apiKey != "" {
+			// A master key configured by flag wins: the deployment already
+			// has an operator credential, and require_keys=false would only
+			// weaken it.
+			requireKeys = true
+		}
+		if !requireKeys {
+			if !httpapi.IsLoopbackAddr(*listen) {
+				slog.Error("require_keys=false ignored: -listen is not loopback-only; key management stays behind -api-key",
+					"listen", *listen)
+				requireKeys = true
+			} else {
+				slog.Warn("require_keys=false: tenant key management is open on the loopback listener without -api-key",
+					"listen", *listen)
+			}
+		}
+		serverOpts = append(serverOpts, httpapi.WithKeys(keyStore), httpapi.WithRequireKeys(requireKeys))
 	}
 	if *webuiDir != "" {
 		serverOpts = append(serverOpts, httpapi.WithWebUI(*webuiDir))
@@ -944,13 +974,14 @@ func runKeyCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: seavxrouter key create <name> [-budget USD] [-limit-token N] [-db path] [-keys-db path]")
 		fmt.Fprintln(stderr, "       seavxrouter key list [-db path] [-keys-db path]")
 		fmt.Fprintln(stderr, "       seavxrouter key revoke <id> [-db path] [-keys-db path]")
+		fmt.Fprintln(stderr, "       seavxrouter key require-keys on|off [-db path]")
 		return 2
 	}
 	action := args[0]
 	switch action {
-	case "create", "list", "revoke":
+	case "create", "list", "revoke", "require-keys":
 	default:
-		fmt.Fprintf(stderr, "unknown key action %q (want create, list or revoke)\n", action)
+		fmt.Fprintf(stderr, "unknown key action %q (want create, list, revoke or require-keys)\n", action)
 		return 2
 	}
 
@@ -986,6 +1017,11 @@ func runKeyCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "unexpected argument %q\n", positional)
 			return 2
 		}
+	case "require-keys":
+		if positional != "on" && positional != "off" {
+			fmt.Fprintln(stderr, "usage: seavxrouter key require-keys on|off [-db path]")
+			return 2
+		}
 	default: // revoke
 		if positional == "" {
 			fmt.Fprintln(stderr, "usage: seavxrouter key revoke <id>")
@@ -997,6 +1033,33 @@ func runKeyCmd(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		id = parsed
+	}
+
+	// require_keys is a seavx.db setting; the legacy -db off layout has no
+	// settings table and keeps today's always-required behaviour.
+	if action == "require-keys" {
+		if storeDisabled(*dbPath) {
+			fmt.Fprintln(stderr, "require_keys needs -db (the setting lives in seavx.db); -db off always requires -api-key")
+			return 1
+		}
+		db, err := httpapi.OpenSeavxDB(*dbPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "cannot open seavx db: %v\n", err)
+			return 1
+		}
+		defer db.Close()
+		required := positional == "on"
+		if err := db.SetRequireKeys(required); err != nil {
+			fmt.Fprintf(stderr, "cannot save require_keys: %v\n", err)
+			return 1
+		}
+		if required {
+			fmt.Fprintln(stdout, "require_keys = true: tenant key management needs -api-key")
+		} else {
+			fmt.Fprintln(stdout, "require_keys = false: key management is open without -api-key (loopback listeners only)")
+			fmt.Fprintln(stdout, "restart the server to apply the new value")
+		}
+		return 0
 	}
 
 	var store *httpapi.KeyStore
