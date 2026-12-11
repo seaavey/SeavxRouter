@@ -16,6 +16,7 @@ export * from "./status";
 export * from "./primitives";
 export * from "./feedback";
 export { default as Spinner } from "./spinner";
+export { default as PopoverPanel } from "./popover-panel";
 export { default as Progress } from "./progress";
 export { default as Skeleton } from "./skeleton";
 export { default as ResponsiveDialog } from "./dialog";
