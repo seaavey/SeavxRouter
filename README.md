@@ -137,7 +137,9 @@ with monthly USD budgets and/or token caps:
 Customers use the printed `sk-svr-...` key. Usage and cost are attributed to
 `key:acme`, an exhausted budget or token cap returns `429 insufficient_quota`,
 and operator routes stay master-only. Keys can also be managed over HTTP at
-`/v1/keys` (master key required).
+`/v1/keys`, which needs the master key unless the deployment opts out with
+`seavxrouter key require-keys off` (stored in `seavx.db`, honored on loopback
+listeners only) and restarts.
 
 ## Documentation
 
