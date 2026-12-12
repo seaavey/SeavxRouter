@@ -146,10 +146,15 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		"usage_db":       s.usage != nil,
 		"keys_db":        s.keys != nil,
 		"auth_enabled":   s.apiKey != "",
+		// Whether the panel logs in with a password (argon2id hash in
+		// seavx.db) instead of the master API key.
+		"admin_password_set": s.adminLoginRequired(),
 		// Whether /v1/keys still demands a master key. When false the keys
 		// page can manage tenant keys without one (loopback listeners only).
-		"require_keys":        s.requireKeysEnabled(),
-		"key_management_open": s.keysManagementOpen(),
+		"require_keys": s.requireKeysEnabled(),
+		// Whether /v1/keys is usable right now: a password session counts as
+		// an admin credential, exactly like the master key.
+		"key_management_open": s.keysManagementOpen() || adminSessionFromContext(r.Context()),
 		"providers":           providers,
 		"accounts":            accounts,
 		"models":              models,

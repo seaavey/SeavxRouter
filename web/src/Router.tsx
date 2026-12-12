@@ -7,12 +7,13 @@
 // membungkus <Outlet /> dengan <Suspense> sebagai fallback saat chunk
 // halaman masih dimuat.
 import { lazy } from 'react'
-import { Link, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
+import { createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import Layout from './components/Layout'
 import LockScreen from './components/LockScreen'
 import { Spinner } from './components/ui'
 import DashboardPage from './pages/dashboard/DashboardPage'
+import PageNotFound from './components/PageNotFound'
 import { probeQueryOptions, type UsageRange } from './lib/queries'
 import useAuth from './hooks/useAuth'
 import type { ApiError } from '@/lib/apiClient'
@@ -34,21 +35,6 @@ const ModelsPage = lazy(() => import('./pages/models/ModelsPage'))
 const PlaygroundPage = lazy(() => import('./pages/playground/PlaygroundPage'))
 const UsagePage = lazy(() => import('./pages/usage/UsagePage'))
 const AuditPage = lazy(() => import('./pages/audit/AuditPage'))
-
-function NotFound() {
-  return (
-    <div className="space-y-3 py-8">
-      <h1 className="text-xl font-semibold tracking-tight">Halaman tidak ditemukan</h1>
-      <p className="text-sm text-muted">
-        Alamat ini tidak ada di panel admin. Periksa kembali alamatnya, atau kembali
-        ke dashboard.
-      </p>
-      <Link to="/" className="text-sm font-medium text-accent">
-        Kembali ke dashboard
-      </Link>
-    </div>
-  )
-}
 
 export function Root() {
   // Probe: /v1/quota butuh master key bila server memakai api-key.
@@ -220,7 +206,7 @@ export function createAppRouter() {
     // semua rute hidup di bawah basepath itu. Tanpa basepath, pemuatan
     // langsung /admin/* jatuh ke NotFound karena pathname tidak cocok '/'.
     basepath: '/admin',
-    defaultNotFoundComponent: NotFound,
+    defaultNotFoundComponent: PageNotFound,
   })
 }
 

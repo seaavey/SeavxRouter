@@ -81,4 +81,29 @@ describe('router (smoke)', () => {
     expect(document.title).toBe('Seavx - Providers - Codex')
     queryClient.clear()
   }, 30_000)
+
+  it('renders the not-found page with the requested address', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    window.history.pushState({}, '', '/admin/tidak-ada')
+    const router = createAppRouter()
+    await router.load()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <AuthProvider>
+            <RouterProvider router={router} />
+          </AuthProvider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    )
+
+    await screen.findByRole('heading', { name: 'Halaman tidak ditemukan' })
+    expect(screen.getByText('/admin/tidak-ada')).toBeTruthy()
+    expect(
+      screen.getByRole('link', { name: 'Kembali ke dashboard' }).getAttribute('href'),
+    ).toBe('/admin/')
+    queryClient.clear()
+  }, 30_000)
 })

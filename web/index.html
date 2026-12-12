@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>Seavx - Dashboard</title>
+    <!-- No <link rel="icon"> on purpose: browsers request /favicon.ico at
+         the origin root, and the Go server answers it (webui.IconHandler).
+         Declaring icons here would make Vite prefix them with /admin/. -->
+    <link rel="manifest" href="/site.webmanifest" />
+    <meta name="theme-color" content="#171717" />
+    <meta property="og:title" content="SeavxRouter Admin" />
+    <meta
+      property="og:description"
+      content="Admin panel for the SeavxRouter AI gateway: providers, models, keys, usage and logs."
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

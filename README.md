@@ -124,6 +124,25 @@ Credentials are written to `~/.seavx/auth.jsonc` with mode `0600`. Protect the
 endpoint with `-api-key` whenever it is reachable by anything other than your
 own user account.
 
+## Admin panel password
+
+The admin panel at `/admin/` logs in with a password instead of the master
+API key. Only the argon2id hash of that password is stored, in `seavx.db`; the
+password itself is never written to disk, and a successful login returns an
+in-memory session token (12 h, gone after a restart).
+
+```bash
+./seavxrouter admin set-password        # prompt (no echo)
+./seavxrouter admin set-password -password 'correct horse'   # scripted
+./seavxrouter admin status
+```
+
+On first run with no password set, the panel shows a setup form instead of a
+login form. That form is only offered when the server listens on a loopback
+address and the browser connects from loopback; anywhere else, run the CLI
+command above. The master API key keeps working as a fallback login, and the
+password can be rotated later from Settings or `POST /v1/admin/settings`.
+
 ## Multi-tenant (SaaS)
 
 Run with `-api-key` to make it the admin key, then mint revocable customer keys

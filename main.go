@@ -22,6 +22,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"golang.org/x/term"
+
 	"seavxrouter/internal/auth"
 	"seavxrouter/internal/backend"
 	"seavxrouter/internal/compress"
@@ -139,6 +141,7 @@ func main() {
 	checkMode := len(os.Args) > 1 && os.Args[1] == "check"
 	tuiMode := len(os.Args) > 1 && os.Args[1] == "tui"
 	keyMode := len(os.Args) > 1 && os.Args[1] == "key"
+	adminMode := len(os.Args) > 1 && os.Args[1] == "admin"
 	providerMode := len(os.Args) > 1 && os.Args[1] == "provider"
 	comboMode := len(os.Args) > 1 && os.Args[1] == "combo"
 	serviceMode := len(os.Args) > 1 && os.Args[1] == "service"
@@ -171,6 +174,9 @@ func main() {
 	}
 	if keyMode {
 		os.Exit(runKeyCmd(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if adminMode {
+		os.Exit(runAdminCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	if providerMode {
 		os.Exit(runProviderCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
@@ -590,7 +596,18 @@ func main() {
 		httpapi.WithProviderSync(providerSync),
 	}
 	if unified {
-		serverOpts = append(serverOpts, httpapi.WithSeavxDB(*dbFlag), httpapi.WithProviderStore(providerStore), httpapi.WithSettingsStore(seavxDB))
+		// The admin panel logs in with a password whose argon2id hash lives in
+		// seavx.db. First run (no hash yet) mints one on the loopback listener
+		// or via `seavxrouter admin set-password`.
+		adminAuth, err := httpapi.NewAdminAuth(seavxDB)
+		if err != nil {
+			slog.Error("cannot load admin password", "err", err)
+			os.Exit(1)
+		}
+		if !adminAuth.HasPassword() {
+			slog.Warn("no admin password set yet; the panel will ask for one on first visit (loopback only) or run: seavxrouter admin set-password")
+		}
+		serverOpts = append(serverOpts, httpapi.WithSeavxDB(*dbFlag), httpapi.WithProviderStore(providerStore), httpapi.WithSettingsStore(seavxDB), httpapi.WithAdminAuth(adminAuth))
 	} else {
 		if usageStore != nil {
 			serverOpts = append(serverOpts, httpapi.WithUsageDBPath(*usageDB))
@@ -1149,6 +1166,100 @@ func runKeyCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 var customProviderNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// runAdminCmd manages the admin panel password. The argon2id hash is stored in
+// seavx.db (app_secrets), never the password itself.
+func runAdminCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		fmt.Fprintln(stderr, "usage: seavxrouter admin set-password [-password PW] [-db path]")
+		fmt.Fprintln(stderr, "       seavxrouter admin status [-db path]")
+		return 2
+	}
+	action := args[0]
+	switch action {
+	case "set-password", "status":
+	default:
+		fmt.Fprintf(stderr, "unknown admin action %q (want set-password or status)\n", action)
+		return 2
+	}
+	fs := flag.NewFlagSet("seavxrouter admin", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dbPath := fs.String("db", httpapi.DefaultDBPath(), `SQLite state file holding the admin password hash`)
+	password := fs.String("password", "", "set-password: new password (prompted when empty)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	if storeDisabled(*dbPath) {
+		fmt.Fprintln(stderr, "the admin password lives in seavx.db; -db off is not supported")
+		return 1
+	}
+	db, err := httpapi.OpenSeavxDB(*dbPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "cannot open seavx db: %v\n", err)
+		return 1
+	}
+	defer db.Close()
+	auth, err := httpapi.NewAdminAuth(db)
+	if err != nil {
+		fmt.Fprintf(stderr, "cannot load admin password: %v\n", err)
+		return 1
+	}
+	if action == "status" {
+		if auth.HasPassword() {
+			fmt.Fprintln(stdout, "admin password: set (argon2id hash in seavx.db)")
+		} else {
+			fmt.Fprintln(stdout, "admin password: not set")
+		}
+		return 0
+	}
+	pw := *password
+	if pw == "" {
+		pw, err = readSecret(stdin, stdout, "New admin password: ")
+		if err != nil {
+			fmt.Fprintf(stderr, "cannot read password: %v\n", err)
+			return 1
+		}
+		confirm, err := readSecret(stdin, stdout, "Confirm password: ")
+		if err != nil {
+			fmt.Fprintf(stderr, "cannot read password: %v\n", err)
+			return 1
+		}
+		if pw != confirm {
+			fmt.Fprintln(stderr, "passwords do not match")
+			return 1
+		}
+	}
+	if err := auth.SetPassword(pw); err != nil {
+		fmt.Fprintf(stderr, "cannot set admin password: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "admin password saved (argon2id hash in seavx.db); existing panel sessions are unaffected until restart")
+	return 0
+}
+
+// readSecret prompts without echoing when stdin is a terminal; piped input is
+// read as a plain line so scripted invocations keep working.
+func readSecret(stdin io.Reader, out io.Writer, label string) (string, error) {
+	fmt.Fprint(out, label)
+	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		line, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(out)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(line)), nil
+	}
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	value := strings.TrimSpace(line)
+	if value == "" && err != nil {
+		return "", err
+	}
+	return value, nil
+}
 
 // runProviderCmd handles `seavxrouter provider add|list|remove` for custom
 // OpenAI-compatible endpoints. The base URL and bearer key live in auth.jsonc;

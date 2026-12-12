@@ -195,6 +195,8 @@ export interface AdminStatus {
   keys_db?: boolean
   /** True bila server berjalan dengan master API key (-api-key). */
   auth_enabled?: boolean
+  /** True bila panel login memakai admin password (hash argon2id di seavx.db). */
+  admin_password_set?: boolean
   /** False bila `app_secrets.require_keys` = false (opt-in mode lokal). */
   require_keys?: boolean
   /** True bila /v1/keys bisa dipakai tanpa master key saat ini. */
@@ -300,4 +302,22 @@ export interface TenantKey {
 }
 export interface CreatedTenantKey extends TenantKey {
   key: string
+}
+
+/** GET /v1/admin/auth: keadaan login panel sebelum kredensial dikirim. */
+export interface AdminAuthInfo {
+  object: string
+  /** True bila server punya penyimpanan admin password (seavx.db aktif). */
+  password_supported: boolean
+  /** True bila admin password sudah pernah dibuat. */
+  password_set: boolean
+  /** True bila setup password boleh dilakukan dari request ini (loopback). */
+  setup_allowed: boolean
+}
+
+/** Respons POST /v1/admin/setup dan /v1/admin/login. */
+export interface AdminSession {
+  object: string
+  token: string
+  expires_at: string
 }

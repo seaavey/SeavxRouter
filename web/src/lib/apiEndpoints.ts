@@ -1,5 +1,5 @@
 import { apiFetch } from './apiClient'
-import type { AdminCombo, AdminModel, AdminProvider, AdminStatus, AuditEntry, CompressionResponse, CreatedTenantKey, LogBucketsResponse, LogEntry, LogHistoryParams, LogStatsResponse, LogsResponse, ModelItem, ModelsResponse, PricingResponse, QuotaResponse, TenantKey, UsageResponse } from './apiTypes'
+import type { AdminAuthInfo, AdminCombo, AdminModel, AdminProvider, AdminSession, AdminStatus, AuditEntry, CompressionResponse, CreatedTenantKey, LogBucketsResponse, LogEntry, LogHistoryParams, LogStatsResponse, LogsResponse, ModelItem, ModelsResponse, PricingResponse, QuotaResponse, TenantKey, UsageResponse } from './apiTypes'
 
 // ---------------------------------------------------------------------------
 // Pemanggilan endpoint
@@ -7,6 +7,25 @@ import type { AdminCombo, AdminModel, AdminProvider, AdminStatus, AuditEntry, Co
 
 export const api = {
   health: () => apiFetch<{ status: string }>('/healthz'),
+  /**
+   * Keadaan login panel (tanpa kredensial): apakah admin password sudah ada,
+   * dan apakah setup boleh dilakukan dari request ini (listener loopback).
+   */
+  adminAuthInfo: () => apiFetch<AdminAuthInfo>('/v1/admin/auth'),
+  /** Setup pertama: buat admin password, langsung dapat session token. */
+  adminSetup: (password: string) =>
+    apiFetch<AdminSession>('/v1/admin/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  /** Login dengan admin password; server membalas session token. */
+  adminLogin: (password: string) =>
+    apiFetch<AdminSession>('/v1/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  /** Cabut session token yang sedang dipakai. */
+  adminLogout: () => apiFetch<unknown>('/v1/admin/logout', { method: 'POST' }),
   models: () => apiFetch<ModelsResponse>('/v1/models'),
   model: (id: string) => apiFetch<ModelItem>(`/v1/models/${encodeURIComponent(id)}`),
   quota: () => apiFetch<QuotaResponse>('/v1/quota'),
@@ -51,15 +70,17 @@ export const api = {
     }),
   adminStatus: () => apiFetch<AdminStatus>('/v1/admin/status'),
   /**
-   * Ubah setting runtime dari panel. Saat ini hanya require_keys (opt-out
-   * manajemen key tenant). Server menolak mematikan saat -api-key aktif
-   * atau listener bukan loopback.
+   * Ubah setting runtime dari panel: require_keys (opt-out manajemen key
+   * tenant) dan admin_password (ganti password login panel). Server menolak
+   * mematikan require_keys saat -api-key aktif atau listener bukan loopback.
    */
-  setAdminSettings: (patch: { require_keys: boolean }) =>
-    apiFetch<{ object: string; require_keys: boolean; key_management_open: boolean }>(
-      '/v1/admin/settings',
-      { method: 'POST', body: JSON.stringify(patch) },
-    ),
+  setAdminSettings: (patch: { require_keys?: boolean; admin_password?: string }) =>
+    apiFetch<{
+      object: string;
+      require_keys?: boolean;
+      key_management_open?: boolean;
+      admin_password?: string;
+    }>('/v1/admin/settings', { method: 'POST', body: JSON.stringify(patch) }),
   adminPricing: () => apiFetch<PricingResponse>('/v1/admin/pricing'),
   setPrice: (key: string, price: { input: number; output: number; cached: number }) =>
     apiFetch<{ key: string; persisted: boolean }>('/v1/admin/pricing', {

@@ -1,4 +1,4 @@
-// KeyManagementCard: the require_keys switch. It must be usable only when
+// KeyManagementRow: the require_keys switch. It must be usable only when
 // the server could actually honor the opt-out, and it must say why when it
 // cannot instead of offering a dead control.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,14 +7,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AdminStatus } from "@/lib/apiTypes";
 import { SonnerProvider } from "@/contexts/SonnerProvider";
 import { ThemeProvider } from "@/contexts/ThemeProvider";
-import KeyManagementCard from "./KeyManagementCard";
+import KeyManagementRow from "./KeyManagementRow";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-function renderCard(status: Partial<AdminStatus> | undefined, pending = false) {
+function renderRow(status: Partial<AdminStatus> | undefined, pending = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -22,7 +22,7 @@ function renderCard(status: Partial<AdminStatus> | undefined, pending = false) {
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <SonnerProvider>
-          <KeyManagementCard
+          <KeyManagementRow
             status={status as AdminStatus | undefined}
             pending={pending}
           />
@@ -33,7 +33,7 @@ function renderCard(status: Partial<AdminStatus> | undefined, pending = false) {
   return { ...utils, queryClient };
 }
 
-describe("KeyManagementCard", () => {
+describe("KeyManagementRow", () => {
   it("turns the opt-out on and off through the settings endpoint", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -44,7 +44,7 @@ describe("KeyManagementCard", () => {
           JSON.stringify({ object: "admin_settings", require_keys: false, key_management_open: true }),
       } as Response);
 
-    renderCard({
+    renderRow({
       require_keys: true,
       key_management_open: false,
       keys_db: true,
@@ -67,20 +67,20 @@ describe("KeyManagementCard", () => {
   });
 
   it("reflects require_keys=false as a checked switch", () => {
-    renderCard({ require_keys: false, key_management_open: true, keys_db: true, auth_enabled: false });
+    renderRow({ require_keys: false, key_management_open: true, keys_db: true, auth_enabled: false });
     const toggle = screen.getByRole("switch", { name: /Wajibkan master key/ });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
   });
 
   it("disables the switch with a reason when -api-key is configured", () => {
-    renderCard({ require_keys: true, key_management_open: true, keys_db: true, auth_enabled: true });
+    renderRow({ require_keys: true, key_management_open: true, keys_db: true, auth_enabled: true });
     const toggle = screen.getByRole("switch", { name: /Wajibkan master key/ });
     expect(toggle.hasAttribute("disabled")).toBe(true);
     expect(screen.getByText(/-api-key/)).toBeTruthy();
   });
 
   it("disables the switch with a reason on a non-loopback listener", () => {
-    renderCard({
+    renderRow({
       require_keys: true,
       key_management_open: false,
       keys_db: true,
@@ -93,14 +93,14 @@ describe("KeyManagementCard", () => {
   });
 
   it("disables the switch with a reason when the keys DB is off", () => {
-    renderCard({ require_keys: true, key_management_open: false, keys_db: false, auth_enabled: false });
+    renderRow({ require_keys: true, key_management_open: false, keys_db: false, auth_enabled: false });
     const toggle = screen.getByRole("switch", { name: /Wajibkan master key/ });
     expect(toggle.hasAttribute("disabled")).toBe(true);
     expect(screen.getByText(/Keys DB tidak aktif/)).toBeTruthy();
   });
 
   it("disables the switch while the status is still loading", () => {
-    renderCard(undefined, true);
+    renderRow(undefined, true);
     const toggle = screen.getByRole("switch", { name: /Wajibkan master key/ });
     expect(toggle.hasAttribute("disabled")).toBe(true);
   });

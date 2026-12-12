@@ -5,17 +5,17 @@ import type { ApiError } from "@/lib/apiClient";
 import { api } from "@/lib/apiEndpoints";
 import { adminStatusQueryOptions } from "@/lib/queries";
 import useSonner from "@/hooks/useSonner";
-import { Badge, Card, Switch } from "@/components/ui";
+import { Badge, Switch } from "@/components/ui";
 
 /**
- * Key management card: the require_keys switch.
+ * Key management row: the require_keys switch.
  *
  * require_keys=true keeps tenant key management behind a master key.
  * Turning it off is the local-deployment opt-out; the server only allows it
  * when no -api-key is configured and the listener is loopback, so the switch
  * is disabled (with the reason) whenever one of those guards applies.
  */
-export default function KeyManagementCard({
+export default function KeyManagementRow({
   status,
   pending,
 }: {
@@ -67,21 +67,16 @@ export default function KeyManagementCard({
   const checked = !requireKeys;
 
   return (
-    <Card
-      title="Manajemen key"
-      subtitle="Akses ke halaman API Keys tenant"
-      actions={
-        <Badge tone={managementOpen ? "warning" : "neutral"}>{managementOpen ? "terbuka" : "terkunci"}</Badge>
-      }
-    >
-      <div className="flex gap-3">
-        <span
-          aria-hidden="true"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted"
-        >
-          <KeyRound size={15} />
-        </span>
-        <div className="min-w-0 flex-1">
+    <div className="flex items-start gap-3 px-4 py-3">
+      <KeyRound size={15} aria-hidden="true" className="mt-0.5 shrink-0 text-muted" />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[13px] font-medium text-ink">Manajemen key tenant</p>
+          <Badge tone={managementOpen ? "warning" : "neutral"}>
+            {managementOpen ? "terbuka" : "terkunci"}
+          </Badge>
+        </div>
+        <div className="mt-1.5">
           <Switch
             checked={checked}
             onChange={(optOut) => mutation.mutate(!optOut)}
@@ -94,15 +89,15 @@ export default function KeyManagementCard({
                   "Aktif: /v1/keys butuh master key. Nonaktif: halaman API Keys terbuka tanpa master key (hanya listener loopback).")
             }
           />
-          {!pending && !disabledReason && (
-            <p className="mt-2 text-[12px] leading-5 text-muted">
-              {checked
-                ? "Manajemen key terbuka tanpa master key. Siapa pun yang bisa menjangkau alamat loopback server ini dapat membuat dan me-revoke tenant key."
-                : "Manajemen key terkunci di balik master key."}
-            </p>
-          )}
         </div>
+        {!pending && !disabledReason && (
+          <p className="mt-2 text-[12px] leading-5 text-muted">
+            {checked
+              ? "Manajemen key terbuka tanpa master key. Siapa pun yang bisa menjangkau alamat loopback server ini dapat membuat dan me-revoke tenant key."
+              : "Manajemen key terkunci di balik master key."}
+          </p>
+        )}
       </div>
-    </Card>
+    </div>
   );
 }

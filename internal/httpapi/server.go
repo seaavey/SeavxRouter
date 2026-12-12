@@ -32,6 +32,12 @@ type Server struct {
 	// settings endpoint can change it while requests are served.
 	requireKeys   bool
 	requireKeysMu sync.RWMutex
+	// adminAuth holds the argon2id hash of the admin panel password and the
+	// live login sessions. Nil means the panel keeps the old master-key
+	// behavior (legacy -db off layout, where there is no place to store it).
+	adminAuth    *AdminAuth
+	sessions     *sessionStore
+	loginLimiter *loginLimiter
 	// settings persists admin-panel setting changes (seavx.db). Nil means
 	// POST /v1/admin/settings answers 503 (legacy -db off layout).
 	settings   settingsStore
@@ -121,6 +127,13 @@ func WithSettingsStore(store settingsStore) ServerOption {
 	return func(s *Server) { s.settings = store }
 }
 
+// WithAdminAuth enables password login for the admin panel. Without it the
+// panel keeps the master-key behavior (legacy -db off layout has nowhere to
+// store the argon2id hash).
+func WithAdminAuth(auth *AdminAuth) ServerOption {
+	return func(s *Server) { s.adminAuth = auth }
+}
+
 // WithAuthStore enables adding custom providers via POST /v1/admin/providers.
 // Without it that endpoint answers 503.
 func WithAuthStore(store auth.AuthStore) ServerOption {
@@ -183,7 +196,7 @@ func WithWebUI(dir string) ServerOption {
 }
 
 func NewServer(b backend.BackendAPI, apiKey string, usage *UsageStore, opts ...ServerOption) *Server {
-	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault(), startedAt: time.Now(), favicons: newFaviconProxy(), requireKeys: true}
+	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault(), startedAt: time.Now(), favicons: newFaviconProxy(), requireKeys: true, sessions: newSessionStore(adminSessionTTL), loginLimiter: newLoginLimiter()}
 	s.pricing.Store(DefaultPricing())
 	for _, opt := range opts {
 		opt(s)
@@ -286,6 +299,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/logging/buckets", s.auth(s.requireMaster(s.handleLogBuckets)))
 	mux.HandleFunc("GET /v1/logging/stream", s.auth(s.requireMaster(s.handleLogStream)))
 	mux.HandleFunc("GET /v1/logging/{id}", s.auth(s.requireMaster(s.handleLog)))
+	mux.HandleFunc("GET /v1/admin/auth", s.handleAdminAuthInfo)
+	mux.HandleFunc("POST /v1/admin/setup", s.handleAdminSetup)
+	mux.HandleFunc("POST /v1/admin/login", s.handleAdminLogin)
+	mux.HandleFunc("POST /v1/admin/logout", s.auth(s.handleAdminLogout))
 	mux.HandleFunc("GET /v1/admin/status", s.auth(s.requireMaster(s.handleAdminStatus)))
 	mux.HandleFunc("POST /v1/admin/settings", s.auth(s.requireMaster(s.handleAdminSetSettings)))
 	mux.HandleFunc("GET /v1/admin/providers", s.auth(s.requireMaster(s.handleAdminProviders)))
@@ -314,6 +331,10 @@ func (s *Server) Handler() http.Handler {
 	// /admin). Only mount it when a webui dir is configured via -webui-dir.
 	if s.webuiDir != "" {
 		mux.Handle("GET /admin/", webui.Handler(s.webuiDir))
+		// Browsers request /favicon.ico at the origin root implicitly, and
+		// the root manifest resolves its icon srcs against the root, so the
+		// SPA's icons are also served there (and only those).
+		mux.Handle("GET /{icon}", webui.IconHandler(s.webuiDir))
 	}
 	mux.HandleFunc("POST /v1/chat/completions", s.auth(s.limits(s.logged("chat", s.wire.HandleChat))))
 	mux.HandleFunc("POST /v1/messages", s.auth(s.limits(s.logged("messages", s.wire.HandleAnthropicMessages))))
@@ -329,17 +350,25 @@ func (s *Server) Handler() http.Handler {
 }
 
 // auth validates the bearer token. The master key stays valid on every route;
-// a tenant key is attached to the request context so operator routes can
-// reject it and usage attribution can name the customer.
+// an admin session token (minted by password login) is accepted when an admin
+// password is set, and a tenant key is attached to the request context so
+// operator routes can reject it and usage attribution can name the customer.
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.apiKey != "" {
+		if s.apiKey != "" || s.adminLoginRequired() {
 			token, ok := bearerToken(r)
 			if !ok {
 				writeError(w, &apiError{http.StatusUnauthorized, "invalid or missing API key", "invalid_request_error", "invalid_api_key"})
 				return
 			}
-			if subtle.ConstantTimeCompare([]byte(token), []byte(s.apiKey)) != 1 {
+			adminSession := s.sessions.valid(token)
+			if s.apiKey != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.apiKey)) == 1 {
+				adminSession = false // the master key is not a password session
+			} else if !adminSession && s.apiKey == "" {
+				// No master key: only a password session can authorize.
+				writeError(w, &apiError{http.StatusUnauthorized, "invalid or missing API key", "invalid_request_error", "invalid_api_key"})
+				return
+			} else if !adminSession {
 				if s.keys == nil {
 					writeError(w, &apiError{http.StatusUnauthorized, "invalid or missing API key", "invalid_request_error", "invalid_api_key"})
 					return
@@ -356,6 +385,9 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 				}
 				r = r.WithContext(withTenantKey(r.Context(), key))
 			}
+			if adminSession {
+				r = r.WithContext(withAdminSession(r.Context()))
+			}
 		}
 		start := time.Now()
 		next(w, r)
@@ -371,8 +403,9 @@ func bearerToken(r *http.Request) (string, bool) {
 	return token, true
 }
 
-// requireMaster keeps operator routes (usage, logs, quotas) on the master key.
-// With no master key configured the server stays open, as before.
+// requireMaster keeps operator routes (usage, logs, quotas) on the master key
+// or a password-minted admin session. With no master key configured and no
+// admin password set the server stays open, as before.
 func (s *Server) requireMaster(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if tenantKeyFromContext(r.Context()) != nil {
@@ -383,11 +416,12 @@ func (s *Server) requireMaster(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// requireKeysAdmin gates key management: it needs -api-key so an open server
-// can never mint keys that would activate later.
+// requireKeysAdmin gates key management: it needs an admin credential (the
+// master key or a password-minted admin session) so an open server can never
+// mint keys that would activate later.
 func (s *Server) requireKeysAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.keysManagementOpen() {
+		if !adminSessionFromContext(r.Context()) && !s.keysManagementOpen() {
 			writeError(w, &apiError{http.StatusForbidden, "API key management requires -api-key", "invalid_request_error", "key_management_disabled"})
 			return
 		}

@@ -28,6 +28,23 @@ const (
 	staticMaxAge = 24 * time.Hour
 )
 
+// rootIcons are the icon files the SPA build puts in the webui dir that are
+// also served at the origin root: browsers and crawlers request
+// /favicon.ico implicitly, and the manifest's icon srcs resolve relative to
+// it. Anything else under /admin/ is not exposed at the root.
+var rootIcons = map[string]bool{
+	"favicon.ico":           true,
+	"favicon.svg":           true,
+	"icon.svg":              true,
+	"icon-192.png":          true,
+	"icon-512.png":          true,
+	"icon-maskable-512.png": true,
+	"apple-touch-icon.png":  true,
+	// The manifest is linked from the SPA at the origin root, so its icon
+	// srcs resolve there.
+	"site.webmanifest": true,
+}
+
 // Handler serves the admin panel under /admin/ from dir.
 // When dir is empty every request under /admin/ answers 404.
 func Handler(dir string) http.Handler {
@@ -50,6 +67,33 @@ func Handler(dir string) http.Handler {
 			return
 		}
 		serveFile(w, r, fsys, rel)
+	})
+}
+
+// IconHandler serves the SPA's icons at the origin root (/favicon.ico and
+// the manifest icon files). Browsers request /favicon.ico implicitly, and a
+// manifest at the root resolves its icon srcs against the root, so these
+// paths must work without the /admin/ prefix. Only files listed in rootIcons
+// are exposed; anything else is a 404 (never the SPA HTML), and a missing
+// file is a 404 too, so a broken icon stays visible.
+func IconHandler(dir string) http.Handler {
+	if dir == "" {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.NotFound(w, r)
+		})
+	}
+	fsys := os.DirFS(dir)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		if !rootIcons[name] {
+			http.NotFound(w, r)
+			return
+		}
+		if _, err := fs.Stat(fsys, name); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		serveFile(w, r, fsys, name)
 	})
 }
 

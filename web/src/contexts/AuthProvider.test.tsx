@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { AuthProvider } from './AuthProvider'
-import { getApiKey } from '@/lib/apiClient'
+import { getApiKey, getCredential, getSessionToken } from '@/lib/credentials'
 import useAdmin from '@/hooks/useAdmin'
 import useAuth from '@/hooks/useAuth'
 
 function AuthProbe() {
-  const { isAuthenticated, login, logout } = useAuth()
+  const { isAuthenticated, login, loginWithApiKey, logout } = useAuth()
   const admin = useAdmin()
   return (
     <div>
@@ -15,8 +15,9 @@ function AuthProbe() {
       <span data-testid="admin-leaks-key">
         {'apiKey' in admin ? 'yes' : 'no'}
       </span>
-      <button onClick={() => login('  master-key  ')}>login</button>
+      <button onClick={() => login('  session-token  ')}>login</button>
       <button onClick={() => login('   ')}>login-blank</button>
+      <button onClick={() => loginWithApiKey('  master-key  ')}>login-key</button>
       <button onClick={logout}>logout</button>
     </div>
   )
@@ -41,10 +42,10 @@ describe('AuthProvider + useAuth/useAdmin', () => {
     expect(screen.getByTestId('is-authenticated').textContent).toBe('false')
     expect(screen.getByTestId('is-admin').textContent).toBe('false')
     expect(screen.getByTestId('admin-leaks-key').textContent).toBe('no')
-    expect(getApiKey()).toBeNull()
+    expect(getCredential()).toBeNull()
   })
 
-  it('login(password) stores the trimmed credential and grants admin', () => {
+  it('login(token) stores the trimmed session token and grants admin', () => {
     render(
       <AuthProvider>
         <AuthProbe />
@@ -53,15 +54,29 @@ describe('AuthProvider + useAuth/useAdmin', () => {
     fireEvent.click(screen.getByRole('button', { name: 'login' }))
     expect(screen.getByTestId('is-authenticated').textContent).toBe('true')
     expect(screen.getByTestId('is-admin').textContent).toBe('true')
-    expect(getApiKey()).toBe('master-key')
+    expect(getSessionToken()).toBe('session-token')
+    // The session token is sent first, the master key stays as fallback.
+    expect(getCredential()).toBe('session-token')
 
     fireEvent.click(screen.getByRole('button', { name: 'logout' }))
     expect(screen.getByTestId('is-authenticated').textContent).toBe('false')
     expect(screen.getByTestId('is-admin').textContent).toBe('false')
-    expect(getApiKey()).toBeNull()
+    expect(getCredential()).toBeNull()
   })
 
-  it('login with a blank password logs out instead of storing empty', () => {
+  it('loginWithApiKey stores the legacy master key', () => {
+    render(
+      <AuthProvider>
+        <AuthProbe />
+      </AuthProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'login-key' }))
+    expect(screen.getByTestId('is-authenticated').textContent).toBe('true')
+    expect(getApiKey()).toBe('master-key')
+    expect(getCredential()).toBe('master-key')
+  })
+
+  it('login with a blank token logs out instead of storing empty', () => {
     render(
       <AuthProvider>
         <AuthProbe />
@@ -70,7 +85,7 @@ describe('AuthProvider + useAuth/useAdmin', () => {
     fireEvent.click(screen.getByRole('button', { name: 'login' }))
     fireEvent.click(screen.getByRole('button', { name: 'login-blank' }))
     expect(screen.getByTestId('is-authenticated').textContent).toBe('false')
-    expect(getApiKey()).toBeNull()
+    expect(getCredential()).toBeNull()
   })
 
   it('throws when useAuth is used outside AuthProvider', () => {

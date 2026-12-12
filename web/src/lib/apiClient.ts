@@ -1,12 +1,8 @@
 // API client SeavxRouter — semua request relatif (same-origin).
-// Dev: Vite mem-proxy /v1 -> 127.0.0.1:20128. Produksi: SPA di-embed di
-// binary yang sama, jadi /v1 tetap satu origin dan tidak butuh CORS.
-import { versionedGet, versionedSet } from './storage'
-
-// Kunci master disimpan berversi (seavx-master-key:v1) dan selalu lewat
-// try/catch — lihat lib/storage.ts. Kunci lama tanpa versi dimigrasi
-// satu kali saat pertama dibaca.
-const KEY_STORAGE = 'seavx-master-key'
+// Dev: Vite mem-proxy /v1 -> 127.0.0.1:20128. Produksi: SPA disajikan dari
+// disk oleh binary yang sama (-webui-dir), jadi /v1 tetap satu origin dan
+// tidak butuh CORS.
+import { getCredential } from './credentials'
 
 export class ApiError extends Error {
   status: number
@@ -18,32 +14,13 @@ export class ApiError extends Error {
   }
 }
 
-type KeyListener = () => void
-const keyListeners = new Set<KeyListener>()
-function emitKeyChange() {
-  keyListeners.forEach((l) => l())
-}
-
-export function getApiKey(): string | null {
-  return versionedGet(KEY_STORAGE)
-}
-export function setApiKey(key: string | null) {
-  versionedSet(KEY_STORAGE, key ? key : null)
-  emitKeyChange()
-}
-/** Subscribe to master-key changes (for useApiKey in hooks/). */
-export function subscribeApiKey(cb: () => void): () => void {
-  keyListeners.add(cb)
-  return () => keyListeners.delete(cb)
-}
-
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const key = getApiKey()
+  const credential = getCredential()
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (init.headers) {
     for (const [k, v] of new Headers(init.headers).entries()) headers[k] = v
   }
-  if (key) headers['Authorization'] = `Bearer ${key}`
+  if (credential) headers['Authorization'] = `Bearer ${credential}`
   let res: Response
   try {
     res = await fetch(path, { ...init, headers })
@@ -82,11 +59,11 @@ export async function streamSSE(
   signal: AbortSignal,
   init: SSERequestInit = {},
 ): Promise<void> {
-  const key = getApiKey()
+  const credential = getCredential()
   const headers: Record<string, string> = { Accept: 'text/event-stream' }
   if (init.body !== undefined) headers['Content-Type'] = 'application/json'
   if (init.headers) Object.assign(headers, init.headers)
-  if (key) headers['Authorization'] = `Bearer ${key}`
+  if (credential) headers['Authorization'] = `Bearer ${credential}`
   const res = await fetch(path, { method: init.method ?? 'GET', headers, body: init.body, signal })
   if (!res.ok || !res.body) {
     throw new ApiError(res.status, `Stream gagal (HTTP ${res.status})`)

@@ -5,9 +5,9 @@
 import useAuth from './useAuth'
 import type { AuthContextValue } from '@/contexts/AuthProvider'
 
-type AdminAuth = Omit<AuthContextValue, 'apiKey'>
+type AdminAuth = Omit<AuthContextValue, 'apiKey' | 'sessionToken'>
 
 export default function useAdmin(): AdminAuth {
-  const { isAdmin, isAuthenticated, login, logout } = useAuth()
-  return { isAdmin, isAuthenticated, login, logout }
+  const { isAdmin, isAuthenticated, login, loginWithApiKey, logout } = useAuth()
+  return { isAdmin, isAuthenticated, login, loginWithApiKey, logout }
 }

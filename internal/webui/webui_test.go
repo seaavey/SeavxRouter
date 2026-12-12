@@ -114,6 +114,70 @@ func TestSPAFallbackIsNoStore(t *testing.T) {
 	}
 }
 
+func TestFaviconServedAtOriginRoot(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "<html></html>")
+	writeTestFile(t, dir, "favicon.ico", "ICO")
+	rec := httptest.NewRecorder()
+	IconHandler(dir).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.Contains(got, "image") {
+		t.Fatalf("Content-Type = %q, want an image type", got)
+	}
+	if body := rec.Body.String(); body != "ICO" {
+		t.Fatalf("body = %q, want the favicon bytes", body)
+	}
+}
+
+func TestManifestServedAtOriginRoot(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "site.webmanifest", `{"icons":[{"src":"icon-192.png"}]}`)
+	rec := httptest.NewRecorder()
+	IconHandler(dir).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/site.webmanifest", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "icon-192.png") {
+		t.Fatalf("body = %q, want the manifest", rec.Body.String())
+	}
+}
+
+func TestRootIconHandlerRejectsOtherFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "<html></html>")
+	writeTestFile(t, dir, "providers/opencode.png", "PNG")
+	for _, path := range []string{"/index.html", "/providers/opencode.png", "/assets/index-xyz.js"} {
+		rec := httptest.NewRecorder()
+		IconHandler(dir).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: status = %d, want 404 (only icon files are exposed at the root)", path, rec.Code)
+		}
+	}
+}
+
+func TestFaviconMissingIs404NotIndex(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "index.html", "<html></html>")
+	rec := httptest.NewRecorder()
+	IconHandler(dir).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "<html>") {
+		t.Fatal("missing favicon must not fall back to index.html")
+	}
+}
+
+func TestFaviconEmptyDirReturns404(t *testing.T) {
+	rec := httptest.NewRecorder()
+	IconHandler("").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+}
+
 func TestEmptyDirReturns404(t *testing.T) {
 	dir := t.TempDir()
 	rec := request(t, dir, "/admin/", nil)

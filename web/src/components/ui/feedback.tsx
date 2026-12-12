@@ -6,9 +6,12 @@ import Button from "./button";
 export function ErrorBox({
   error,
   onRetry,
+  title,
 }: {
   error: unknown;
   onRetry?: () => void;
+  /** Overrides the generic heading, e.g. "Request gagal" for a failed send. */
+  title?: string;
 }) {
   const err = error as ApiError | Error | undefined;
   const status = (err as ApiError)?.status;
@@ -17,11 +20,12 @@ export function ErrorBox({
   return (
     <div className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2.5 text-[13px]">
       <p className="font-medium text-danger">
-        {status === 0
-          ? "Tidak dapat terhubung ke server"
-          : isMissing
-            ? "Fitur ini belum didukung server"
-            : `Gagal memuat data${status ? ` (HTTP ${status})` : ""}`}
+        {title ??
+          (status === 0
+            ? "Tidak dapat terhubung ke server"
+            : isMissing
+              ? "Fitur ini belum didukung server"
+              : `Gagal memuat data${status ? ` (HTTP ${status})` : ""}`)}
       </p>
       <p className="mt-0.5 text-muted">{msg}</p>
       {onRetry && (

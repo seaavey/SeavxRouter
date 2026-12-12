@@ -58,6 +58,19 @@ export const probeQueryOptions = () =>
     staleTime: 30_000,
   })
 
+/**
+ * Keadaan login panel (GET /v1/admin/auth): belum ada password, sudah ada,
+ * dan apakah setup boleh dari request ini. Tanpa kredensial, jadi aman
+ * dipanggil sebelum login.
+ */
+export const adminAuthInfoQueryOptions = () =>
+  queryOptions({
+    queryKey: ['admin-auth-info'],
+    queryFn: api.adminAuthInfo,
+    retry: false,
+    staleTime: 10_000,
+  })
+
 export const modelsQueryOptions = () =>
   queryOptions({
     queryKey: ['models'],

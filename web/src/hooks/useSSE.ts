@@ -15,7 +15,8 @@
 // - `messages` menampung maksimal `limit` item; baru ditaruh di depan
 //   (`prepend`) atau belakang (`append`). `last` selalu pesan terakhir.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, getApiKey, streamSSE } from "@/lib/apiClient";
+import { ApiError, streamSSE } from "@/lib/apiClient";
+import { getCredential } from "@/lib/credentials";
 
 export type SSEStatus = "idle" | "connecting" | "open" | "retrying" | "error";
 
@@ -213,7 +214,7 @@ export function sseAuthHeaders(
     Accept: "text/event-stream",
     ...extra,
   };
-  const key = getApiKey();
+  const key = getCredential();
   if (key) headers["Authorization"] = `Bearer ${key}`;
   return headers;
 }
