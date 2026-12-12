@@ -5,14 +5,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>Seavx - Dashboard</title>
+    <!-- No <link rel="icon"> on purpose: browsers request /favicon.ico at
+         the origin root, and the Go server answers it (webui.IconHandler).
+         Declaring icons here would make Vite prefix them with /admin/. -->
+    <link rel="manifest" href="/admin/site.webmanifest" />
+    <meta name="theme-color" content="#171717" />
+    <meta property="og:title" content="SeavxRouter Admin" />
+    <meta
+      property="og:description"
+      content="Admin panel for the SeavxRouter AI gateway: providers, models, keys, usage and logs."
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <script type="module" crossorigin src="/admin/assets/index-QFitImjw.js"></script>
-    <link rel="stylesheet" crossorigin href="/admin/assets/index-CpjNbQv5.css">
+    <script type="module" crossorigin src="/admin/assets/index-DH6Q49gg.js"></script>
+    <link rel="modulepreload" crossorigin href="/admin/assets/vendor-Cm5aeQa9.js">
+    <link rel="modulepreload" crossorigin href="/admin/assets/tanstack-vendor-CmVa0tg7.js">
+    <link rel="modulepreload" crossorigin href="/admin/assets/lucide-vendor-D5tK0k3k.js">
+    <link rel="modulepreload" crossorigin href="/admin/assets/ui-vendor-BFMm7W6T.js">
+    <link rel="stylesheet" crossorigin href="/admin/assets/index-DWiSdQRe.css">
   </head>
   <body>
     <div id="root"></div>
