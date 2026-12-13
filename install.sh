@@ -3,7 +3,6 @@
 set -eu
 
 REPO="seaavey/SeavxRouter"
-BIN="seavxrouter"
 VERSION="${SEAVX_VERSION:-latest}"
 INSTALL_DIR="${SEAVX_INSTALL_DIR:-}"
 
@@ -97,10 +96,15 @@ freebsd-amd64 | freebsd-arm64) ;;
 *) fail "no prebuilt binary for $os/$arch" ;;
 esac
 
-asset="$BIN-$os-$arch"
+asset="seavxrouter-$os-$arch"
+ext=""
 if [ "$os" = "windows" ]; then
-	asset="$asset.exe"
+	ext=".exe"
+	asset="$asset.zip"
+else
+	asset="$asset.tar.gz"
 fi
+bin="seavxrouter$ext"
 
 if [ "$VERSION" = "latest" ]; then
 	base="https://github.com/$REPO/releases/latest/download"
@@ -148,11 +152,20 @@ fi
 [ "$actual" = "$expected" ] || fail "checksum mismatch for $asset"
 
 mkdir -p "$INSTALL_DIR"
-install_path="$INSTALL_DIR/$BIN"
-if [ "$os" = "windows" ]; then
-	install_path="$install_path.exe"
-fi
-cp "$tmp/$asset" "$install_path"
+install_path="$INSTALL_DIR/$bin"
+
+case "$asset" in
+*.zip)
+	command -v unzip >/dev/null 2>&1 || fail "unzip is required to extract $asset"
+	unzip -q -o "$tmp/$asset" -d "$tmp"
+	;;
+*)
+	tar -xzf "$tmp/$asset" -C "$tmp"
+	;;
+esac
+[ -f "$tmp/$bin" ] || fail "$asset did not contain $bin"
+
+cp "$tmp/$bin" "$install_path"
 chmod 0755 "$install_path"
 
 printf 'installed %s\n' "$install_path"
@@ -164,4 +177,4 @@ case ":$PATH:" in
 	;;
 esac
 
-printf '\nnext:\n  %s login antigravity\n  %s -listen 127.0.0.1:20128\n' "$BIN" "$BIN"
+printf '\nnext:\n  %s login antigravity\n  %s -listen 127.0.0.1:20128\n' "$bin" "$bin"

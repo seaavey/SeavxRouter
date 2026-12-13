@@ -83,8 +83,10 @@ irm https://raw.githubusercontent.com/seaavey/SeavxRouter/main/install.ps1 -OutF
 ```
 
 Prebuilt static binaries cover Linux/Termux, macOS, Windows, and FreeBSD; see
-[Releases](https://github.com/seaavey/SeavxRouter/releases/latest). Go 1.27 or
-newer is required to build from source:
+[Releases](https://github.com/seaavey/SeavxRouter/releases/latest). Linux, macOS
+and FreeBSD ship as `seavxrouter-<os>-<arch>.tar.gz`, Windows as
+`seavxrouter-windows-<arch>.zip`, each containing the `seavxrouter` binary and
+listed in `checksums.txt`. Go 1.27 or newer is required to build from source:
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o seavxrouter .

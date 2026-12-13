@@ -92,7 +92,7 @@ switch ($archRaw.ToUpperInvariant()) {
     default { Fail "unsupported architecture: $archRaw" }
 }
 
-$asset = "$Bin-windows-$arch.exe"
+$asset = "$Bin-windows-$arch.zip"
 
 if (-not $Dir) {
     if (-not $env:LOCALAPPDATA) {
@@ -167,6 +167,13 @@ try {
         New-Item -ItemType Directory -Path $Dir -Force | Out-Null
     }
 
+    $extract = Join-Path $tmp 'extract'
+    Expand-Archive -LiteralPath $download -DestinationPath $extract -Force
+    $exe = Join-Path $extract "$Bin.exe"
+    if (-not (Test-Path -LiteralPath $exe)) {
+        Fail "$asset did not contain $Bin.exe"
+    }
+
     $target = Join-Path $Dir "$Bin.exe"
     $running = @(Get-Process -Name $Bin -ErrorAction SilentlyContinue)
     if ($running.Count -gt 0) {
@@ -178,7 +185,7 @@ try {
         Start-Sleep -Milliseconds 500
     }
 
-    Copy-Item -LiteralPath $download -Destination $target -Force
+    Copy-Item -LiteralPath $exe -Destination $target -Force
     if ($env:OS -eq 'Windows_NT') {
         Unblock-File -LiteralPath $target -ErrorAction SilentlyContinue
     }

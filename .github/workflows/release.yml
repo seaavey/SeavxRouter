@@ -52,6 +52,22 @@ jobs:
             -ldflags="-s -w -X seavxrouter/internal/version.Version=${GITHUB_REF_NAME} -X seavxrouter/internal/version.Commit=${GITHUB_SHA}" \
             -o "dist/seavxrouter-${{ matrix.suffix }}${ext}" .
 
+      - name: Package
+        run: |
+          suffix="${{ matrix.suffix }}"
+          bin="dist/seavxrouter-$suffix"
+          stage="dist/stage-$suffix"
+          mkdir -p "$stage"
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            bin="$bin.exe"
+            cp "$bin" "$stage/seavxrouter.exe"
+            (cd "$stage" && zip -q "../seavxrouter-$suffix.zip" seavxrouter.exe)
+          else
+            cp "$bin" "$stage/seavxrouter"
+            tar -czf "dist/seavxrouter-$suffix.tar.gz" -C "$stage" seavxrouter
+          fi
+          rm -rf "$stage" "$bin"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
