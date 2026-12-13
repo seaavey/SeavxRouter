@@ -4,15 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from '@/contexts/ThemeProvider'
 import { SonnerProvider } from '@/contexts/SonnerProvider'
 import TenantKeyDialog from './TenantKeyDialog'
+import { jsonResponse } from '@/test-utils'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
 })
-
-function jsonResponse(body: unknown, status = 200) {
-  return { ok: status < 300, status, text: async () => JSON.stringify(body) } as Response
-}
 
 describe('TenantKeyDialog copy button', () => {
   it('copies the created key to the clipboard', async () => {

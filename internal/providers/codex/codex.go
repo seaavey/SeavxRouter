@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -38,15 +39,14 @@ type CodexEngine struct {
 	DefaultModel string
 	BaseURL      string
 
-	mu      sync.Mutex
-	auths   []*auth.Auth
-	cache   auth.AccountCache
-	next    int
+	auth.AccountRotation
+
 	catalog *backend.Catalog[[]backend.Model]
 
-	quotaMu    sync.Mutex
-	quotaErr   map[*auth.Auth]time.Time
+	liveMu     sync.Mutex
 	rateLimits map[*auth.Auth]*rateLimitSnapshot
+
+	backend.QuotaTracker
 }
 
 func (e *CodexEngine) apiBase() string {
@@ -60,7 +60,8 @@ func NewCodexEngine(store auth.AuthStore, auths []*auth.Auth) (*CodexEngine, err
 	if len(auths) == 0 {
 		return nil, fmt.Errorf("no codex accounts")
 	}
-	e := &CodexEngine{Store: store, HTTP: backend.NewHTTPClient(), auths: auths, cache: auth.NewAccountCache(store, "codex")}
+	e := &CodexEngine{Store: store, HTTP: backend.NewHTTPClient()}
+	e.Init(store, "codex", auths)
 	e.catalog = backend.NewCatalog("codex", 5*time.Minute, e.fetchModels)
 	return e, nil
 }
@@ -80,47 +81,6 @@ func (e *CodexEngine) Default() string {
 		}
 	}
 	return ""
-}
-
-func (e *CodexEngine) count() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return len(e.auths)
-}
-
-func (e *CodexEngine) pick() *auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	a := e.auths[e.next%len(e.auths)]
-	e.next++
-	return a
-}
-
-func (e *CodexEngine) snapshotAuths() []*auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return append([]*auth.Auth(nil), e.auths...)
-}
-
-// trackQuota records the latest request outcome per account so /v1/quota can
-// report accounts that recently hit a provider quota or rate limit.
-func (e *CodexEngine) trackQuota(a *auth.Auth, err error) {
-	e.quotaMu.Lock()
-	defer e.quotaMu.Unlock()
-	if err == nil {
-		delete(e.quotaErr, a)
-		return
-	}
-	if !backend.IsQuotaError(err) {
-		return
-	}
-	if e.quotaErr == nil {
-		e.quotaErr = map[*auth.Auth]time.Time{}
-	}
-	e.quotaErr[a] = time.Now()
 }
 
 func pkceChallenge(verifier string) string {
@@ -232,9 +192,7 @@ func (e *CodexEngine) Login(ctx context.Context) error {
 	if !merged {
 		own = append(own, acct)
 	}
-	e.mu.Lock()
-	e.auths = own
-	e.mu.Unlock()
+	e.Replace(own)
 	if err := e.Store.Save(own); err != nil {
 		return err
 	}
@@ -296,8 +254,16 @@ func (e *CodexEngine) tokenRequest(ctx context.Context, form url.Values) (*codex
 }
 
 func (e *CodexEngine) token(ctx context.Context, a *auth.Auth) (string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	var (
+		token string
+		err   error
+	)
+	e.WithLock(func() { token, err = e.tokenLocked(ctx, a) })
+	return token, err
+}
+
+// tokenLocked refreshes one account's token; the rotation lock is held.
+func (e *CodexEngine) tokenLocked(ctx context.Context, a *auth.Auth) (string, error) {
 	if a.Expiry.After(time.Now().Add(3 * time.Minute)) {
 		return a.AccessToken, nil
 	}
@@ -318,7 +284,7 @@ func (e *CodexEngine) token(ctx context.Context, a *auth.Auth) (string, error) {
 	if _, accountID, _ := codexIDTokenClaims(tok.IDToken); accountID != "" {
 		a.AccountID = accountID
 	}
-	if err := e.Store.Save(e.auths); err != nil {
+	if err := e.Store.Save(e.Current()); err != nil {
 		slog.Warn("could not persist refreshed token", "err", err)
 	}
 	return a.AccessToken, nil
@@ -349,12 +315,12 @@ func (e *CodexEngine) Models(ctx context.Context) ([]backend.Model, error) {
 
 // Check verifies each account against upstream, bypassing the Models cache.
 func (e *CodexEngine) Check(ctx context.Context) []backend.AccountCheck {
-	auths := e.snapshotAuths()
+	auths := e.Snapshot()
 	out := make([]backend.AccountCheck, 0, len(auths))
 	for _, a := range auths {
 		start := time.Now()
 		models, err := e.modelsWith(ctx, a)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		out = append(out, backend.AccountCheck{
 			Account:   a.Email,
 			AccountID: a.AccountID,
@@ -368,10 +334,10 @@ func (e *CodexEngine) Check(ctx context.Context) []backend.AccountCheck {
 
 func (e *CodexEngine) fetchModels(ctx context.Context) ([]backend.Model, error) {
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		a := e.pick()
+	for i, n := 0, e.Count(); i < n; i++ {
+		a := e.Pick()
 		models, err := e.modelsWith(ctx, a)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		if err == nil {
 			return models, nil
 		}
@@ -499,10 +465,10 @@ func (e *CodexEngine) Chat(ctx context.Context, req *backend.ChatRequest, onDelt
 		return nil, err
 	}
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		a := e.pick()
+	for i, n := 0, e.Count(); i < n; i++ {
+		a := e.Pick()
 		result, started, err := e.chatStreamOnce(ctx, a, data, sessionID, onDelta)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		if err == nil {
 			result.Account = a.Label()
 			return result, nil
@@ -638,6 +604,32 @@ type codexChatEvent struct {
 	Message string `json:"message"`
 }
 
+// postSSE sends one streaming Responses request for one account and hands the
+// SSE body to consume. It owns the token fetch, headers, rate-limit recording
+// and the one-shot 401 retry (clear the expiry, then try again); started
+// reports whether consume already delivered output.
+func (e *CodexEngine) postSSE(ctx context.Context, a *auth.Auth, data []byte, sessionID string, started *bool, consume backend.SSEConsumer) error {
+	build := func() (*http.Request, error) {
+		token, err := e.token(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, "POST", e.apiBase()+"/responses", bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		e.setHeaders(req, token, a, true, sessionID)
+		return req, nil
+	}
+	retry := func() {
+		e.WithLock(func() { a.Expiry = time.Time{} })
+	}
+	return backend.PostSSE(ctx, e.HTTP, build, retry, func(reader *bufio.Reader, resp *http.Response) error {
+		e.recordRateLimits(a, resp.Header)
+		return consume(reader, resp)
+	})
+}
+
 // chatStreamOnce streams one structured Responses API request, parsing text
 // deltas and completed function_call items. started reports whether any output
 // was already delivered (which makes retrying unsafe).
@@ -646,37 +638,9 @@ func (e *CodexEngine) chatStreamOnce(ctx context.Context, a *auth.Auth, data []b
 	var toolCalls []backend.ToolCall
 	var usage backend.Usage
 	started := false
-	for attempt := 0; ; attempt++ {
-		token, err := e.token(ctx, a)
-		if err != nil {
-			return nil, started, err
-		}
-		req, err := http.NewRequestWithContext(ctx, "POST", e.apiBase()+"/responses", bytes.NewReader(data))
-		if err != nil {
-			return nil, started, err
-		}
-		e.setHeaders(req, token, a, true, sessionID)
-		resp, err := e.HTTP.Do(req)
-		if err != nil {
-			return nil, started, err
-		}
-		e.recordRateLimits(a, resp.Header)
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			resp.Body.Close()
-			e.mu.Lock()
-			a.Expiry = time.Time{}
-			e.mu.Unlock()
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			defer resp.Body.Close()
-			return nil, started, backend.APIHTTPError(resp)
-		}
-
+	err := e.postSSE(ctx, a, data, sessionID, &started, func(reader *bufio.Reader, resp *http.Response) error {
 		full.Reset()
 		toolCalls = nil
-		reader := backend.AcquireSSEReader(resp.Body)
-		defer backend.ReleaseSSEReader(reader)
 		for {
 			line, readErr := reader.ReadBytes('\n')
 			if payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok {
@@ -725,8 +689,7 @@ func (e *CodexEngine) chatStreamOnce(ctx context.Context, a *auth.Auth, data []b
 						} else if ev.Response != nil && ev.Response.Error != nil {
 							msg = ev.Response.Error.Message
 						}
-						resp.Body.Close()
-						return nil, started, fmt.Errorf("codex: %s", msg)
+						return fmt.Errorf("codex: %s", msg)
 					}
 				}
 			}
@@ -734,16 +697,19 @@ func (e *CodexEngine) chatStreamOnce(ctx context.Context, a *auth.Auth, data []b
 				break
 			}
 		}
-		resp.Body.Close()
-		if ctx.Err() != nil {
-			return nil, started, ctx.Err()
-		}
-		finish := "stop"
-		if len(toolCalls) > 0 {
-			finish = "tool_calls"
-		}
-		return &backend.ChatResult{Content: full.String(), ToolCalls: toolCalls, Usage: usage, FinishReason: finish}, started, nil
+		return nil
+	})
+	if err != nil {
+		return nil, started, err
 	}
+	if ctx.Err() != nil {
+		return nil, started, ctx.Err()
+	}
+	finish := "stop"
+	if len(toolCalls) > 0 {
+		finish = "tool_calls"
+	}
+	return &backend.ChatResult{Content: full.String(), ToolCalls: toolCalls, Usage: usage, FinishReason: finish}, started, nil
 }
 
 type codexEvent struct {
@@ -800,10 +766,10 @@ func (e *CodexEngine) generate(ctx context.Context, model, prompt string, onDelt
 	}
 
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		a := e.pick()
+	for i, n := 0, e.Count(); i < n; i++ {
+		a := e.Pick()
 		result, started, err := e.streamOnce(ctx, a, data, sessionID, onDelta)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		if err == nil {
 			return result, nil
 		}
@@ -819,36 +785,8 @@ func (e *CodexEngine) generate(ctx context.Context, model, prompt string, onDelt
 func (e *CodexEngine) streamOnce(ctx context.Context, a *auth.Auth, data []byte, sessionID string, onDelta func(string)) (result *backend.Result, started bool, err error) {
 	var full strings.Builder
 	var usage backend.Usage
-	for attempt := 0; ; attempt++ {
-		token, err := e.token(ctx, a)
-		if err != nil {
-			return nil, started, err
-		}
-		req, err := http.NewRequestWithContext(ctx, "POST", e.apiBase()+"/responses", bytes.NewReader(data))
-		if err != nil {
-			return nil, started, err
-		}
-		e.setHeaders(req, token, a, true, sessionID)
-		resp, err := e.HTTP.Do(req)
-		if err != nil {
-			return nil, started, err
-		}
-		e.recordRateLimits(a, resp.Header)
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			resp.Body.Close()
-			e.mu.Lock()
-			a.Expiry = time.Time{}
-			e.mu.Unlock()
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			defer resp.Body.Close()
-			return nil, started, backend.APIHTTPError(resp)
-		}
-
+	err = e.postSSE(ctx, a, data, sessionID, &started, func(reader *bufio.Reader, resp *http.Response) error {
 		full.Reset()
-		reader := backend.AcquireSSEReader(resp.Body)
-		defer backend.ReleaseSSEReader(reader)
 		for {
 			line, readErr := reader.ReadBytes('\n')
 			if payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok {
@@ -881,8 +819,7 @@ func (e *CodexEngine) streamOnce(ctx context.Context, a *auth.Auth, data []byte,
 						} else if ev.Response != nil && ev.Response.Error != nil {
 							msg = ev.Response.Error.Message
 						}
-						resp.Body.Close()
-						return nil, started, fmt.Errorf("codex: %s", msg)
+						return fmt.Errorf("codex: %s", msg)
 					}
 				}
 			}
@@ -890,10 +827,13 @@ func (e *CodexEngine) streamOnce(ctx context.Context, a *auth.Auth, data []byte,
 				break
 			}
 		}
-		resp.Body.Close()
-		if ctx.Err() != nil {
-			return nil, started, ctx.Err()
-		}
-		return &backend.Result{Status: "SUCCESS", Response: full.String(), Usage: usage}, started, nil
+		return nil
+	})
+	if err != nil {
+		return nil, started, err
 	}
+	if ctx.Err() != nil {
+		return nil, started, ctx.Err()
+	}
+	return &backend.Result{Status: "SUCCESS", Response: full.String(), Usage: usage}, started, nil
 }

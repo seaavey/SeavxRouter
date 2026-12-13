@@ -244,25 +244,12 @@ func openAIToolCalls(calls []backend.ToolCall) []map[string]any {
 
 func (s *Server) HandleChat(w http.ResponseWriter, r *http.Request) {
 	var req chatRequest
-	if err := decodeBody(w, r, &req); err != nil {
-		writeError(w, err)
-		return
-	}
-	if len(req.Messages) == 0 {
-		writeError(w, &apiError{http.StatusBadRequest, "messages must not be empty", "invalid_request_error", "missing_messages"})
-		return
-	}
-	model, ok := s.resolveModel(w, r, req.Model)
+	model, cr, ok := s.prepareChat(w, r, &req, func() string { return req.Model }, func() bool { return req.Stream }, "chat", func(model string) (*backend.ChatRequest, error) {
+		return buildChatRequest(req, model)
+	})
 	if !ok {
 		return
 	}
-	s.setRequestMeta(r, model, req.Stream)
-	cr, err := buildChatRequest(req, model)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	s.applyCompression(r, cr, "chat")
 	created := time.Now().Unix()
 	id := backend.NewID("chatcmpl-")
 
@@ -549,28 +536,23 @@ func responsesUsage(u backend.Usage) map[string]any {
 
 func (s *Server) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	var req responsesRequest
-	if err := decodeBody(w, r, &req); err != nil {
-		writeError(w, err)
-		return
-	}
-	msgs, err := parseResponsesInput(req.Input)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	model, ok := s.resolveModel(w, r, req.Model)
+	model, cr, ok := s.prepareChat(w, r, &req, func() string { return req.Model }, func() bool { return req.Stream }, "responses", func(model string) (*backend.ChatRequest, error) {
+		msgs, err := parseResponsesInput(req.Input)
+		if err != nil {
+			return nil, err
+		}
+		if req.Instructions != "" {
+			msgs = append([]backend.ChatMessage{{Role: "system", Content: req.Instructions}}, msgs...)
+		}
+		cr := &backend.ChatRequest{Model: model, Messages: msgs, Stream: req.Stream, ServiceTier: req.ServiceTier}
+		if req.Reasoning != nil {
+			cr.ReasoningEffort = req.Reasoning.Effort
+		}
+		return cr, nil
+	})
 	if !ok {
 		return
 	}
-	s.setRequestMeta(r, model, req.Stream)
-	if req.Instructions != "" {
-		msgs = append([]backend.ChatMessage{{Role: "system", Content: req.Instructions}}, msgs...)
-	}
-	cr := &backend.ChatRequest{Model: model, Messages: msgs, Stream: req.Stream, ServiceTier: req.ServiceTier}
-	if req.Reasoning != nil {
-		cr.ReasoningEffort = req.Reasoning.Effort
-	}
-	s.applyCompression(r, cr, "responses")
 	id := backend.NewID("resp_")
 
 	if !req.Stream {

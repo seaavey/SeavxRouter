@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"seavxrouter/internal/auth"
@@ -41,17 +40,14 @@ type Engine struct {
 	Store        auth.AuthStore
 	HTTP         *http.Client
 
-	mu      sync.Mutex
-	auths   []*auth.Auth
-	cache   auth.AccountCache
-	next    int
+	auth.AccountRotation
+
 	catalog *backend.Catalog[[]backend.Model]
 
-	// quotaMu guards quotaErr, the per-account set of quota rejections
-	// observed on the chat path, reported through Quota so the panel shows
-	// an exhausted key as limited instead of ready.
-	quotaMu  sync.Mutex
-	quotaErr map[*auth.Auth]time.Time
+	// QuotaTracker keeps the per-account quota rejections observed on the
+	// chat path; Quota reports them so the panel shows an exhausted key as
+	// limited instead of ready.
+	backend.QuotaTracker
 }
 
 var _ backend.BackendAPI = (*Engine)(nil)
@@ -110,57 +106,10 @@ func NewEngine(name, baseURL string, store auth.AuthStore, auths []*auth.Auth) (
 		BaseURL: strings.TrimRight(baseURL, "/"),
 		Store:   store,
 		HTTP:    backend.NewHTTPClient(),
-		auths:   auths,
-		cache:   auth.NewAccountCache(store, name),
 	}
+	e.Init(store, name, auths)
 	e.catalog = backend.NewCatalog(name, 5*time.Minute, e.fetchModels)
 	return e, nil
-}
-
-func (e *Engine) count() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return len(e.auths)
-}
-
-func (e *Engine) pick() *auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	a := e.auths[e.next%len(e.auths)]
-	e.next++
-	return a
-}
-
-func (e *Engine) snapshot() []*auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return append([]*auth.Auth(nil), e.auths...)
-}
-
-// trackQuota records a quota rejection for one account and clears it on the
-// next success, so /v1/quota reports a key that just ran out as limited
-// instead of ready. Auth failures are not quota: the account is broken, not
-// exhausted, and the panel already shows it through its identity.
-func (e *Engine) trackQuota(a *auth.Auth, err error) {
-	if a == nil {
-		return
-	}
-	e.quotaMu.Lock()
-	defer e.quotaMu.Unlock()
-	if err == nil {
-		delete(e.quotaErr, a)
-		return
-	}
-	if !backend.IsQuotaError(err) {
-		return
-	}
-	if e.quotaErr == nil {
-		e.quotaErr = map[*auth.Auth]time.Time{}
-	}
-	e.quotaErr[a] = time.Now()
 }
 
 type modelEntry struct {
@@ -181,8 +130,8 @@ func (e *Engine) Models(ctx context.Context) ([]backend.Model, error) {
 
 func (e *Engine) fetchModels(ctx context.Context) ([]backend.Model, error) {
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		models, err := e.fetchModelsWith(ctx, e.pick())
+	for i, n := 0, e.Count(); i < n; i++ {
+		models, err := e.fetchModelsWith(ctx, e.Pick())
 		if err == nil {
 			return models, nil
 		}
@@ -259,7 +208,7 @@ func (e *Engine) authorize(req *http.Request, a *auth.Auth) {
 
 // Check verifies each account against upstream.
 func (e *Engine) Check(ctx context.Context) []backend.AccountCheck {
-	auths := e.snapshot()
+	auths := e.Snapshot()
 	out := make([]backend.AccountCheck, 0, len(auths))
 	for _, a := range auths {
 		start := time.Now()
@@ -281,18 +230,7 @@ func (e *Engine) Check(ctx context.Context) []backend.AccountCheck {
 // chat path, ready otherwise. Without it the panel shows no accounts at all
 // for API-key providers, even though their keys are stored and routing.
 func (e *Engine) Quota() auth.ProviderQuota {
-	auths := e.snapshot()
-	e.quotaMu.Lock()
-	limited := make(map[*auth.Auth]time.Time, len(e.quotaErr))
-	for a, t := range e.quotaErr {
-		limited[a] = t
-	}
-	e.quotaMu.Unlock()
-	q := auth.ProviderQuota{Provider: e.Name, DefaultModel: e.DefaultModel, Accounts: make([]auth.AccountQuota, 0, len(auths))}
-	for _, a := range auths {
-		q.Accounts = append(q.Accounts, auth.AccountStatus(e.Name, a, limited))
-	}
-	return q
+	return e.ProviderQuota(e.Name, e.DefaultModel, e.Snapshot(), nil)
 }
 
 func (e *Engine) HasModel(ctx context.Context, id string) bool {
@@ -317,20 +255,7 @@ func (e *Engine) Complete(ctx context.Context, model, prompt string) (*backend.R
 }
 
 func (e *Engine) Stream(ctx context.Context, model, prompt string, onDelta func(string)) (*backend.Result, error) {
-	var full strings.Builder
-	res, err := e.Chat(ctx, &backend.ChatRequest{Model: model, Messages: []backend.ChatMessage{{Role: "user", Content: prompt}}, Stream: true}, func(d backend.ChatDelta) {
-		if d.Content == "" {
-			return
-		}
-		full.WriteString(d.Content)
-		if onDelta != nil {
-			onDelta(d.Content)
-		}
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &backend.Result{Response: full.String(), Usage: res.Usage, Status: "SUCCESS"}, nil
+	return backend.StreamViaChat(ctx, e, model, prompt, onDelta)
 }
 
 // Chat always asks upstream for an SSE stream and folds it into one ChatResult,
@@ -369,10 +294,10 @@ func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta fun
 		return nil, err
 	}
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		a := e.pick()
+	for i, n := 0, e.Count(); i < n; i++ {
+		a := e.Pick()
 		result, started, err := e.chatOnce(ctx, a, data, onDelta)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		if err == nil {
 			result.Account = a.Label()
 			return result, nil
@@ -391,76 +316,11 @@ func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta fun
 
 // wireMessages converts unified messages to the OpenAI wire format.
 func wireMessages(msgs []backend.ChatMessage) []map[string]any {
-	out := make([]map[string]any, 0, len(msgs))
-	for _, m := range msgs {
-		switch m.Role {
-		case "system", "developer":
-			out = append(out, map[string]any{"role": m.Role, "content": m.Content})
-		case "assistant":
-			msg := map[string]any{"role": "assistant", "content": m.Content}
-			if len(m.ToolCalls) > 0 {
-				tcs := make([]map[string]any, 0, len(m.ToolCalls))
-				for i, tc := range m.ToolCalls {
-					id := tc.ID
-					if id == "" {
-						id = fmt.Sprintf("tool_%d_%s", i, backend.NewID(""))
-					}
-					args := tc.Arguments
-					if strings.TrimSpace(args) == "" {
-						args = "{}"
-					}
-					tcs = append(tcs, map[string]any{
-						"id": id, "type": "function",
-						"function": map[string]any{"name": tc.Name, "arguments": args},
-					})
-				}
-				msg["tool_calls"] = tcs
-			}
-			out = append(out, msg)
-		case "tool":
-			id := m.ToolCallID
-			if id == "" {
-				id = backend.NewID("tool_")
-			}
-			msg := map[string]any{"role": "tool", "tool_call_id": id, "content": m.Content}
-			if m.Name != "" {
-				msg["name"] = m.Name
-			}
-			out = append(out, msg)
-		default:
-			if len(m.Images) == 0 {
-				out = append(out, map[string]any{"role": "user", "content": m.Content})
-				continue
-			}
-			parts := make([]map[string]any, 0, 1+len(m.Images))
-			if m.Content != "" {
-				parts = append(parts, map[string]any{"type": "text", "text": m.Content})
-			}
-			for _, img := range m.Images {
-				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": img.DataURL()}})
-			}
-			out = append(out, map[string]any{"role": "user", "content": parts})
-		}
-	}
-	return out
+	return backend.OpenAIMessages(msgs, "")
 }
 
 func wireTools(tools []backend.ToolDefinition) []map[string]any {
-	if len(tools) == 0 {
-		return nil
-	}
-	out := make([]map[string]any, 0, len(tools))
-	for _, t := range tools {
-		fn := map[string]any{"name": t.Name}
-		if t.Description != "" {
-			fn["description"] = t.Description
-		}
-		if t.Parameters != nil {
-			fn["parameters"] = t.Parameters
-		}
-		out = append(out, map[string]any{"type": "function", "function": fn})
-	}
-	return out
+	return backend.OpenAITools(tools)
 }
 
 type wireUsage struct {

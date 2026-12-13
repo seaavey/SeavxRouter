@@ -330,17 +330,17 @@ func TestQuotaReportsStoredAccounts(t *testing.T) {
 
 	// A quota rejection on the chat path flips the key to limited until it
 	// succeeds again.
-	e.trackQuota(acct, &backend.HTTPError{Status: http.StatusTooManyRequests, Message: "rate limited"})
+	e.Track(acct, &backend.HTTPError{Status: http.StatusTooManyRequests, Message: "rate limited"})
 	if got := e.Quota().Accounts[0]; got.Status != "limited" || got.LimitedSince == nil {
 		t.Fatalf("after quota error account = %+v, want limited", got)
 	}
-	e.trackQuota(acct, nil)
+	e.Track(acct, nil)
 	if got := e.Quota().Accounts[0]; got.Status != "ready" || got.LimitedSince != nil {
 		t.Fatalf("after success account = %+v, want ready", got)
 	}
 
 	// A plain upstream error is not quota and must not mark the key limited.
-	e.trackQuota(acct, &backend.HTTPError{Status: http.StatusInternalServerError, Message: "boom"})
+	e.Track(acct, &backend.HTTPError{Status: http.StatusInternalServerError, Message: "boom"})
 	if got := e.Quota().Accounts[0]; got.Status != "ready" {
 		t.Fatalf("after server error account = %+v, want ready", got)
 	}

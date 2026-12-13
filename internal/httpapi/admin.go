@@ -306,6 +306,17 @@ func (s *Server) handleAdminCombos(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// saveCombos persists the combo table and forces a reload. The mtime check
+// alone can miss a save that lands in the same mtime tick as the previous
+// write, so the reload is explicit. Callers hold adminMu.
+func (s *Server) saveCombos(entries map[string][]string) *apiError {
+	if err := multi.SaveCombosFile(s.combos.Path(), entries); err != nil {
+		return &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save combos: %v", err), "server_error", "combos_save_failed"}
+	}
+	s.combos.Reload()
+	return nil
+}
+
 // loadCombos reads the combo table from disk. It returns a non-zero status
 // when combos are not configured or the file cannot be read.
 func (s *Server) loadCombos() (map[string][]string, int, string) {
@@ -351,13 +362,10 @@ func (s *Server) handleAdminCreateCombo(w http.ResponseWriter, r *http.Request) 
 	}
 	_, existed := entries[name]
 	entries[name] = members
-	if err := multi.SaveCombosFile(s.combos.Path(), entries); err != nil {
-		writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save combos: %v", err), "server_error", "combos_save_failed"})
+	if apiErr := s.saveCombos(entries); apiErr != nil {
+		writeError(w, apiErr)
 		return
 	}
-	// Force the reload: the mtime check alone can miss a save that lands
-	// in the same mtime tick as the previous write.
-	s.combos.Reload()
 	s.audit("combo.create", name, strings.Join(members, ","))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -464,13 +472,10 @@ func (s *Server) handleAdminUpdateCombo(w http.ResponseWriter, r *http.Request) 
 	}
 	delete(entries, oldName)
 	entries[name] = members
-	if err := multi.SaveCombosFile(s.combos.Path(), entries); err != nil {
-		writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save combos: %v", err), "server_error", "combos_save_failed"})
+	if apiErr := s.saveCombos(entries); apiErr != nil {
+		writeError(w, apiErr)
 		return
 	}
-	// Force the reload: the mtime check alone can miss a save that lands
-	// in the same mtime tick as the previous write.
-	s.combos.Reload()
 	s.audit("combo.update", name, strings.Join(members, ","))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -502,13 +507,10 @@ func (s *Server) handleAdminDeleteCombo(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	delete(entries, name)
-	if err := multi.SaveCombosFile(s.combos.Path(), entries); err != nil {
-		writeError(w, &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save combos: %v", err), "server_error", "combos_save_failed"})
+	if apiErr := s.saveCombos(entries); apiErr != nil {
+		writeError(w, apiErr)
 		return
 	}
-	// Force the reload: the mtime check alone can miss a save that lands
-	// in the same mtime tick as the previous write.
-	s.combos.Reload()
 	s.audit("combo.delete", name, "")
 	w.WriteHeader(http.StatusNoContent)
 }

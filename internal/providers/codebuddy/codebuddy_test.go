@@ -114,8 +114,8 @@ func TestCodeBuddyChat(t *testing.T) {
 	e := &CodeBuddyEngine{
 		HTTP:    &http.Client{},
 		BaseURL: srv.URL,
-		auths:   []*auth.Auth{{Provider: "codebuddy", AccessToken: "tok-1", AccountID: "user-1"}},
 	}
+	e.Replace([]*auth.Auth{{Provider: "codebuddy", AccessToken: "tok-1", AccountID: "user-1"}})
 	var deltas []backend.ChatDelta
 	req := &backend.ChatRequest{
 		Model:           "glm5.1",
@@ -192,11 +192,11 @@ func TestCodeBuddyChatRotatesAccounts(t *testing.T) {
 	e := &CodeBuddyEngine{
 		HTTP:    &http.Client{},
 		BaseURL: srv.URL,
-		auths: []*auth.Auth{
-			{Provider: "codebuddy", AccessToken: "exhausted"},
-			{Provider: "codebuddy", AccessToken: "healthy"},
-		},
 	}
+	e.Replace([]*auth.Auth{
+		{Provider: "codebuddy", AccessToken: "exhausted"},
+		{Provider: "codebuddy", AccessToken: "healthy"},
+	})
 	res, err := e.Chat(context.Background(), &backend.ChatRequest{Messages: []backend.ChatMessage{{Role: "user", Content: "hi"}}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ func TestCodeBuddyLogin(t *testing.T) {
 	if !out[0].Expiry.After(time.Now()) {
 		t.Fatalf("expiry = %v", out[0].Expiry)
 	}
-	if got := e.count(); got != 1 {
+	if got := e.Count(); got != 1 {
 		t.Fatalf("engine accounts = %d", got)
 	}
 }
@@ -283,7 +283,8 @@ func TestCodeBuddyModelDiscovery(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL, auths: []*auth.Auth{{Provider: "codebuddy", AccessToken: "tok"}}}
+	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL}
+	e.Replace([]*auth.Auth{{Provider: "codebuddy", AccessToken: "tok"}})
 	e.catalog = backend.NewCatalog("codebuddy", time.Hour, e.fetchModels)
 	models, err := e.Models(context.Background())
 	if err != nil {
@@ -313,7 +314,8 @@ func TestCodeBuddyModelDiscoveryFallback(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL, auths: []*auth.Auth{{Provider: "codebuddy", AccessToken: "tok"}}}
+	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL}
+	e.Replace([]*auth.Auth{{Provider: "codebuddy", AccessToken: "tok"}})
 	e.catalog = backend.NewCatalog("codebuddy", time.Hour, e.fetchModels)
 	models, err := e.Models(context.Background())
 	if err != nil {
@@ -344,7 +346,8 @@ func TestCodeBuddyParallelToolCalls(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL, auths: []*auth.Auth{{Provider: "codebuddy", AccessToken: "t"}}}
+	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL}
+	e.Replace([]*auth.Auth{{Provider: "codebuddy", AccessToken: "t"}})
 	res, err := e.Chat(context.Background(), &backend.ChatRequest{Messages: []backend.ChatMessage{{Role: "user", Content: "go"}}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -372,16 +375,17 @@ func fakeJWT(t *testing.T, claims map[string]any) string {
 
 func TestCodeBuddyQuotaTracking(t *testing.T) {
 	a := &auth.Auth{Provider: "codebuddy", AccessToken: "tok", Email: "cb@example.com"}
-	e := &CodeBuddyEngine{auths: []*auth.Auth{a}, DefaultModel: "auto-chat"}
+	e := &CodeBuddyEngine{DefaultModel: "auto-chat"}
+	e.Replace([]*auth.Auth{a})
 	q := e.Quota()
 	if q.Provider != "codebuddy" || q.DefaultModel != "auto-chat" || len(q.Accounts) != 1 || q.Accounts[0].Status != "ready" {
 		t.Fatalf("initial quota = %+v", q)
 	}
-	e.trackQuota(a, errors.New("429 rate limit exceeded"))
+	e.Track(a, errors.New("429 rate limit exceeded"))
 	if q := e.Quota(); q.Accounts[0].Status != "limited" || q.Accounts[0].LimitedSince == nil {
 		t.Fatalf("limited quota = %+v", q)
 	}
-	e.trackQuota(a, nil)
+	e.Track(a, nil)
 	if q := e.Quota(); q.Accounts[0].Status != "ready" {
 		t.Fatalf("recovered quota = %+v", q)
 	}
@@ -398,7 +402,8 @@ func TestCodeBuddyCheck(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL, auths: []*auth.Auth{{Provider: "codebuddy", AccessToken: "tok"}}}
+	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL}
+	e.Replace([]*auth.Auth{{Provider: "codebuddy", AccessToken: "tok"}})
 	checks := e.Check(context.Background())
 	if len(checks) != 1 || checks[0].Err != nil {
 		t.Fatalf("checks = %+v", checks)
@@ -416,7 +421,8 @@ func TestCodeBuddyCheckReportsUpstreamFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL, auths: []*auth.Auth{{Provider: "codebuddy", AccessToken: "bad"}}}
+	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL}
+	e.Replace([]*auth.Auth{{Provider: "codebuddy", AccessToken: "bad"}})
 	checks := e.Check(context.Background())
 	if len(checks) != 1 || checks[0].Err == nil {
 		t.Fatalf("Check must report upstream failures instead of falling back to the built-in catalog: %+v", checks)
@@ -435,10 +441,11 @@ func TestCodeBuddyCheckIsolatesDeadAccount(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL, auths: []*auth.Auth{
+	e := &CodeBuddyEngine{HTTP: &http.Client{}, BaseURL: srv.URL}
+	e.Replace([]*auth.Auth{
 		{Provider: "codebuddy", AccessToken: "good", Email: "ok@example.com"},
 		{Provider: "codebuddy", AccessToken: "bad", Email: "dead@example.com"},
-	}}
+	})
 	checks := e.Check(context.Background())
 	if len(checks) != 2 {
 		t.Fatalf("checks = %+v", checks)
@@ -511,7 +518,7 @@ func TestCodeBuddyHotReloadsAccounts(t *testing.T) {
 		&auth.Auth{Provider: "codebuddy", Email: "old@example.com", AccessToken: "tok-old"},
 		&auth.Auth{Provider: "codebuddy", Email: "new@example.com", AccessToken: "tok-new"},
 	)
-	if n := e.count(); n != 2 {
+	if n := e.Count(); n != 2 {
 		t.Fatalf("account count after reload = %d, want 2", n)
 	}
 	res, err := e.Chat(context.Background(), req, nil)

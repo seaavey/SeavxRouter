@@ -305,8 +305,8 @@ func TestEngineCheck(t *testing.T) {
 	e := &Engine{
 		BaseURL: srv.URL,
 		HTTP:    srv.Client(),
-		auths:   []*auth.Auth{{Provider: "antigravity", AccessToken: "tok", Expiry: time.Now().Add(time.Hour)}},
 	}
+	e.Replace([]*auth.Auth{{Provider: "antigravity", AccessToken: "tok", Expiry: time.Now().Add(time.Hour)}})
 	checks := e.Check(context.Background())
 	if len(checks) != 1 {
 		t.Fatalf("checks = %+v", checks)

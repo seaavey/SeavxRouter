@@ -484,28 +484,15 @@ type LogStatsFilter struct {
 }
 
 func logStatsWhere(f LogStatsFilter) (string, []any) {
-	conds := []string{}
-	args := []any{}
-	if f.Start != nil {
-		conds = append(conds, "ts >= ?")
-		args = append(args, f.Start.UTC().Format(usageTimestampLayout))
-	}
-	if f.End != nil {
-		conds = append(conds, "ts <= ?")
-		args = append(args, f.End.UTC().Format(usageTimestampLayout))
-	}
+	var w whereBuilder
+	w.addTimeRange(f.Start, f.End)
 	if f.Provider != "" {
-		conds = append(conds, "provider = ?")
-		args = append(args, f.Provider)
+		w.Add("provider = ?", f.Provider)
 	}
 	if f.Model != "" {
-		conds = append(conds, "model = ?")
-		args = append(args, f.Model)
+		w.Add("model = ?", f.Model)
 	}
-	if len(conds) == 0 {
-		return "", args
-	}
-	return " WHERE " + strings.Join(conds, " AND "), args
+	return w.Where()
 }
 
 // QueryLogStats returns aggregate counts, success rate, average duration, and
@@ -574,47 +561,31 @@ func escapeLikePattern(s string) string {
 }
 
 func logHistoryWhere(f LogHistoryFilter) (string, []any) {
-	conds := []string{}
-	args := []any{}
-	if f.Start != nil {
-		conds = append(conds, "ts >= ?")
-		args = append(args, f.Start.UTC().Format(usageTimestampLayout))
-	}
-	if f.End != nil {
-		conds = append(conds, "ts <= ?")
-		args = append(args, f.End.UTC().Format(usageTimestampLayout))
-	}
+	var w whereBuilder
+	w.addTimeRange(f.Start, f.End)
 	if f.Provider != "" {
-		conds = append(conds, "provider = ?")
-		args = append(args, f.Provider)
+		w.Add("provider = ?", f.Provider)
 	}
 	if f.Model != "" {
-		conds = append(conds, "model = ?")
-		args = append(args, f.Model)
+		w.Add("model = ?", f.Model)
 	}
 	if f.User != "" {
-		conds = append(conds, "user = ?")
-		args = append(args, f.User)
+		w.Add("user = ?", f.User)
 	}
 	switch f.Status {
 	case "2xx":
-		conds = append(conds, "status BETWEEN 200 AND 299")
+		w.Add("status BETWEEN 200 AND 299")
 	case "4xx":
-		conds = append(conds, "status BETWEEN 400 AND 499")
+		w.Add("status BETWEEN 400 AND 499")
 	case "5xx":
-		conds = append(conds, "status >= 500")
+		w.Add("status >= 500")
 	}
 	if f.Query != "" {
 		pattern := escapeLikePattern(f.Query)
-		conds = append(conds, "(id LIKE ? ESCAPE '\\' OR provider LIKE ? ESCAPE '\\' OR model LIKE ? ESCAPE '\\' OR account LIKE ? ESCAPE '\\' OR user LIKE ? ESCAPE '\\' OR endpoint LIKE ? ESCAPE '\\')")
-		for range 6 {
-			args = append(args, pattern)
-		}
+		w.Add("(id LIKE ? ESCAPE '\\' OR provider LIKE ? ESCAPE '\\' OR model LIKE ? ESCAPE '\\' OR account LIKE ? ESCAPE '\\' OR user LIKE ? ESCAPE '\\' OR endpoint LIKE ? ESCAPE '\\')",
+			pattern, pattern, pattern, pattern, pattern, pattern)
 	}
-	if len(conds) == 0 {
-		return "", args
-	}
-	return " WHERE " + strings.Join(conds, " AND "), args
+	return w.Where()
 }
 
 // logHistoryOrder validates a "column:dir" sort spec and renders the ORDER BY

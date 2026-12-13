@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"seavxrouter/internal/auth"
@@ -29,14 +28,11 @@ type Engine struct {
 	Stdin io.Reader
 	Out   io.Writer
 
-	mu      sync.Mutex
-	auths   []*auth.Auth
-	cache   auth.AccountCache
-	next    int
+	auth.AccountRotation
+
 	catalog *backend.Catalog[[]backend.Model]
 
-	quotaMu  sync.Mutex
-	quotaErr map[*auth.Auth]time.Time
+	backend.QuotaTracker
 }
 
 var _ backend.BackendAPI = (*Engine)(nil)
@@ -59,7 +55,8 @@ func NewEngine(store auth.AuthStore, auths []*auth.Auth) (*Engine, error) {
 	if len(auths) == 0 {
 		return nil, fmt.Errorf("no verboo accounts")
 	}
-	e := &Engine{Store: store, HTTP: backend.NewHTTPClient(), auths: auths, cache: auth.NewAccountCache(store, "verboo")}
+	e := &Engine{Store: store, HTTP: backend.NewHTTPClient()}
+	e.Init(store, "verboo", auths)
 	e.catalog = backend.NewCatalog("verboo", modelsTTL, e.fetchModels)
 	return e, nil
 }
@@ -79,45 +76,6 @@ func (e *Engine) Default() string {
 		}
 	}
 	return ""
-}
-
-func (e *Engine) count() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return len(e.auths)
-}
-
-func (e *Engine) pick() *auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	a := e.auths[e.next%len(e.auths)]
-	e.next++
-	return a
-}
-
-func (e *Engine) snapshotAuths() []*auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return append([]*auth.Auth(nil), e.auths...)
-}
-
-func (e *Engine) trackQuota(a *auth.Auth, err error) {
-	e.quotaMu.Lock()
-	defer e.quotaMu.Unlock()
-	if err == nil {
-		delete(e.quotaErr, a)
-		return
-	}
-	if !backend.IsQuotaError(err) {
-		return
-	}
-	if e.quotaErr == nil {
-		e.quotaErr = map[*auth.Auth]time.Time{}
-	}
-	e.quotaErr[a] = time.Now()
 }
 
 type modelList struct {
@@ -141,8 +99,8 @@ func (e *Engine) Models(ctx context.Context) ([]backend.Model, error) {
 
 func (e *Engine) fetchModels(ctx context.Context) ([]backend.Model, error) {
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		models, err := e.fetchModelsWith(ctx, e.pick())
+	for i, n := 0, e.Count(); i < n; i++ {
+		models, err := e.fetchModelsWith(ctx, e.Pick())
 		if err == nil {
 			return models, nil
 		}
@@ -192,7 +150,7 @@ func (e *Engine) fetchModelsWith(ctx context.Context, a *auth.Auth) ([]backend.M
 
 // Check verifies each account against upstream.
 func (e *Engine) Check(ctx context.Context) []backend.AccountCheck {
-	auths := e.snapshotAuths()
+	auths := e.Snapshot()
 	out := make([]backend.AccountCheck, 0, len(auths))
 	for _, a := range auths {
 		start := time.Now()
@@ -230,20 +188,7 @@ func (e *Engine) Complete(ctx context.Context, model, prompt string) (*backend.R
 }
 
 func (e *Engine) Stream(ctx context.Context, model, prompt string, onDelta func(string)) (*backend.Result, error) {
-	var full strings.Builder
-	res, err := e.Chat(ctx, &backend.ChatRequest{Model: model, Messages: []backend.ChatMessage{{Role: "user", Content: prompt}}, Stream: true}, func(d backend.ChatDelta) {
-		if d.Content == "" {
-			return
-		}
-		full.WriteString(d.Content)
-		if onDelta != nil {
-			onDelta(d.Content)
-		}
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &backend.Result{Response: full.String(), Usage: res.Usage, Status: "SUCCESS"}, nil
+	return backend.StreamViaChat(ctx, e, model, prompt, onDelta)
 }
 
 func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
@@ -280,10 +225,10 @@ func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta fun
 		return nil, err
 	}
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		a := e.pick()
+	for i, n := 0, e.Count(); i < n; i++ {
+		a := e.Pick()
 		result, started, err := e.chatStreamOnce(ctx, a, data, onDelta)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		if err == nil {
 			result.Account = a.Label()
 			return result, nil
@@ -304,76 +249,11 @@ func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta fun
 // Verboo router accepts. Reasoning content from prior turns is dropped; only
 // the visible assistant text and tool calls are replayed.
 func verbooMessages(msgs []backend.ChatMessage) []map[string]any {
-	out := make([]map[string]any, 0, len(msgs))
-	for _, m := range msgs {
-		switch m.Role {
-		case "system", "developer":
-			out = append(out, map[string]any{"role": m.Role, "content": m.Content})
-		case "assistant":
-			msg := map[string]any{"role": "assistant", "content": m.Content}
-			if len(m.ToolCalls) > 0 {
-				tcs := make([]map[string]any, 0, len(m.ToolCalls))
-				for i, tc := range m.ToolCalls {
-					id := tc.ID
-					if id == "" {
-						id = fmt.Sprintf("tool_%d_%s", i, backend.NewID(""))
-					}
-					args := tc.Arguments
-					if strings.TrimSpace(args) == "" {
-						args = "{}"
-					}
-					tcs = append(tcs, map[string]any{
-						"id": id, "type": "function",
-						"function": map[string]any{"name": tc.Name, "arguments": args},
-					})
-				}
-				msg["tool_calls"] = tcs
-			}
-			out = append(out, msg)
-		case "tool":
-			id := m.ToolCallID
-			if id == "" {
-				id = backend.NewID("tool_")
-			}
-			msg := map[string]any{"role": "tool", "tool_call_id": id, "content": m.Content}
-			if m.Name != "" {
-				msg["name"] = m.Name
-			}
-			out = append(out, msg)
-		default:
-			if len(m.Images) == 0 {
-				out = append(out, map[string]any{"role": "user", "content": m.Content})
-				continue
-			}
-			parts := make([]map[string]any, 0, 1+len(m.Images))
-			if m.Content != "" {
-				parts = append(parts, map[string]any{"type": "text", "text": m.Content})
-			}
-			for _, img := range m.Images {
-				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": img.DataURL()}})
-			}
-			out = append(out, map[string]any{"role": "user", "content": parts})
-		}
-	}
-	return out
+	return backend.OpenAIMessages(msgs, "")
 }
 
 func verbooTools(tools []backend.ToolDefinition) []map[string]any {
-	if len(tools) == 0 {
-		return nil
-	}
-	out := make([]map[string]any, 0, len(tools))
-	for _, t := range tools {
-		fn := map[string]any{"name": t.Name}
-		if t.Description != "" {
-			fn["description"] = t.Description
-		}
-		if t.Parameters != nil {
-			fn["parameters"] = t.Parameters
-		}
-		out = append(out, map[string]any{"type": "function", "function": fn})
-	}
-	return out
+	return backend.OpenAITools(tools)
 }
 
 type verbooUsage struct {
@@ -619,9 +499,7 @@ func (e *Engine) Login(ctx context.Context) error {
 	if !merged {
 		own = append(own, acct)
 	}
-	e.mu.Lock()
-	e.auths = own
-	e.mu.Unlock()
+	e.Replace(own)
 	if err := e.Store.Save(own); err != nil {
 		return err
 	}

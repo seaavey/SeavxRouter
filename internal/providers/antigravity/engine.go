@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -46,18 +47,17 @@ type Engine struct {
 	HTTP         *http.Client
 	DefaultModel string
 
-	mu      sync.Mutex
-	auths   []*auth.Auth
-	cache   auth.AccountCache
-	next    int
+	auth.AccountRotation
+
 	catalog *backend.Catalog[[]backend.Model]
 
 	sigMu sync.Mutex
 	sigs  map[string]string
 
-	quotaMu   sync.Mutex
-	quotaErr  map[*auth.Auth]time.Time
+	liveMu    sync.Mutex
 	quotaLive map[*auth.Auth]liveQuota
+
+	backend.QuotaTracker
 }
 
 func (e *Engine) Default() string {
@@ -104,32 +104,10 @@ func NewEngine(store auth.AuthStore, baseURL string, auths []*auth.Auth) (*Engin
 	if baseURL == "" {
 		baseURL = DefaultAPIBase
 	}
-	e := &Engine{Store: store, BaseURL: baseURL, HTTP: backend.NewHTTPClient(), auths: auths, cache: auth.NewAccountCache(store, "antigravity")}
+	e := &Engine{Store: store, BaseURL: baseURL, HTTP: backend.NewHTTPClient()}
+	e.Init(store, "antigravity", auths)
 	e.catalog = backend.NewCatalog("antigravity", 5*time.Minute, e.fetchModels)
 	return e, nil
-}
-
-func (e *Engine) count() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return len(e.auths)
-}
-
-func (e *Engine) pick() *auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	a := e.auths[e.next%len(e.auths)]
-	e.next++
-	return a
-}
-
-func (e *Engine) snapshotAuths() []*auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return append([]*auth.Auth(nil), e.auths...)
 }
 
 // Login runs the loopback OAuth flow and adds the account to the store.
@@ -230,9 +208,7 @@ func (e *Engine) Login(ctx context.Context) error {
 	if !merged {
 		own = append(own, acct)
 	}
-	e.mu.Lock()
-	e.auths = own
-	e.mu.Unlock()
+	e.Replace(own)
 	if err := e.Store.Save(own); err != nil {
 		return err
 	}
@@ -325,8 +301,16 @@ func (e *Engine) loadCodeAssist(ctx context.Context, accessToken string) (projec
 
 // token returns a valid access token for the account, refreshing and persisting if needed.
 func (e *Engine) token(ctx context.Context, a *auth.Auth) (string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	var (
+		token string
+		err   error
+	)
+	e.WithLock(func() { token, err = e.tokenLocked(ctx, a) })
+	return token, err
+}
+
+// tokenLocked refreshes one account's token; the rotation lock is held.
+func (e *Engine) tokenLocked(ctx context.Context, a *auth.Auth) (string, error) {
 	if a.Expiry.After(time.Now().Add(3 * time.Minute)) {
 		return a.AccessToken, nil
 	}
@@ -344,34 +328,14 @@ func (e *Engine) token(ctx context.Context, a *auth.Auth) (string, error) {
 	if tok.RefreshToken != "" {
 		a.RefreshToken = tok.RefreshToken
 	}
-	if err := e.Store.Save(e.auths); err != nil {
+	if err := e.Store.Save(e.Current()); err != nil {
 		slog.Warn("could not persist refreshed token", "err", err)
 	}
 	return a.AccessToken, nil
 }
 
 func (e *Engine) invalidate(a *auth.Auth) {
-	e.mu.Lock()
-	a.Expiry = time.Time{}
-	e.mu.Unlock()
-}
-
-// trackQuota records the latest request outcome per account so /v1/quota can
-// report accounts that recently hit a provider quota or rate limit.
-func (e *Engine) trackQuota(a *auth.Auth, err error) {
-	e.quotaMu.Lock()
-	defer e.quotaMu.Unlock()
-	if err == nil {
-		delete(e.quotaErr, a)
-		return
-	}
-	if !backend.IsQuotaError(err) {
-		return
-	}
-	if e.quotaErr == nil {
-		e.quotaErr = map[*auth.Auth]time.Time{}
-	}
-	e.quotaErr[a] = time.Now()
+	e.WithLock(func() { a.Expiry = time.Time{} })
 }
 
 func (e *Engine) apiPost(ctx context.Context, method string, body any, out any) error {
@@ -380,10 +344,10 @@ func (e *Engine) apiPost(ctx context.Context, method string, body any, out any) 
 		return err
 	}
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		a := e.pick()
+	for i, n := 0, e.Count(); i < n; i++ {
+		a := e.Pick()
 		lastErr = e.postWith(ctx, a, method, data, out)
-		e.trackQuota(a, lastErr)
+		e.Track(a, lastErr)
 		if lastErr == nil || !backend.IsQuotaError(lastErr) || ctx.Err() != nil {
 			return lastErr
 		}
@@ -428,12 +392,12 @@ func (e *Engine) Models(ctx context.Context) ([]backend.Model, error) {
 
 // Check verifies each account against upstream, bypassing the Models cache.
 func (e *Engine) Check(ctx context.Context) []backend.AccountCheck {
-	auths := e.snapshotAuths()
+	auths := e.Snapshot()
 	out := make([]backend.AccountCheck, 0, len(auths))
 	for _, a := range auths {
 		start := time.Now()
 		models, err := e.modelsWith(ctx, a)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		out = append(out, backend.AccountCheck{
 			Account:   a.Email,
 			AccountID: a.AccountID,
@@ -572,8 +536,8 @@ func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta fun
 	}
 
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		a := e.pick()
+	for i, n := 0, e.Count(); i < n; i++ {
+		a := e.Pick()
 		payload := map[string]any{
 			"project":     a.ProjectID,
 			"requestId":   fmt.Sprintf("agent/%s/%d/%s/1", backend.UUID(), time.Now().UnixMilli(), backend.UUID()),
@@ -586,7 +550,7 @@ func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta fun
 			return nil, err
 		}
 		result, started, err := e.chatStreamOnce(ctx, a, data, onDelta)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		if err == nil {
 			result.Account = a.Label()
 			return result, nil
@@ -773,6 +737,31 @@ type chatChunk struct {
 	} `json:"error"`
 }
 
+// postSSE sends one streaming request for one account and hands the SSE body
+// to consume. It owns the token fetch, the request headers, and the one-shot
+// 401 retry (invalidate the account, then try again); started reports whether
+// consume already delivered output, which makes retrying unsafe.
+func (e *Engine) postSSE(ctx context.Context, a *auth.Auth, data []byte, started *bool, consume backend.SSEConsumer) error {
+	build := func() (*http.Request, error) {
+		token, err := e.token(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, "POST", e.BaseURL+"/v1internal:streamGenerateContent?alt=sse", bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("User-Agent", agyUserAgent)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		req.Header.Set("requestId", "req-"+backend.UUID())
+		req.Header.Set("requestType", "agent")
+		return req, nil
+	}
+	return backend.PostSSE(ctx, e.HTTP, build, func() { e.invalidate(a) }, consume)
+}
+
 // chatStreamOnce streams one structured chat request with one account, parsing
 // both text and functionCall parts. started reports whether any output was
 // already delivered (which makes retrying unsafe).
@@ -782,47 +771,16 @@ func (e *Engine) chatStreamOnce(ctx context.Context, a *auth.Auth, data []byte, 
 	var usage backend.Usage
 	finishReason := ""
 	started := false
-	for attempt := 0; ; attempt++ {
-		token, err := e.token(ctx, a)
-		if err != nil {
-			return nil, started, err
-		}
-		req, err := http.NewRequestWithContext(ctx, "POST", e.BaseURL+"/v1internal:streamGenerateContent?alt=sse", bytes.NewReader(data))
-		if err != nil {
-			return nil, started, err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("User-Agent", agyUserAgent)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "text/event-stream")
-		req.Header.Set("requestId", "req-"+backend.UUID())
-		req.Header.Set("requestType", "agent")
-		resp, err := e.HTTP.Do(req)
-		if err != nil {
-			return nil, started, err
-		}
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			resp.Body.Close()
-			e.invalidate(a)
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			defer resp.Body.Close()
-			return nil, started, backend.APIHTTPError(resp)
-		}
-
+	err := e.postSSE(ctx, a, data, &started, func(reader *bufio.Reader, resp *http.Response) error {
 		full.Reset()
 		toolCalls = nil
-		reader := backend.AcquireSSEReader(resp.Body)
-		defer backend.ReleaseSSEReader(reader)
 		for {
 			line, readErr := reader.ReadBytes('\n')
 			if payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok {
 				var chunk chatChunk
 				if json.Unmarshal(payload, &chunk) == nil {
 					if chunk.Error != nil {
-						resp.Body.Close()
-						return nil, started, fmt.Errorf("upstream: %s", chunk.Error.Message)
+						return fmt.Errorf("upstream: %s", chunk.Error.Message)
 					}
 					for _, cand := range chunk.Response.Candidates {
 						for _, part := range cand.Content.Parts {
@@ -869,17 +827,20 @@ func (e *Engine) chatStreamOnce(ctx context.Context, a *auth.Auth, data []byte, 
 				break
 			}
 		}
-		resp.Body.Close()
-		if ctx.Err() != nil {
-			return nil, started, ctx.Err()
-		}
-		return &backend.ChatResult{
-			Content:      full.String(),
-			ToolCalls:    toolCalls,
-			Usage:        usage,
-			FinishReason: mapFinishReason(finishReason, len(toolCalls) > 0),
-		}, started, nil
+		return nil
+	})
+	if err != nil {
+		return nil, started, err
 	}
+	if ctx.Err() != nil {
+		return nil, started, ctx.Err()
+	}
+	return &backend.ChatResult{
+		Content:      full.String(),
+		ToolCalls:    toolCalls,
+		Usage:        usage,
+		FinishReason: mapFinishReason(finishReason, len(toolCalls) > 0),
+	}, started, nil
 }
 
 type genChunk struct {
@@ -940,8 +901,8 @@ func (e *Engine) generate(ctx context.Context, model, prompt string, onDelta fun
 	}
 
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		a := e.pick()
+	for i, n := 0, e.Count(); i < n; i++ {
+		a := e.Pick()
 		payload := map[string]any{
 			"project":     a.ProjectID,
 			"requestId":   fmt.Sprintf("agent/%s/%d/%s/1", backend.UUID(), time.Now().UnixMilli(), backend.UUID()),
@@ -954,7 +915,7 @@ func (e *Engine) generate(ctx context.Context, model, prompt string, onDelta fun
 			return nil, err
 		}
 		result, started, err := e.streamOnce(ctx, a, data, onDelta)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		if err == nil {
 			return result, nil
 		}
@@ -972,46 +933,15 @@ func (e *Engine) generate(ctx context.Context, model, prompt string, onDelta fun
 func (e *Engine) streamOnce(ctx context.Context, a *auth.Auth, data []byte, onDelta func(string)) (result *backend.Result, started bool, err error) {
 	var full strings.Builder
 	var usage backend.Usage
-	for attempt := 0; ; attempt++ {
-		token, err := e.token(ctx, a)
-		if err != nil {
-			return nil, started, err
-		}
-		req, err := http.NewRequestWithContext(ctx, "POST", e.BaseURL+"/v1internal:streamGenerateContent?alt=sse", bytes.NewReader(data))
-		if err != nil {
-			return nil, started, err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("User-Agent", agyUserAgent)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "text/event-stream")
-		req.Header.Set("requestId", "req-"+backend.UUID())
-		req.Header.Set("requestType", "agent")
-		resp, err := e.HTTP.Do(req)
-		if err != nil {
-			return nil, started, err
-		}
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			resp.Body.Close()
-			e.invalidate(a)
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			defer resp.Body.Close()
-			return nil, started, backend.APIHTTPError(resp)
-		}
-
+	err = e.postSSE(ctx, a, data, &started, func(reader *bufio.Reader, resp *http.Response) error {
 		full.Reset()
-		reader := backend.AcquireSSEReader(resp.Body)
-		defer backend.ReleaseSSEReader(reader)
 		for {
 			line, readErr := reader.ReadBytes('\n')
 			if payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok {
 				var chunk genChunk
 				if json.Unmarshal(payload, &chunk) == nil {
 					if chunk.Error != nil {
-						resp.Body.Close()
-						return nil, started, fmt.Errorf("upstream: %s", chunk.Error.Message)
+						return fmt.Errorf("upstream: %s", chunk.Error.Message)
 					}
 					for _, cand := range chunk.Response.Candidates {
 						for _, part := range cand.Content.Parts {
@@ -1039,10 +969,13 @@ func (e *Engine) streamOnce(ctx context.Context, a *auth.Auth, data []byte, onDe
 				break
 			}
 		}
-		resp.Body.Close()
-		if ctx.Err() != nil {
-			return nil, started, ctx.Err()
-		}
-		return &backend.Result{Status: "SUCCESS", Response: full.String(), Usage: usage}, started, nil
+		return nil
+	})
+	if err != nil {
+		return nil, started, err
 	}
+	if ctx.Err() != nil {
+		return nil, started, ctx.Err()
+	}
+	return &backend.Result{Status: "SUCCESS", Response: full.String(), Usage: usage}, started, nil
 }

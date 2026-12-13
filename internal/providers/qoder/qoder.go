@@ -373,9 +373,10 @@ type QoderEngine struct {
 
 	catalogCache *backend.Catalog[*qoderCatalog]
 
-	quotaMu   sync.Mutex
-	quotaErr  map[*auth.Auth]time.Time
+	liveMu    sync.Mutex
 	quotaLive map[*auth.Auth]qoderQuotaSnapshot
+
+	backend.QuotaTracker
 }
 
 const (
@@ -448,38 +449,19 @@ func (e *QoderEngine) snapshotAuths() ([]*auth.Auth, int) {
 	return append([]*auth.Auth(nil), e.auths...), e.next
 }
 
-func (e *QoderEngine) trackQuota(a *auth.Auth, err error) {
-	e.quotaMu.Lock()
-	defer e.quotaMu.Unlock()
-	if err == nil {
-		delete(e.quotaErr, a)
-		return
-	}
-	if !backend.IsQuotaError(err) {
-		return
-	}
-	if e.quotaErr == nil {
-		e.quotaErr = map[*auth.Auth]time.Time{}
-	}
-	e.quotaErr[a] = time.Now()
-}
-
 // prioritizeAccounts moves accounts that recently hit a plan limit to the
 // back, so a dead account does not add a rejected round trip to every request.
 // Limited accounts are still tried once no fresh account is left.
 func (e *QoderEngine) prioritizeAccounts(order []*auth.Auth) []*auth.Auth {
-	now := time.Now()
-	e.quotaMu.Lock()
 	ready := make([]*auth.Auth, 0, len(order))
 	limited := make([]*auth.Auth, 0, len(order))
 	for _, a := range order {
-		if t, ok := e.quotaErr[a]; ok && now.Sub(t) < qoderQuotaCooldown {
+		if since, ok := e.Since(a); ok && since < qoderQuotaCooldown {
 			limited = append(limited, a)
 			continue
 		}
 		ready = append(ready, a)
 	}
-	e.quotaMu.Unlock()
 	return append(ready, limited...)
 }
 
@@ -1904,7 +1886,7 @@ func (e *QoderEngine) Chat(ctx context.Context, req *backend.ChatRequest, onDelt
 	for _, a := range order {
 		acct := e.accountFor(a)
 		res, started, err := e.chatOnce(ctx, acct, plan, onDelta)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		if err == nil {
 			res.Account = a.Label()
 			return res, nil
@@ -2186,23 +2168,13 @@ type qoderQuotaUsage struct {
 // usage pulled from the open API when a client is configured.
 func (e *QoderEngine) Quota() auth.ProviderQuota {
 	auths, _ := e.snapshotAuths()
-	e.quotaMu.Lock()
-	limited := make(map[*auth.Auth]time.Time, len(e.quotaErr))
-	for a, t := range e.quotaErr {
-		limited[a] = t
-	}
-	e.quotaMu.Unlock()
 	var windows map[*auth.Auth][]auth.QuotaWindow
 	if e.HTTP != nil {
 		windows = e.liveQuotaWindows(auths)
 	}
-	q := auth.ProviderQuota{Provider: "qoder", DefaultModel: e.Default(), Accounts: make([]auth.AccountQuota, 0, len(auths))}
-	for _, a := range auths {
-		ac := auth.AccountStatus("qoder", a, limited)
+	return e.ProviderQuota("qoder", e.Default(), auths, func(a *auth.Auth, ac *auth.AccountQuota) {
 		ac.Windows = windows[a]
-		q.Accounts = append(q.Accounts, ac)
-	}
-	return q
+	})
 }
 
 // liveQuotaWindows refreshes cached usage windows for all accounts in parallel.
@@ -2231,9 +2203,9 @@ func (e *QoderEngine) liveQuotaWindows(auths []*auth.Auth) map[*auth.Auth][]auth
 }
 
 func (e *QoderEngine) accountQuotaWindows(ctx context.Context, a *auth.Auth) []auth.QuotaWindow {
-	e.quotaMu.Lock()
+	e.liveMu.Lock()
 	snap, cached := e.quotaLive[a]
-	e.quotaMu.Unlock()
+	e.liveMu.Unlock()
 	if cached && time.Since(snap.at) < qoderLiveQuotaTTL {
 		return snap.windows
 	}
@@ -2242,12 +2214,12 @@ func (e *QoderEngine) accountQuotaWindows(ctx context.Context, a *auth.Auth) []a
 		slog.Warn("qoder quota fetch failed", "email", a.Email, "err", err)
 		return snap.windows
 	}
-	e.quotaMu.Lock()
+	e.liveMu.Lock()
 	if e.quotaLive == nil {
 		e.quotaLive = map[*auth.Auth]qoderQuotaSnapshot{}
 	}
 	e.quotaLive[a] = qoderQuotaSnapshot{windows: windows, at: time.Now()}
-	e.quotaMu.Unlock()
+	e.liveMu.Unlock()
 	return windows
 }
 

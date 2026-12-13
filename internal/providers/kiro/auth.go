@@ -185,9 +185,7 @@ func (e *Engine) saveLogin(region, clientID, clientSecret string, tok *kiroToken
 	if !merged {
 		own = append(own, acct)
 	}
-	e.mu.Lock()
-	e.auths = own
-	e.mu.Unlock()
+	e.Replace(own)
 	if err := e.Store.Save(own); err != nil {
 		return err
 	}
@@ -201,8 +199,19 @@ func (e *Engine) saveLogin(region, clientID, clientSecret string, tok *kiroToken
 
 // token returns a usable access token, refreshing it shortly before expiry.
 func (e *Engine) token(ctx context.Context, a *auth.Auth) (string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	var (
+		token string
+		err   error
+	)
+	e.WithLock(func() {
+		token, err = e.tokenLocked(ctx, a)
+	})
+	return token, err
+}
+
+// tokenLocked refreshes and persists one account's token; the rotation lock
+// is already held.
+func (e *Engine) tokenLocked(ctx context.Context, a *auth.Auth) (string, error) {
 	if a.AccessToken != "" && a.Expiry.After(time.Now().Add(5*time.Minute)) {
 		return a.AccessToken, nil
 	}
@@ -213,7 +222,7 @@ func (e *Engine) token(ctx context.Context, a *auth.Auth) (string, error) {
 		return "", err
 	}
 	if e.Store.Path != "" {
-		if err := e.Store.Save(e.auths); err != nil {
+		if err := e.Store.Save(e.Current()); err != nil {
 			slog.Warn("could not persist refreshed kiro token", "err", err)
 		}
 	}

@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from '@/contexts/ThemeProvider'
 import { SonnerProvider } from '@/contexts/SonnerProvider'
 import KeysPage from './KeysPage'
+import { jsonResponse } from '@/test-utils'
 
 const activeRow = {
   id: 1,
@@ -29,10 +30,6 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
 })
-
-function jsonResponse(body: unknown, status = 200) {
-  return { ok: status < 300, status, text: async () => JSON.stringify(body) } as Response
-}
 
 function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })

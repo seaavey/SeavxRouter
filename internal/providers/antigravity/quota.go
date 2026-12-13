@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"sync"
 	"time"
 
 	"seavxrouter/internal/auth"
@@ -25,55 +24,25 @@ type liveQuota struct {
 // Quota reports per-account availability for GET /v1/quota, including the
 // grouped quota windows the Antigravity CLI shows in /usage.
 func (e *Engine) Quota() auth.ProviderQuota {
-	auths := e.snapshotAuths()
-	e.quotaMu.Lock()
-	limited := make(map[*auth.Auth]time.Time, len(e.quotaErr))
-	for a, t := range e.quotaErr {
-		limited[a] = t
-	}
-	e.quotaMu.Unlock()
+	auths := e.Snapshot()
 	var windows map[*auth.Auth][]auth.QuotaWindow
 	if e.BaseURL != "" && e.HTTP != nil {
 		windows = e.liveQuotaWindows(auths)
 	}
-	q := auth.ProviderQuota{Provider: "antigravity", DefaultModel: e.DefaultModel, Accounts: make([]auth.AccountQuota, 0, len(auths))}
-	for _, a := range auths {
-		ac := auth.AccountStatus("antigravity", a, limited)
+	return e.ProviderQuota("antigravity", e.DefaultModel, auths, func(a *auth.Auth, ac *auth.AccountQuota) {
 		ac.Windows = windows[a]
-		q.Accounts = append(q.Accounts, ac)
-	}
-	return q
+	})
 }
 
 // liveQuotaWindows refreshes cached quota buckets for all accounts in parallel.
 func (e *Engine) liveQuotaWindows(auths []*auth.Auth) map[*auth.Auth][]auth.QuotaWindow {
-	out := make(map[*auth.Auth][]auth.QuotaWindow, len(auths))
-	if len(auths) == 0 {
-		return out
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, a := range auths {
-		wg.Add(1)
-		go func(a *auth.Auth) {
-			defer wg.Done()
-			if w := e.accountQuotaWindows(ctx, a); len(w) > 0 {
-				mu.Lock()
-				out[a] = w
-				mu.Unlock()
-			}
-		}(a)
-	}
-	wg.Wait()
-	return out
+	return backend.ForEachAccount(auths, e.accountQuotaWindows)
 }
 
 func (e *Engine) accountQuotaWindows(ctx context.Context, a *auth.Auth) []auth.QuotaWindow {
-	e.quotaMu.Lock()
+	e.liveMu.Lock()
 	snap, cached := e.quotaLive[a]
-	e.quotaMu.Unlock()
+	e.liveMu.Unlock()
 	if cached && time.Since(snap.at) < liveQuotaTTL {
 		return snap.windows
 	}
@@ -82,12 +51,12 @@ func (e *Engine) accountQuotaWindows(ctx context.Context, a *auth.Auth) []auth.Q
 		slog.Warn("antigravity quota fetch failed", "email", a.Email, "err", err)
 		return snap.windows
 	}
-	e.quotaMu.Lock()
+	e.liveMu.Lock()
 	if e.quotaLive == nil {
 		e.quotaLive = map[*auth.Auth]liveQuota{}
 	}
 	e.quotaLive[a] = liveQuota{windows: windows, at: time.Now()}
-	e.quotaMu.Unlock()
+	e.liveMu.Unlock()
 	return windows
 }
 

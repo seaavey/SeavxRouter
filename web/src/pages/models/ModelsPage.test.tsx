@@ -6,6 +6,7 @@ import { createAppRouter } from '@/Router'
 import { AuthProvider } from '@/contexts/AuthProvider'
 import { ThemeProvider } from '@/contexts/ThemeProvider'
 import { SonnerProvider } from '@/contexts/SonnerProvider'
+import { jsonResponse } from '@/test-utils'
 
 afterEach(() => {
   cleanup()
@@ -33,14 +34,6 @@ const adminModels = [
   { id: 'nvidia/x', owned_by: 'nvidia', hidden: false },
   { id: 'nvidia/hidden-one', owned_by: 'nvidia', hidden: true },
 ]
-
-function jsonResponse(body: unknown, statusCode = 200) {
-  return {
-    ok: statusCode < 300,
-    status: statusCode,
-    text: async () => JSON.stringify(body),
-  } as Response
-}
 
 describe('ModelsPage selection actions', () => {
   it('hides only the selected models after confirmation', async () => {

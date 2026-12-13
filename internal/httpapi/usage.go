@@ -650,32 +650,18 @@ func (s *UsageStore) insertUsage(db execer, e *UsageEntry) error {
 }
 
 func usageWhere(f UsageFilter) (string, []any) {
-	conds := []string{}
-	args := []any{}
-	if f.Start != nil {
-		conds = append(conds, "ts >= ?")
-		args = append(args, f.Start.UTC().Format(usageTimestampLayout))
-	}
-	if f.End != nil {
-		conds = append(conds, "ts <= ?")
-		args = append(args, f.End.UTC().Format(usageTimestampLayout))
-	}
+	var w whereBuilder
+	w.addTimeRange(f.Start, f.End)
 	if f.Provider != "" {
-		conds = append(conds, "provider = ?")
-		args = append(args, f.Provider)
+		w.Add("provider = ?", f.Provider)
 	}
 	if f.Model != "" {
-		conds = append(conds, "model = ?")
-		args = append(args, f.Model)
+		w.Add("model = ?", f.Model)
 	}
 	if f.User != "" {
-		conds = append(conds, "user = ?")
-		args = append(args, f.User)
+		w.Add("user = ?", f.User)
 	}
-	if len(conds) == 0 {
-		return "", args
-	}
-	return " WHERE " + strings.Join(conds, " AND "), args
+	return w.Where()
 }
 
 // usageGroupExpr maps group_by values to an allowlisted SQL expression.

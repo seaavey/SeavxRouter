@@ -75,13 +75,9 @@ type Engine struct {
 	Region       string
 	PollInterval time.Duration
 
-	mu    sync.Mutex
-	auths []*auth.Auth
-	cache auth.AccountCache
-	next  int
+	auth.AccountRotation
 
-	quotaMu  sync.Mutex
-	quotaErr map[*auth.Auth]time.Time
+	backend.QuotaTracker
 }
 
 var _ backend.BackendAPI = (*Engine)(nil)
@@ -91,7 +87,9 @@ func NewKiroEngine(store auth.AuthStore, auths []*auth.Auth) (*Engine, error) {
 	if len(auths) == 0 {
 		return nil, fmt.Errorf("no kiro accounts")
 	}
-	return &Engine{Store: store, HTTP: backend.NewHTTPClient(), auths: auths, cache: auth.NewAccountCache(store, "kiro")}, nil
+	e := &Engine{Store: store, HTTP: backend.NewHTTPClient()}
+	e.Init(store, "kiro", auths)
+	return e, nil
 }
 
 func (e *Engine) Default() string {
@@ -99,47 +97,6 @@ func (e *Engine) Default() string {
 		return ModelID(e.DefaultModel)
 	}
 	return kiroDefaultModel
-}
-
-func (e *Engine) count() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return len(e.auths)
-}
-
-func (e *Engine) pick() *auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	a := e.auths[e.next%len(e.auths)]
-	e.next++
-	return a
-}
-
-func (e *Engine) snapshotAuths() []*auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return append([]*auth.Auth(nil), e.auths...)
-}
-
-// trackQuota records the latest request outcome per account so /v1/quota can
-// report accounts that recently hit a provider quota or rate limit.
-func (e *Engine) trackQuota(a *auth.Auth, err error) {
-	e.quotaMu.Lock()
-	defer e.quotaMu.Unlock()
-	if err == nil {
-		delete(e.quotaErr, a)
-		return
-	}
-	if !backend.IsQuotaError(err) {
-		return
-	}
-	if e.quotaErr == nil {
-		e.quotaErr = map[*auth.Auth]time.Time{}
-	}
-	e.quotaErr[a] = time.Now()
 }
 
 func (e *Engine) client() *http.Client {
@@ -201,7 +158,7 @@ func (e *Engine) HasModel(_ context.Context, id string) bool {
 // that are about to expire; Kiro has no model-list endpoint, so the static
 // catalog is reported on success.
 func (e *Engine) Check(ctx context.Context) []backend.AccountCheck {
-	auths := e.snapshotAuths()
+	auths := e.Snapshot()
 	catalog, _ := e.Models(ctx)
 	out := make([]backend.AccountCheck, 0, len(auths))
 	for _, a := range auths {
@@ -230,20 +187,7 @@ func (e *Engine) Complete(ctx context.Context, model, prompt string) (*backend.R
 }
 
 func (e *Engine) Stream(ctx context.Context, model, prompt string, onDelta func(string)) (*backend.Result, error) {
-	var full strings.Builder
-	res, err := e.Chat(ctx, &backend.ChatRequest{Model: model, Messages: []backend.ChatMessage{{Role: "user", Content: prompt}}, Stream: true}, func(d backend.ChatDelta) {
-		if d.Content == "" {
-			return
-		}
-		full.WriteString(d.Content)
-		if onDelta != nil {
-			onDelta(d.Content)
-		}
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &backend.Result{Response: full.String(), Usage: res.Usage, Status: "SUCCESS"}, nil
+	return backend.StreamViaChat(ctx, e, model, prompt, onDelta)
 }
 
 func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
@@ -254,15 +198,15 @@ func (e *Engine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta fun
 	model = ModelID(model)
 
 	var lastErr error
-	n := e.count()
+	n := e.Count()
 	for i := 0; i < n; i++ {
-		a := e.pick()
+		a := e.Pick()
 		data, err := buildKiroPayload(model, req, a.ProfileARN)
 		if err != nil {
 			return nil, err
 		}
 		result, started, err := e.chatOnce(ctx, a, data, onDelta)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		if err == nil {
 			result.Account = a.Label()
 			return result, nil
@@ -307,9 +251,7 @@ func (e *Engine) chatOnce(ctx context.Context, a *auth.Auth, data []byte, onDelt
 			resp.Body.Close()
 			// A stale token can surface as 403 on the runtime host; force one
 			// refresh before giving up.
-			e.mu.Lock()
-			a.Expiry = time.Time{}
-			e.mu.Unlock()
+			e.WithLock(func() { a.Expiry = time.Time{} })
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {

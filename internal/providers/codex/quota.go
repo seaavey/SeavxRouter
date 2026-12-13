@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"seavxrouter/internal/auth"
@@ -34,8 +33,8 @@ func (e *CodexEngine) recordRateLimits(a *auth.Auth, h http.Header) {
 	if len(windows) == 0 {
 		return
 	}
-	e.quotaMu.Lock()
-	defer e.quotaMu.Unlock()
+	e.liveMu.Lock()
+	defer e.liveMu.Unlock()
 	if e.rateLimits == nil {
 		e.rateLimits = map[*auth.Auth]*rateLimitSnapshot{}
 	}
@@ -98,57 +97,27 @@ func codexWindowLabel(minutes int) string {
 // 5-hour and weekly rate-limit windows. Fresh header snapshots are reused;
 // otherwise the usage endpoint is queried (at most once per liveQuotaTTL).
 func (e *CodexEngine) Quota() auth.ProviderQuota {
-	auths := e.snapshotAuths()
-	e.quotaMu.Lock()
-	limited := make(map[*auth.Auth]time.Time, len(e.quotaErr))
-	for a, t := range e.quotaErr {
-		limited[a] = t
-	}
-	e.quotaMu.Unlock()
+	auths := e.Snapshot()
 	var windows map[*auth.Auth][]auth.QuotaWindow
 	if e.HTTP != nil {
 		windows = e.liveQuotaWindows(auths)
 	}
-	q := auth.ProviderQuota{Provider: "codex", DefaultModel: e.DefaultModel, Accounts: make([]auth.AccountQuota, 0, len(auths))}
-	for _, a := range auths {
-		ac := auth.AccountStatus("codex", a, limited)
+	return e.ProviderQuota("codex", e.DefaultModel, auths, func(a *auth.Auth, ac *auth.AccountQuota) {
 		if w := windows[a]; len(w) > 0 {
 			ac.Windows = append([]auth.QuotaWindow(nil), w...)
 		}
-		q.Accounts = append(q.Accounts, ac)
-	}
-	return q
+	})
 }
 
 // liveQuotaWindows refreshes quota windows for all accounts in parallel.
 func (e *CodexEngine) liveQuotaWindows(auths []*auth.Auth) map[*auth.Auth][]auth.QuotaWindow {
-	out := make(map[*auth.Auth][]auth.QuotaWindow, len(auths))
-	if len(auths) == 0 {
-		return out
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, a := range auths {
-		wg.Add(1)
-		go func(a *auth.Auth) {
-			defer wg.Done()
-			if w := e.accountQuotaWindows(ctx, a); len(w) > 0 {
-				mu.Lock()
-				out[a] = w
-				mu.Unlock()
-			}
-		}(a)
-	}
-	wg.Wait()
-	return out
+	return backend.ForEachAccount(auths, e.accountQuotaWindows)
 }
 
 func (e *CodexEngine) accountQuotaWindows(ctx context.Context, a *auth.Auth) []auth.QuotaWindow {
-	e.quotaMu.Lock()
+	e.liveMu.Lock()
 	snap := e.rateLimits[a]
-	e.quotaMu.Unlock()
+	e.liveMu.Unlock()
 	if snap != nil && time.Since(snap.at) < liveQuotaTTL {
 		return snap.windows
 	}
@@ -160,12 +129,12 @@ func (e *CodexEngine) accountQuotaWindows(ctx context.Context, a *auth.Auth) []a
 		}
 		return nil
 	}
-	e.quotaMu.Lock()
+	e.liveMu.Lock()
 	if e.rateLimits == nil {
 		e.rateLimits = map[*auth.Auth]*rateLimitSnapshot{}
 	}
 	e.rateLimits[a] = &rateLimitSnapshot{windows: windows, at: time.Now()}
-	e.quotaMu.Unlock()
+	e.liveMu.Unlock()
 	return windows
 }
 
@@ -209,9 +178,7 @@ func (e *CodexEngine) fetchUsageWindows(ctx context.Context, a *auth.Auth) ([]au
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			resp.Body.Close()
-			e.mu.Lock()
-			a.Expiry = time.Time{}
-			e.mu.Unlock()
+			e.WithLock(func() { a.Expiry = time.Time{} })
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {

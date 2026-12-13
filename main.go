@@ -990,6 +990,17 @@ func runCheck(ctx context.Context, dbPath, authFile, apiBase string, providers [
 	return 0
 }
 
+// openSeavxDBForCLI opens seavx.db for a CLI subcommand, reporting the same
+// error line and exit code everywhere.
+func openSeavxDBForCLI(path string, stderr io.Writer) (*httpapi.DB, int) {
+	db, err := httpapi.OpenSeavxDB(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "cannot open seavx db: %v\n", err)
+		return nil, 1
+	}
+	return db, 0
+}
+
 // runKeyCmd handles `seavxrouter key create|list|revoke` against the tenant
 // key database. Flags may follow the positional name or id.
 func runKeyCmd(args []string, stdout, stderr io.Writer) int {
@@ -1065,10 +1076,9 @@ func runKeyCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "require_keys needs -db (the setting lives in seavx.db); -db off always requires -api-key")
 			return 1
 		}
-		db, err := httpapi.OpenSeavxDB(*dbPath)
-		if err != nil {
-			fmt.Fprintf(stderr, "cannot open seavx db: %v\n", err)
-			return 1
+		db, code := openSeavxDBForCLI(*dbPath, stderr)
+		if code != 0 {
+			return code
 		}
 		defer db.Close()
 		required := positional == "on"
@@ -1095,10 +1105,9 @@ func runKeyCmd(args []string, stdout, stderr io.Writer) int {
 		defer legacy.Close()
 		store = legacy
 	} else {
-		db, err := httpapi.OpenSeavxDB(*dbPath)
-		if err != nil {
-			fmt.Fprintf(stderr, "cannot open seavx db: %v\n", err)
-			return 1
+		db, code := openSeavxDBForCLI(*dbPath, stderr)
+		if code != 0 {
+			return code
 		}
 		defer db.Close()
 		// -keys-db is an import source here, never the write target.
@@ -1197,10 +1206,9 @@ func runAdminCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "the admin password lives in seavx.db; -db off is not supported")
 		return 1
 	}
-	db, err := httpapi.OpenSeavxDB(*dbPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "cannot open seavx db: %v\n", err)
-		return 1
+	db, code := openSeavxDBForCLI(*dbPath, stderr)
+	if code != 0 {
+		return code
 	}
 	defer db.Close()
 	auth, err := httpapi.NewAdminAuth(db)

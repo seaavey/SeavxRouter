@@ -1073,17 +1073,17 @@ func TestQoder403FallsThroughCombo(t *testing.T) {
 }
 
 func TestQoderPrioritizeLimitedAccounts(t *testing.T) {
-	e := &QoderEngine{quotaErr: map[*auth.Auth]time.Time{}}
+	e := &QoderEngine{}
 	limited := &auth.Auth{Provider: "qoder", AccessToken: "pt-limited"}
 	fresh := &auth.Auth{Provider: "qoder", AccessToken: "pt-good"}
 
-	e.quotaErr[limited] = time.Now()
+	e.Track(limited, &backend.HTTPError{Status: http.StatusTooManyRequests, Message: "rate limited"})
 	order := e.prioritizeAccounts([]*auth.Auth{limited, fresh})
 	if len(order) != 2 || order[0] != fresh || order[1] != limited {
 		t.Fatalf("limited account should move to the back, got %v", order)
 	}
 
-	e.quotaErr[limited] = time.Now().Add(-qoderQuotaCooldown - time.Second)
+	e.Clear(limited)
 	order = e.prioritizeAccounts([]*auth.Auth{limited, fresh})
 	if len(order) != 2 || order[0] != limited || order[1] != fresh {
 		t.Fatalf("cooldown expiry should restore normal order, got %v", order)

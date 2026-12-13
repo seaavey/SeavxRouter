@@ -259,25 +259,12 @@ func anthropicMessageObject(id, model string, result *backend.ChatResult) map[st
 
 func (s *Server) HandleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	var req anthropicRequest
-	if err := decodeBody(w, r, &req); err != nil {
-		writeError(w, err)
-		return
-	}
-	if len(req.Messages) == 0 {
-		writeError(w, &apiError{http.StatusBadRequest, "messages must not be empty", "invalid_request_error", "missing_messages"})
-		return
-	}
-	model, ok := s.resolveModel(w, r, req.Model)
+	model, cr, ok := s.prepareChat(w, r, &req, func() string { return req.Model }, func() bool { return req.Stream }, "messages", func(model string) (*backend.ChatRequest, error) {
+		return buildAnthropicChatRequest(req, model)
+	})
 	if !ok {
 		return
 	}
-	s.setRequestMeta(r, model, req.Stream)
-	cr, err := buildAnthropicChatRequest(req, model)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	s.applyCompression(r, cr, "messages")
 	id := backend.NewID("msg_")
 
 	if !req.Stream {

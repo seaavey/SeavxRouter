@@ -1,18 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ThemeProvider } from '@/contexts/ThemeProvider'
-import { SonnerProvider } from '@/contexts/SonnerProvider'
+import { QueryClient } from '@tanstack/react-query'
 import ModelsCard from './ModelsCard'
+import { jsonResponse, testProviders } from '@/test-utils'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
 })
-
-function jsonResponse(body: unknown, status = 200) {
-  return { ok: status < 300, status, text: async () => JSON.stringify(body) } as Response
-}
 
 describe('ModelsCard visibility toggle', () => {
   it('shows a skeleton status badge and a loading button while the toggle is in flight', async () => {
@@ -27,33 +22,29 @@ describe('ModelsCard visibility toggle', () => {
       defaultOptions: { queries: { retry: false } },
     })
 
-    const ui = (hidden: boolean) => (
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <SonnerProvider>
-            <ModelsCard
-              providerName="caffeine"
-              defaultModel={undefined}
-              models={[
-                {
-                  id: 'caffeine/router',
-                  owned_by: 'caffeine',
-                  hidden,
-                  custom: false,
-                },
-              ]}
-              hiddenCount={hidden ? 1 : 0}
-              loading={false}
-              unavailable={false}
-              loadError={null}
-              adminError={false}
-              onRetry={vi.fn()}
-              onRetryAdmin={vi.fn()}
-            />
-          </SonnerProvider>
-        </ThemeProvider>
-      </QueryClientProvider>
-    )
+    const ui = (hidden: boolean) =>
+      testProviders(
+        <ModelsCard
+          providerName="caffeine"
+          defaultModel={undefined}
+          models={[
+            {
+              id: 'caffeine/router',
+              owned_by: 'caffeine',
+              hidden,
+              custom: false,
+            },
+          ]}
+          hiddenCount={hidden ? 1 : 0}
+          loading={false}
+          unavailable={false}
+          loadError={null}
+          adminError={false}
+          onRetry={vi.fn()}
+          onRetryAdmin={vi.fn()}
+        />,
+        queryClient,
+      )
 
     try {
       const view = render(ui(false))
@@ -98,9 +89,8 @@ describe('ModelsCard visibility toggle', () => {
   })
 
   it('lets a custom model be deleted after confirmation, and only then', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
-      async () =>
-        jsonResponse({ object: 'admin_model', id: 'caffeine/custom-1', removed: true }),
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      jsonResponse({ object: 'admin_model', id: 'caffeine/custom-1', removed: true }),
     )
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -108,31 +98,28 @@ describe('ModelsCard visibility toggle', () => {
 
     try {
       render(
-        <QueryClientProvider client={queryClient}>
-          <ThemeProvider>
-            <SonnerProvider>
-              <ModelsCard
-                providerName="caffeine"
-                defaultModel={undefined}
-                models={[
-                  {
-                    id: 'caffeine/custom-1',
-                    owned_by: 'caffeine',
-                    hidden: false,
-                    custom: true,
-                  },
-                ]}
-                hiddenCount={0}
-                loading={false}
-                unavailable={false}
-                loadError={null}
-                adminError={false}
-                onRetry={vi.fn()}
-                onRetryAdmin={vi.fn()}
-              />
-            </SonnerProvider>
-          </ThemeProvider>
-        </QueryClientProvider>,
+        testProviders(
+          <ModelsCard
+            providerName="caffeine"
+            defaultModel={undefined}
+            models={[
+              {
+                id: 'caffeine/custom-1',
+                owned_by: 'caffeine',
+                hidden: false,
+                custom: true,
+              },
+            ]}
+            hiddenCount={0}
+            loading={false}
+            unavailable={false}
+            loadError={null}
+            adminError={false}
+            onRetry={vi.fn()}
+            onRetryAdmin={vi.fn()}
+          />,
+          queryClient,
+        ),
       )
 
       fireEvent.click(

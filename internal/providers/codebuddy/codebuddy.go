@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"seavxrouter/internal/auth"
@@ -67,14 +66,11 @@ type CodeBuddyEngine struct {
 	BaseURL      string
 	PollInterval time.Duration
 
-	mu      sync.Mutex
-	auths   []*auth.Auth
-	cache   auth.AccountCache
-	next    int
+	auth.AccountRotation
+
 	catalog *backend.Catalog[[]backend.Model]
 
-	quotaMu  sync.Mutex
-	quotaErr map[*auth.Auth]time.Time
+	backend.QuotaTracker
 }
 
 func (e *CodeBuddyEngine) apiBase() string {
@@ -88,7 +84,8 @@ func NewCodeBuddyEngine(store auth.AuthStore, auths []*auth.Auth) (*CodeBuddyEng
 	if len(auths) == 0 {
 		return nil, fmt.Errorf("no codebuddy accounts")
 	}
-	e := &CodeBuddyEngine{Store: store, HTTP: backend.NewHTTPClient(), auths: auths, cache: auth.NewAccountCache(store, "codebuddy")}
+	e := &CodeBuddyEngine{Store: store, HTTP: backend.NewHTTPClient()}
+	e.Init(store, "codebuddy", auths)
 	e.catalog = backend.NewCatalog("codebuddy", 5*time.Minute, e.fetchModels)
 	return e, nil
 }
@@ -98,45 +95,6 @@ func (e *CodeBuddyEngine) Default() string {
 		return e.DefaultModel
 	}
 	return "auto-chat"
-}
-
-func (e *CodeBuddyEngine) count() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return len(e.auths)
-}
-
-func (e *CodeBuddyEngine) pick() *auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	a := e.auths[e.next%len(e.auths)]
-	e.next++
-	return a
-}
-
-func (e *CodeBuddyEngine) snapshotAuths() []*auth.Auth {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.auths = e.cache.Refresh(e.auths)
-	return append([]*auth.Auth(nil), e.auths...)
-}
-
-func (e *CodeBuddyEngine) trackQuota(a *auth.Auth, err error) {
-	e.quotaMu.Lock()
-	defer e.quotaMu.Unlock()
-	if err == nil {
-		delete(e.quotaErr, a)
-		return
-	}
-	if !backend.IsQuotaError(err) {
-		return
-	}
-	if e.quotaErr == nil {
-		e.quotaErr = map[*auth.Auth]time.Time{}
-	}
-	e.quotaErr[a] = time.Now()
 }
 
 func ModelID(model string) string {
@@ -170,7 +128,7 @@ func (e *CodeBuddyEngine) Models(ctx context.Context) ([]backend.Model, error) {
 
 // Check verifies each account against upstream.
 func (e *CodeBuddyEngine) Check(ctx context.Context) []backend.AccountCheck {
-	auths := e.snapshotAuths()
+	auths := e.Snapshot()
 	out := make([]backend.AccountCheck, 0, len(auths))
 	for _, a := range auths {
 		start := time.Now()
@@ -188,8 +146,8 @@ func (e *CodeBuddyEngine) Check(ctx context.Context) []backend.AccountCheck {
 
 func (e *CodeBuddyEngine) fetchModels(ctx context.Context) ([]backend.Model, error) {
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		a := e.pick()
+	for i, n := 0, e.Count(); i < n; i++ {
+		a := e.Pick()
 		models, err := e.fetchModelsWith(ctx, a)
 		if err == nil {
 			return models, nil
@@ -325,20 +283,7 @@ func (e *CodeBuddyEngine) Complete(ctx context.Context, model, prompt string) (*
 }
 
 func (e *CodeBuddyEngine) Stream(ctx context.Context, model, prompt string, onDelta func(string)) (*backend.Result, error) {
-	var full strings.Builder
-	res, err := e.Chat(ctx, &backend.ChatRequest{Model: model, Messages: []backend.ChatMessage{{Role: "user", Content: prompt}}, Stream: true}, func(d backend.ChatDelta) {
-		if d.Content == "" {
-			return
-		}
-		full.WriteString(d.Content)
-		if onDelta != nil {
-			onDelta(d.Content)
-		}
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &backend.Result{Response: full.String(), Usage: res.Usage, Status: "SUCCESS"}, nil
+	return backend.StreamViaChat(ctx, e, model, prompt, onDelta)
 }
 
 func (e *CodeBuddyEngine) Chat(ctx context.Context, req *backend.ChatRequest, onDelta func(backend.ChatDelta)) (*backend.ChatResult, error) {
@@ -371,10 +316,10 @@ func (e *CodeBuddyEngine) Chat(ctx context.Context, req *backend.ChatRequest, on
 		return nil, err
 	}
 	var lastErr error
-	for i, n := 0, e.count(); i < n; i++ {
-		a := e.pick()
+	for i, n := 0, e.Count(); i < n; i++ {
+		a := e.Pick()
 		result, started, err := e.chatStreamOnce(ctx, a, data, onDelta)
-		e.trackQuota(a, err)
+		e.Track(a, err)
 		if err == nil {
 			result.Account = a.Label()
 			return result, nil
@@ -396,57 +341,7 @@ func (e *CodeBuddyEngine) Chat(ctx context.Context, req *backend.ChatRequest, on
 // blocks are rejected with "unsupported content type", so tool history is
 // sent as assistant tool_calls plus role "tool" result messages.
 func codebuddyMessages(msgs []backend.ChatMessage) []map[string]any {
-	out := make([]map[string]any, 0, len(msgs)+1)
-	for _, m := range msgs {
-		switch m.Role {
-		case "system", "developer":
-			out = append(out, map[string]any{"role": "system", "content": m.Content})
-		case "assistant":
-			msg := map[string]any{"role": "assistant", "content": m.Content}
-			if len(m.ToolCalls) > 0 {
-				tcs := make([]map[string]any, 0, len(m.ToolCalls))
-				for i, tc := range m.ToolCalls {
-					id := tc.ID
-					if id == "" {
-						id = fmt.Sprintf("tool_%d_%s", i, backend.NewID(""))
-					}
-					args := tc.Arguments
-					if strings.TrimSpace(args) == "" {
-						args = "{}"
-					}
-					tcs = append(tcs, map[string]any{
-						"id": id, "type": "function",
-						"function": map[string]any{"name": tc.Name, "arguments": args},
-					})
-				}
-				msg["tool_calls"] = tcs
-			}
-			out = append(out, msg)
-		case "tool":
-			id := m.ToolCallID
-			if id == "" {
-				id = backend.NewID("tool_")
-			}
-			msg := map[string]any{"role": "tool", "tool_call_id": id, "content": m.Content}
-			if m.Name != "" {
-				msg["name"] = m.Name
-			}
-			out = append(out, msg)
-		default:
-			if len(m.Images) == 0 {
-				out = append(out, map[string]any{"role": "user", "content": m.Content})
-				continue
-			}
-			parts := make([]map[string]any, 0, 1+len(m.Images))
-			if m.Content != "" {
-				parts = append(parts, map[string]any{"type": "text", "text": m.Content})
-			}
-			for _, img := range m.Images {
-				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": img.DataURL()}})
-			}
-			out = append(out, map[string]any{"role": "user", "content": parts})
-		}
-	}
+	out := backend.OpenAIMessages(msgs, "system")
 	// CodeBuddy rejects any conversation not starting with a system prompt and
 	// requires at least two messages, so synthesize a leading system turn.
 	if len(out) > 0 && out[0]["role"] != "system" {
@@ -456,21 +351,7 @@ func codebuddyMessages(msgs []backend.ChatMessage) []map[string]any {
 }
 
 func codebuddyTools(tools []backend.ToolDefinition) []map[string]any {
-	if len(tools) == 0 {
-		return nil
-	}
-	out := make([]map[string]any, 0, len(tools))
-	for _, t := range tools {
-		fn := map[string]any{"name": t.Name}
-		if t.Description != "" {
-			fn["description"] = t.Description
-		}
-		if t.Parameters != nil {
-			fn["parameters"] = t.Parameters
-		}
-		out = append(out, map[string]any{"type": "function", "function": fn})
-	}
-	return out
+	return backend.OpenAITools(tools)
 }
 
 // toolCallAcc accumulates streamed tool-call fragments without quadratic
@@ -817,9 +698,7 @@ func (e *CodeBuddyEngine) Login(ctx context.Context) error {
 	if !merged {
 		own = append(own, acct)
 	}
-	e.mu.Lock()
-	e.auths = own
-	e.mu.Unlock()
+	e.Replace(own)
 	if err := e.Store.Save(own); err != nil {
 		return err
 	}

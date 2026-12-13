@@ -125,32 +125,7 @@ func ensureKeySchema(db *sql.DB) error {
 // ensureKeyLimitColumn adds limit_token to databases created before token
 // caps existed.
 func ensureKeyLimitColumn(db *sql.DB) error {
-	rows, err := db.Query("PRAGMA table_info(api_keys)")
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			cid     int
-			name    string
-			typ     string
-			notnull int
-			dflt    any
-			pk      int
-		)
-		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
-			return err
-		}
-		if name == "limit_token" {
-			return nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_, err = db.Exec("ALTER TABLE api_keys ADD COLUMN limit_token INTEGER NOT NULL DEFAULT 0")
-	return err
+	return ensureColumn(db, "api_keys", "limit_token", "ALTER TABLE api_keys ADD COLUMN limit_token INTEGER NOT NULL DEFAULT 0")
 }
 
 // Close truncates the WAL before closing, mirroring UsageStore.Close. Stores

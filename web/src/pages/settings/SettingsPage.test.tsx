@@ -10,6 +10,7 @@ import { createAppRouter } from "@/Router";
 import { AuthProvider } from "@/contexts/AuthProvider";
 import { ThemeProvider } from "@/contexts/ThemeProvider";
 import { SonnerProvider } from "@/contexts/SonnerProvider";
+import { jsonResponse } from '@/test-utils'
 
 const status = {
   object: "admin_status",
@@ -28,14 +29,6 @@ const status = {
   combos: 3,
   config: { listen_addr: "127.0.0.1:20128", default_model: "openai/gpt-5" },
 };
-
-function jsonResponse(body: unknown, statusCode = 200) {
-  return {
-    ok: statusCode < 300,
-    status: statusCode,
-    text: async () => JSON.stringify(body),
-  } as Response;
-}
 
 describe("Settings page", () => {
   it("shows the identity strip and the numbered sections, without model/key management", async () => {

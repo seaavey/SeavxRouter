@@ -146,24 +146,28 @@ export default function ProviderDetailPage() {
     );
   }
 
+  const toolbar = (
+    <ProviderToolbar
+      providerName={provider.name}
+      providerDisabled={provider.disabled}
+      providerType={provider.type}
+      togglingProvider={setProviderEnabled.isPending}
+      onToggleProvider={(disabled) =>
+        setProviderEnabled.mutate({ name: provider.name, disabled })
+      }
+      onRefresh={refresh}
+      refreshing={refreshing}
+      deletingProvider={deleteProvider.isPending}
+      onDeleteProvider={removeProvider}
+    />
+  );
+
   // Muat ulang manual: tampilkan kerangka halaman lagi di bawah toolbar asli,
   // supaya tombol muat ulang tetap terlihat (dan tetap bisa dinavigasi).
   if (refreshSkeleton) {
     return (
       <div className="space-y-5">
-        <ProviderToolbar
-          providerName={provider.name}
-          providerDisabled={provider.disabled}
-          providerType={provider.type}
-          togglingProvider={setProviderEnabled.isPending}
-          onToggleProvider={(disabled) =>
-            setProviderEnabled.mutate({ name: provider.name, disabled })
-          }
-          onRefresh={refresh}
-          refreshing={refreshing}
-          deletingProvider={deleteProvider.isPending}
-          onDeleteProvider={removeProvider}
-        />
+        {toolbar}
         <ProviderDetailSkeleton toolbar={false} label="Memuat ulang provider…" />
       </div>
     );
@@ -234,19 +238,7 @@ export default function ProviderDetailPage() {
 
   return (
     <div className="space-y-5">
-      <ProviderToolbar
-        providerName={provider.name}
-        providerDisabled={provider.disabled}
-        providerType={provider.type}
-        togglingProvider={setProviderEnabled.isPending}
-        onToggleProvider={(disabled) =>
-          setProviderEnabled.mutate({ name: provider.name, disabled })
-        }
-        onRefresh={refresh}
-        refreshing={refreshing}
-        deletingProvider={deleteProvider.isPending}
-        onDeleteProvider={removeProvider}
-      />
+      {toolbar}
 
       <ProviderHeader
         provider={provider}

@@ -378,7 +378,8 @@ func TestCodexLiveUsageWindows(t *testing.T) {
 
 func TestCodexQuotaTracking(t *testing.T) {
 	a := &auth.Auth{Email: "c@example.com", AccountID: "acc-1"}
-	e := &CodexEngine{auths: []*auth.Auth{a}, DefaultModel: "gpt-5.6-luna"}
+	e := &CodexEngine{DefaultModel: "gpt-5.6-luna"}
+	e.Replace([]*auth.Auth{a})
 
 	q := e.Quota()
 	if q.Provider != "codex" || len(q.Accounts) != 1 {
@@ -388,7 +389,7 @@ func TestCodexQuotaTracking(t *testing.T) {
 		t.Fatalf("account = %+v", q.Accounts[0])
 	}
 
-	e.trackQuota(a, errors.New("usage_limit reached"))
+	e.Track(a, errors.New("usage_limit reached"))
 	if q = e.Quota(); q.Accounts[0].Status != "limited" {
 		t.Fatalf("expected limited account, got %+v", q.Accounts[0])
 	}

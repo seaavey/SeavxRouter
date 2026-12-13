@@ -798,6 +798,29 @@ func (m *MultiBackend) HasModel(ctx context.Context, id string) bool {
 	return b.HasModel(ctx, model)
 }
 
+// trackedDelta wraps a caller's delta callback and reports whether any real
+// output was delivered, which decides if a retry is still safe.
+func trackedDelta(onDelta func(backend.ChatDelta)) (func(backend.ChatDelta), func() bool) {
+	var started bool
+	return func(d backend.ChatDelta) {
+		if d.Content != "" || d.Thinking != "" || len(d.ToolCalls) > 0 {
+			started = true
+		}
+		if onDelta != nil {
+			onDelta(d)
+		}
+	}, func() bool { return started }
+}
+
+// resolveOrDefault refreshes the default model and resolves one ID to its
+// backend, concrete model ID and provider name.
+func (m *MultiBackend) resolveOrDefault(ctx context.Context, model string) (backend.BackendAPI, string, string, error) {
+	if model == "" {
+		model = m.Default()
+	}
+	return m.resolveNamed(ctx, model)
+}
+
 func (m *MultiBackend) Complete(ctx context.Context, model, prompt string) (*backend.Result, error) {
 	if model == "" {
 		model = m.Default()
@@ -891,15 +914,7 @@ func (m *MultiBackend) Chat(ctx context.Context, req *backend.ChatRequest, onDel
 	if err != nil {
 		return nil, err
 	}
-	var started bool
-	tracked := func(d backend.ChatDelta) {
-		if d.Content != "" || d.Thinking != "" || len(d.ToolCalls) > 0 {
-			started = true
-		}
-		if onDelta != nil {
-			onDelta(d)
-		}
-	}
+	tracked, wasStarted := trackedDelta(onDelta)
 	call := func() (*backend.ChatResult, error) {
 		r := *req
 		r.Model = id
@@ -911,7 +926,7 @@ func (m *MultiBackend) Chat(ctx context.Context, req *backend.ChatRequest, onDel
 		result.Model, result.Provider = id, provider
 		return result, nil
 	}
-	if started || !backend.IsRetryableError(err) || ctx.Err() != nil {
+	if wasStarted() || !backend.IsRetryableError(err) || ctx.Err() != nil {
 		return nil, err
 	}
 	// Quota failures already rotated through every account inside the backend;
@@ -955,15 +970,7 @@ func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []st
 			attempts = append(attempts, ComboAttempt{Model: member, Err: err})
 			continue
 		}
-		var started bool
-		tracked := func(d backend.ChatDelta) {
-			if d.Content != "" || d.Thinking != "" || len(d.ToolCalls) > 0 {
-				started = true
-			}
-			if onDelta != nil {
-				onDelta(d)
-			}
-		}
+		tracked, wasStarted := trackedDelta(onDelta)
 		r := *req
 		r.Model = id
 		result, err := b.Chat(ctx, &r, tracked)
@@ -974,7 +981,7 @@ func (m *MultiBackend) chatCombo(ctx context.Context, combo string, members []st
 		}
 		slog.Warn("combo member failed", "combo", combo, "model", member, "err", err)
 		attempts = append(attempts, ComboAttempt{Model: member, Err: err})
-		if started || ctx.Err() != nil || !backend.IsFailoverError(err) {
+		if wasStarted() || ctx.Err() != nil || !backend.IsFailoverError(err) {
 			return nil, aggregateComboFailure(combo, attempts)
 		}
 	}

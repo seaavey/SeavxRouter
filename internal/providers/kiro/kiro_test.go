@@ -238,14 +238,14 @@ func TestKiroChatStreaming(t *testing.T) {
 	engine := &Engine{
 		HTTP:    srv.Client(),
 		BaseURL: srv.URL,
-		auths: []*auth.Auth{{
-			Provider:     "kiro",
-			AccessToken:  "tok",
-			RefreshToken: "r1",
-			Expiry:       time.Now().Add(time.Hour),
-			ProfileARN:   "arn:aws:codewhisperer:us-east-1:1:profile/p",
-		}},
 	}
+	engine.Replace([]*auth.Auth{{
+		Provider:     "kiro",
+		AccessToken:  "tok",
+		RefreshToken: "r1",
+		Expiry:       time.Now().Add(time.Hour),
+		ProfileARN:   "arn:aws:codewhisperer:us-east-1:1:profile/p",
+	}})
 	maxTokens := 512
 	req := &backend.ChatRequest{
 		Model:     "claude-sonnet-4-6",
@@ -311,7 +311,8 @@ func TestKiroChatRefreshesOnForbidden(t *testing.T) {
 		ClientID:     "cid",
 		ClientSecret: "secret",
 	}
-	engine := &Engine{HTTP: srv.Client(), BaseURL: srv.URL, OIDCBase: srv.URL, auths: []*auth.Auth{acct}}
+	engine := &Engine{HTTP: srv.Client(), BaseURL: srv.URL, OIDCBase: srv.URL}
+	engine.Replace([]*auth.Auth{acct})
 	res, err := engine.Chat(context.Background(), &backend.ChatRequest{Messages: []backend.ChatMessage{{Role: "user", Content: "hi"}}}, nil)
 	if err != nil {
 		t.Fatalf("Chat: %v", err)
@@ -363,7 +364,8 @@ func TestKiroChatRotatesOnQuota(t *testing.T) {
 
 	a1 := &auth.Auth{Provider: "kiro", AccessToken: "tok1", RefreshToken: "r1", Expiry: time.Now().Add(time.Hour)}
 	a2 := &auth.Auth{Provider: "kiro", AccessToken: "tok2", RefreshToken: "r2", Expiry: time.Now().Add(time.Hour)}
-	engine := &Engine{HTTP: srv.Client(), BaseURL: srv.URL, auths: []*auth.Auth{a1, a2}}
+	engine := &Engine{HTTP: srv.Client(), BaseURL: srv.URL}
+	engine.Replace([]*auth.Auth{a1, a2})
 	res, err := engine.Chat(context.Background(), &backend.ChatRequest{Model: "auto", Messages: []backend.ChatMessage{{Role: "user", Content: "hi"}}}, nil)
 	if err != nil {
 		t.Fatalf("Chat: %v", err)
@@ -454,7 +456,8 @@ func TestKiroRefreshKeepsOneAccount(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 	acct.Expiry = time.Now().Add(-time.Minute)
-	engine := &Engine{Store: store, HTTP: srv.Client(), OIDCBase: srv.URL, auths: []*auth.Auth{acct}}
+	engine := &Engine{Store: store, HTTP: srv.Client(), OIDCBase: srv.URL}
+	engine.Replace([]*auth.Auth{acct})
 	if _, err := engine.token(context.Background(), acct); err != nil {
 		t.Fatalf("token: %v", err)
 	}
@@ -480,7 +483,8 @@ func TestKiroTokenRefresh(t *testing.T) {
 		}))
 		defer srv.Close()
 		a := &auth.Auth{Provider: "kiro", AccessToken: "old", RefreshToken: "r1", Expiry: time.Now().Add(-time.Minute), ClientID: "cid", ClientSecret: "sec", Region: "us-east-1"}
-		engine := &Engine{HTTP: srv.Client(), OIDCBase: srv.URL, auths: []*auth.Auth{a}}
+		engine := &Engine{HTTP: srv.Client(), OIDCBase: srv.URL}
+		engine.Replace([]*auth.Auth{a})
 		tok, err := engine.token(context.Background(), a)
 		if err != nil {
 			t.Fatalf("token: %v", err)
@@ -501,7 +505,8 @@ func TestKiroTokenRefresh(t *testing.T) {
 		}))
 		defer srv.Close()
 		a := &auth.Auth{Provider: "kiro", AccessToken: "old", RefreshToken: "r1", Expiry: time.Now().Add(-time.Minute), Region: "us-east-1"}
-		engine := &Engine{HTTP: srv.Client(), AuthBase: srv.URL, auths: []*auth.Auth{a}}
+		engine := &Engine{HTTP: srv.Client(), AuthBase: srv.URL}
+		engine.Replace([]*auth.Auth{a})
 		tok, err := engine.token(context.Background(), a)
 		if err != nil {
 			t.Fatalf("token: %v", err)
@@ -536,7 +541,8 @@ func TestKiroCheck(t *testing.T) {
 		Expiry: time.Now().Add(-time.Minute), Region: "us-east-1",
 		ClientID: "cid", ClientSecret: "sec",
 	}
-	engine := &Engine{Store: store, HTTP: srv.Client(), OIDCBase: srv.URL, auths: []*auth.Auth{acct}}
+	engine := &Engine{Store: store, HTTP: srv.Client(), OIDCBase: srv.URL}
+	engine.Replace([]*auth.Auth{acct})
 
 	checks := engine.Check(context.Background())
 	if len(checks) != 1 || checks[0].Err != nil {
@@ -567,10 +573,11 @@ func TestKiroCheckReportsRefreshFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	engine := &Engine{HTTP: srv.Client(), OIDCBase: srv.URL, auths: []*auth.Auth{{
+	engine := &Engine{HTTP: srv.Client(), OIDCBase: srv.URL}
+	engine.Replace([]*auth.Auth{{
 		Provider: "kiro", AccessToken: "old", RefreshToken: "r1", Region: "us-east-1",
 		ClientID: "cid", ClientSecret: "sec",
-	}}}
+	}})
 	checks := engine.Check(context.Background())
 	if len(checks) != 1 || checks[0].Err == nil {
 		t.Fatalf("Check must report refresh failures: %+v", checks)
@@ -590,7 +597,8 @@ func TestKiroCheckKeepsFreshToken(t *testing.T) {
 		Expiry: time.Now().Add(time.Hour), Region: "us-east-1",
 		ClientID: "cid", ClientSecret: "sec",
 	}
-	engine := &Engine{HTTP: srv.Client(), OIDCBase: srv.URL, auths: []*auth.Auth{acct}}
+	engine := &Engine{HTTP: srv.Client(), OIDCBase: srv.URL}
+	engine.Replace([]*auth.Auth{acct})
 	checks := engine.Check(context.Background())
 	if len(checks) != 1 || checks[0].Err != nil {
 		t.Fatalf("checks = %+v", checks)
