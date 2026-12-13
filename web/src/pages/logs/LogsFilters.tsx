@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import {
   Button,
@@ -9,6 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui";
+import { useDebouncedCallback } from "@/lib/searchParams";
 import type {
   LogRangeFilter,
   LogStatusFilter,
@@ -28,7 +29,14 @@ interface LogsFiltersProps {
   onResetFilters: () => void;
 }
 
-/** Toolbar Logs: pencarian, filter provider/status/rentang, dan refresh. */
+/**
+ * Toolbar Logs: pencarian, filter provider/status/rentang.
+ *
+ * Text filters keep a local draft and write to the URL after a short pause
+ * (useDebouncedCallback), so a keystroke neither navigates the router nor
+ * refetches the table. The draft follows the URL when it changes from
+ * outside (back/forward, reset).
+ */
 export default function LogsFilters({
   q,
   providerFilter,
@@ -41,69 +49,29 @@ export default function LogsFilters({
   onFiltersChange,
   onResetFilters,
 }: LogsFiltersProps) {
-  // Draft lokal untuk ketikan: URL search params baru diperbarui setelah
-  // jeda singkat, supaya tiap keystroke tidak menulis URL dan me-render
-  // ulang tabel dari router.
   const [draftQ, setDraftQ] = useState(q);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
-
-  useEffect(() => {
-    setDraftQ(q);
-  }, [q]);
-
-  useEffect(
-    () => () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    },
-    [],
-  );
-
-  const handleQChange = (value: string) => {
-    setDraftQ(value);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      onFiltersChange({ q: value === "" ? undefined : value });
-    }, 300);
-  };
-
-  // Model/user are exact-match filters (server-side), debounced like q so
-  // typing does not refetch the table on every keystroke.
   const [draftModel, setDraftModel] = useState(modelFilter);
   const [draftUser, setDraftUser] = useState(userFilter);
-  const modelTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const userTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => setDraftQ(q), [q]);
   useEffect(() => setDraftModel(modelFilter), [modelFilter]);
   useEffect(() => setDraftUser(userFilter), [userFilter]);
-  useEffect(
-    () => () => {
-      if (modelTimerRef.current) clearTimeout(modelTimerRef.current);
-      if (userTimerRef.current) clearTimeout(userTimerRef.current);
-    },
-    [],
+
+  const writeQ = useDebouncedCallback(
+    (value: string) => onFiltersChange({ q: value === "" ? undefined : value }),
+  );
+  const writeModel = useDebouncedCallback(
+    (value: string) => onFiltersChange({ model: value === "" ? undefined : value }),
+  );
+  const writeUser = useDebouncedCallback(
+    (value: string) => onFiltersChange({ user: value === "" ? undefined : value }),
   );
 
-  const handleModelChange = (value: string) => {
-    setDraftModel(value);
-    if (modelTimerRef.current) clearTimeout(modelTimerRef.current);
-    modelTimerRef.current = setTimeout(() => {
-      onFiltersChange({ model: value === "" ? undefined : value });
-    }, 300);
-  };
-
-  const handleUserChange = (value: string) => {
-    setDraftUser(value);
-    if (userTimerRef.current) clearTimeout(userTimerRef.current);
-    userTimerRef.current = setTimeout(() => {
-      onFiltersChange({ user: value === "" ? undefined : value });
-    }, 300);
-  };
-
   const handleReset = () => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (modelTimerRef.current) clearTimeout(modelTimerRef.current);
-    if (userTimerRef.current) clearTimeout(userTimerRef.current);
+    // Drop pending writes first, so a debounced value cannot land after reset.
+    writeQ.flush();
+    writeModel.flush();
+    writeUser.flush();
     setDraftQ("");
     setDraftModel("");
     setDraftUser("");
@@ -114,10 +82,13 @@ export default function LogsFilters({
     <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
       <SearchInput
         value={draftQ}
-        onChange={handleQChange}
+        onChange={(value) => {
+          setDraftQ(value);
+          writeQ(value);
+        }}
         placeholder="Cari request ID, model, user…"
         ariaLabel="Cari log"
-        className="w-64 max-w-full"
+        className="w-full sm:w-64 sm:max-w-full"
       />
       <Select
         value={providerFilter}
@@ -141,17 +112,23 @@ export default function LogsFilters({
       </Select>
       <SearchInput
         value={draftModel}
-        onChange={handleModelChange}
+        onChange={(value) => {
+          setDraftModel(value);
+          writeModel(value);
+        }}
         placeholder="Model persis…"
         ariaLabel="Filter model"
-        className="w-44 max-w-full"
+        className="w-full sm:w-44 sm:max-w-full"
       />
       <SearchInput
         value={draftUser}
-        onChange={handleUserChange}
+        onChange={(value) => {
+          setDraftUser(value);
+          writeUser(value);
+        }}
         placeholder="User (key:acme)…"
         ariaLabel="Filter user"
-        className="w-44 max-w-full"
+        className="w-full sm:w-44 sm:max-w-full"
       />
       <Select
         value={statusFilter}

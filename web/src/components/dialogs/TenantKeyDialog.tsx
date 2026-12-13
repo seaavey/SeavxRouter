@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/apiEndpoints"
 import { type CreatedTenantKey, type TenantKey } from "@/lib/apiTypes";
+import { qk } from "@/lib/queryKeys";
 import useSonner from "@/hooks/useSonner";
 import { Button, Input, Label, ResponsiveDialog } from "@/components/ui";
 
@@ -38,7 +39,7 @@ export default function TenantKeyDialog({
   const [open, setOpen] = useState(true);
 
   const invalidate = () =>
-    void qc.invalidateQueries({ queryKey: ["keys"] });
+    void qc.invalidateQueries({ queryKey: qk.keys });
 
   const createKey = useMutation({
     mutationFn: () =>

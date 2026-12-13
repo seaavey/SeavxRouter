@@ -4,6 +4,7 @@ import { KeyRound, Route, ShieldPlus } from "lucide-react";
 import useAuth from "@/hooks/useAuth";
 import { api } from "@/lib/apiEndpoints";
 import { adminAuthInfoQueryOptions } from "@/lib/queries";
+import { qk } from "@/lib/queryKeys";
 import type { ApiError } from "@/lib/apiClient";
 import { Input, Label } from "@/components/ui";
 
@@ -35,7 +36,7 @@ export default function LockScreen({
   const setupAllowed = needsSetup && info.data?.setup_allowed === true;
 
   const afterAuth = async () => {
-    await qc.invalidateQueries({ queryKey: ["probe"] });
+    await qc.invalidateQueries({ queryKey: qk.probe });
     onUnlock();
   };
 

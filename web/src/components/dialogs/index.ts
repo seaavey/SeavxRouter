@@ -4,5 +4,4 @@
 export { default as AddModelDialog } from "./AddModelDialog";
 export { AddProviderDialog } from "./AddProviderDialog";
 export { default as ComboDialog } from "./ComboDialog";
-export { default as PriceOverrideDialog } from "./PriceOverrideDialog";
 export { default as TenantKeyDialog } from "./TenantKeyDialog";

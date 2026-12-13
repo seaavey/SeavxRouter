@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import type { AdminStatus, ProviderQuota } from "@/lib/apiTypes";
+import { isUnusableStatus } from "@/lib/accountStatus";
 import { Badge, Skeleton, StatusDot, fmtNum, fmtUptime } from "@/components/ui";
 import CopyValue from "./CopyValue";
 
@@ -62,13 +63,20 @@ export function readinessItems(
     });
   }
   const expired = (accounts ?? []).some(
-    (a) => a.access_token_expires_at && new Date(a.access_token_expires_at).getTime() <= Date.now(),
+    (a) =>
+      a.access_token_expires_at &&
+      new Date(a.access_token_expires_at).getTime() <= Date.now(),
   );
-  if (expired) {
+  const broken = (accounts ?? []).some((a) => isUnusableStatus(a.status));
+  if (expired || broken) {
     items.push({
       tone: "warning",
-      title: "Ada token akun kedaluwarsa",
-      detail: "Login ulang provider terkait dari terminal: seavxrouter login <provider>.",
+      title: expired
+        ? "Ada token akun kedaluwarsa"
+        : "Ada akun yang tidak bisa dipakai",
+      detail: expired
+        ? "Login ulang provider terkait dari terminal: seavxrouter login <provider>."
+        : "Periksa status akun di halaman provider terkait.",
       to: "/providers",
     });
   }

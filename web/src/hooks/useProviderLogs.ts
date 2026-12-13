@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSSE } from "@/hooks/useSSE";
-import type { LogEntry } from "@/lib/apiTypes";
+import useLiveLogs from "@/hooks/useLiveLogs";
 import mergeLogEntries from "@/lib/logs";
 import { logStatsQueryOptions, logsQueryOptions } from "@/lib/queries";
+import { qk } from "@/lib/queryKeys";
 
 /**
  * Operator logs for one provider: the 100-log snapshot merged with the
@@ -21,15 +21,19 @@ export default function useProviderLogs(name: string, hasUsageHistory: boolean) 
 
   // Log operator ini: snapshot 100 log terakhir + live-tail SSE, dinomori
   // ulang tanpa duplikasi. Hanya log milik provider ini yang dipakai.
+  // Request baru selesai juga menyegarkan statistik header dari ledger server,
+  // throttled 1,5 dtk (leading + trailing) agar stream deras tidak membanjiri
+  // backend.
   const snapshot = useMemo(
     () => (logsQ.data?.data ?? []).filter((l) => l.provider === name),
     [logsQ.data, name],
   );
-  const live = useSSE<LogEntry>({
-    path: "/v1/logging/stream",
-    event: "log",
+  const live = useLiveLogs({
     enabled: !logsQ.isPending && !logsQ.isError,
     limit: 100,
+    onNewLog: () => {
+      void qc.invalidateQueries({ queryKey: qk.logStats() });
+    },
   });
   // Log live milik provider ini yang belum tercermin di snapshot/jendela
   // (request baru selesai), digabung tanpa duplikasi id.
@@ -41,19 +45,6 @@ export default function useProviderLogs(name: string, hasUsageHistory: boolean) 
       ).slice(0, 100),
     [live.messages, name, snapshot],
   );
-
-  // Request baru selesai: segarkan statistik header dari ledger server,
-  // di-throttle agar stream deras tidak membanjiri backend.
-  const lastLiveId = live.messages[0]?.id;
-  const seenLiveId = useRef<string | undefined>(undefined);
-  const lastStatsRefresh = useRef(0);
-  useEffect(() => {
-    if (!lastLiveId || lastLiveId === seenLiveId.current) return;
-    seenLiveId.current = lastLiveId;
-    if (Date.now() - lastStatsRefresh.current < 1500) return;
-    lastStatsRefresh.current = Date.now();
-    void qc.invalidateQueries({ queryKey: ["log-stats"] });
-  }, [lastLiveId, qc]);
 
   const requestStats = statsQ.data?.data;
   const logTotal = requestStats?.requests ?? 0;

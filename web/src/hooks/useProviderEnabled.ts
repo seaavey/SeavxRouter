@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/apiEndpoints";
+import { qk } from "@/lib/queryKeys";
 import { formatProviderName } from "@/lib/providers";
 import useSonner from "@/hooks/useSonner";
 
@@ -18,10 +19,10 @@ export default function useProviderEnabled() {
     mutationFn: ({ name, disabled }: { name: string; disabled: boolean }) =>
       api.setProviderDisabled(name, disabled),
     onSuccess: (_data, variables) => {
-      void qc.invalidateQueries({ queryKey: ["admin-providers"] });
-      void qc.invalidateQueries({ queryKey: ["admin-models"] });
-      void qc.invalidateQueries({ queryKey: ["models"] });
-      void qc.invalidateQueries({ queryKey: ["quota"] });
+      void qc.invalidateQueries({ queryKey: qk.adminProviders });
+      void qc.invalidateQueries({ queryKey: qk.adminModels });
+      void qc.invalidateQueries({ queryKey: qk.models });
+      void qc.invalidateQueries({ queryKey: qk.quota });
       const label = formatProviderName(variables.name);
       toast.success(
         variables.disabled

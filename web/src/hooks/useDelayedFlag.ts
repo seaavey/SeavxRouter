@@ -1,12 +1,10 @@
-// useDelayedFlag — `true` setelah `ms` sejak mount. Dipakai kerangka halaman
-// supaya skeleton tidak berkedip satu frame saat data sudah ada di cache.
-import { useEffect, useState } from 'react'
+// useDelayedFlag - `true` after `ms` since mount. Used by page skeletons so
+// they do not flash one frame when data is already in the cache.
+//
+// It is useDelayedBusy held busy forever: the flag only ever turns on, so the
+// timer logic lives in one place instead of two near-identical hooks.
+import useDelayedBusy from './useDelayedBusy'
 
 export default function useDelayedFlag(ms: number): boolean {
-  const [on, setOn] = useState(false)
-  useEffect(() => {
-    const id = setTimeout(() => setOn(true), ms)
-    return () => clearTimeout(id)
-  }, [ms])
-  return on
+  return useDelayedBusy(true, ms)
 }

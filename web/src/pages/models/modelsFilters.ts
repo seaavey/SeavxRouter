@@ -1,3 +1,5 @@
+import { patchSearch, parseParam, parseText } from "@/lib/searchParams";
+
 export type ModelsStatusFilter = "all" | "visible" | "hidden" | "custom";
 
 export interface ModelsSearch {
@@ -22,31 +24,25 @@ export const DEFAULT_STATUS_FILTER: ModelsStatusFilter = "visible";
 const STATUS_FILTERS: ModelsStatusFilter[] = ["all", "visible", "hidden", "custom"];
 
 /**
- * Validasi search params mentah dari URL menjadi `ModelsSearch`. Nilai yang
- * tidak dikenal atau sama dengan bawaan dibuang, jadi URL yang dibagikan
- * selalu bersih dan halaman tidak pernah membaca nilai liar.
+ * Validate raw search params into `ModelsSearch`. Unknown values and values
+ * equal to a default are dropped, so a shared URL stays clean and the page
+ * never reads a wild value.
  */
 export function parseModelsSearch(search: Record<string, unknown>): ModelsSearch {
   const out: ModelsSearch = {};
-  if (typeof search.q === "string" && search.q !== "") out.q = search.q;
-  if (
-    typeof search.provider === "string" &&
-    search.provider !== "" &&
-    search.provider !== "all"
-  ) {
-    out.provider = search.provider;
-  }
-  if (STATUS_FILTERS.includes(search.status as ModelsStatusFilter)) {
-    const status = search.status as ModelsStatusFilter;
-    if (status !== DEFAULT_STATUS_FILTER) out.status = status;
-  }
+  const q = parseText(search.q);
+  if (q !== undefined) out.q = q;
+  const provider = parseText(search.provider, "all");
+  if (provider !== undefined) out.provider = provider;
+  const status = parseParam(search.status, STATUS_FILTERS, DEFAULT_STATUS_FILTER);
+  if (status !== undefined) out.status = status;
   return out;
 }
 
-/** Terapkan patch ke search sekarang, lalu normalisasi ulang lewat parser. */
+/** Apply a patch to the current search, then normalize through the parser. */
 export function withModelsSearchPatch(
   current: ModelsSearch,
   patch: Partial<ModelsSearch>,
 ): ModelsSearch {
-  return parseModelsSearch({ ...current, ...patch });
+  return patchSearch(current, patch, parseModelsSearch);
 }

@@ -391,7 +391,7 @@ export default function ResponsiveDialog({
         )}
 
         {footer && (
-          <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 [&>button]:max-sm:flex-1">
             {footer}
           </div>
         )}

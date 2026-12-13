@@ -58,5 +58,6 @@ export function faviconProxyUrl(baseUrl: string): string {
 export function providerIcon(name: string, baseUrl?: string): string {
   const slug = ALIASES[name.toLowerCase()] ?? name.toLowerCase().trim()
   if (LOCAL_LOGOS.has(slug)) return `${import.meta.env.BASE_URL}providers/${slug}.png`
-  return faviconUsable(baseUrl) ? faviconProxyUrl(baseUrl!) : ''
+  if (baseUrl !== undefined && faviconUsable(baseUrl)) return faviconProxyUrl(baseUrl)
+  return ''
 }

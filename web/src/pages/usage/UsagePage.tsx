@@ -1,14 +1,18 @@
 import { useCallback, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Download } from "lucide-react";
 import {
+  logHistoryQueryOptions,
   usageGranularity,
   usageGroupedQueryOptions,
 } from "@/lib/queries";
+import { qk } from "@/lib/queryKeys";
 import { downloadCsv } from "@/lib/csv";
 import { Button, PageHeader } from "@/components/ui";
 import cn from "@/lib/cn";
+import LiveStatus from "@/components/LiveStatus";
+import useLiveLogs from "@/hooks/useLiveLogs";
 import UsageStats from "./UsageStats";
 import UsageTrendCard from "./UsageTrendCard";
 import UsageBreakdownCard from "./UsageBreakdownCard";
@@ -32,6 +36,7 @@ import {
   type UsageSort,
   type UsageSortKey,
 } from "./usageMetrics";
+import { mergeLiveUsage, sumUsageRows } from "./usageLive";
 
 /**
  * Usage analytics: KPI cards, a trend chart and a sortable breakdown table.
@@ -51,7 +56,7 @@ export default function UsagePage() {
     (patch: Partial<UsageSearch>) => {
       void navigate({
         to: "/usage",
-        search: (prev) => withUsageSearchPatch(prev, patch),
+        search: (prev: UsageSearch) => withUsageSearchPatch(prev, patch),
       });
     },
     [navigate],
@@ -63,6 +68,49 @@ export default function UsagePage() {
     usageGroupedQueryOptions(usageGranularity(range), range),
   );
   const breakdownQ = useQuery(usageGroupedQueryOptions(groupBy, range));
+  // Halaman pertama tabel log membawa id request yang sudah dihitung server;
+  // dipakai untuk mendedupe entri live (bukan untuk ditampilkan).
+  const historyQ = useQuery(
+    logHistoryQueryOptions({ limit: 100, offset: 0, sort: "timestamp:desc" }),
+  );
+
+  // Live-tail SSE: request yang baru selesai disisipkan ke baris usage
+  // (KPI, tren, dan rincian) sebelum snapshot server memuatnya. Entri yang
+  // id-nya sudah ada di tabel log (server sudah menghitungnya) dilewati
+  // supaya tidak terhitung dua kali. Entri baru juga menyegarkan query server
+  // (yang membawa biaya & rincian provider/model), throttled 1,5 dtk.
+  const qc = useQueryClient();
+  const live = useLiveLogs({
+    limit: 200,
+    onNewLog: () => {
+      void qc.invalidateQueries({ queryKey: qk.usageGrouped() });
+      void qc.invalidateQueries({ queryKey: qk.logHistory() });
+    },
+  });
+  const covered = useMemo(
+    () => new Set(historyQ.data?.data?.map((entry) => entry.id) ?? []),
+    [historyQ.data],
+  );
+  const trendRows = useMemo(
+    () =>
+      mergeLiveUsage(
+        trendQ.data?.data ?? [],
+        live.messages,
+        usageGranularity(range),
+        covered,
+      ),
+    [trendQ.data, live.messages, range, covered],
+  );
+  const breakdownLiveRows = useMemo(
+    () =>
+      mergeLiveUsage(breakdownQ.data?.data ?? [], live.messages, groupBy, covered),
+    [breakdownQ.data, live.messages, groupBy, covered],
+  );
+  const liveTotals = useMemo(
+    () =>
+      live.messages.length > 0 ? sumUsageRows(trendRows) : trendQ.data?.totals,
+    [live.messages.length, trendRows, trendQ.data],
+  );
 
   const [sort, setSort] = useState<UsageSort>(DEFAULT_USAGE_SORT);
   const handleSort = useCallback((key: UsageSortKey) => {
@@ -70,8 +118,8 @@ export default function UsagePage() {
   }, []);
 
   const rows = useMemo(
-    () => breakdownRows(breakdownQ.data?.data ?? []),
-    [breakdownQ.data],
+    () => breakdownRows(breakdownLiveRows),
+    [breakdownLiveRows],
   );
   const sortedRows = useMemo(() => sortBreakdownRows(rows, sort), [rows, sort]);
   const totals = useMemo(() => sumBreakdownRows(rows), [rows]);
@@ -135,7 +183,11 @@ export default function UsagePage() {
         }
       />
 
-      <UsageStats totals={trendQ.data?.totals} pending={trendQ.isPending} />
+      <div className="flex items-center justify-end">
+        <LiveStatus status={live.status} count={live.messages.length} />
+      </div>
+
+      <UsageStats totals={liveTotals} pending={trendQ.isPending} />
 
       {initialLoad ? (
         skeletonVisible ? (
@@ -147,7 +199,7 @@ export default function UsagePage() {
         <>
           <UsageTrendCard
             range={range}
-            rows={trendQ.data?.data ?? []}
+            rows={trendRows}
             pending={trendQ.isPending}
             waiting={trendQ.isPlaceholderData}
             error={trendQ.isError ? trendQ.error : undefined}

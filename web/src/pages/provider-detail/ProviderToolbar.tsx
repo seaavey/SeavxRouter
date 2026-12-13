@@ -247,7 +247,7 @@ export function ProviderToolbar({
             id={menuId}
             role="menu"
             aria-label="Aksi provider"
-            className="animate-select-in absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-border bg-surface p-1 shadow-lg motion-reduce:animate-none"
+            className="animate-select-in absolute top-full right-0 z-30 mt-1 w-48 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-surface p-1 shadow-lg motion-reduce:animate-none"
             onKeyDown={onMenuKeyDown}
           >
             <Link

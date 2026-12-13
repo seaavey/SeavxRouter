@@ -1,3 +1,5 @@
+import { patchSearch, parseParam, parseText } from "@/lib/searchParams";
+
 export type LogStatusFilter = "all" | "2xx" | "4xx" | "5xx";
 export type LogRangeFilter = "all" | "1h" | "24h" | "7d";
 
@@ -33,28 +35,18 @@ export function parseLogsSearch(
   search: Record<string, unknown>,
 ): LogsSearch {
   const out: LogsSearch = {};
-  if (typeof search.q === "string" && search.q !== "") out.q = search.q;
-  if (
-    typeof search.provider === "string" &&
-    search.provider !== "" &&
-    search.provider !== "all"
-  ) {
-    out.provider = search.provider;
-  }
-  if (typeof search.model === "string" && search.model !== "") {
-    out.model = search.model;
-  }
-  if (typeof search.user === "string" && search.user !== "") {
-    out.user = search.user;
-  }
-  if (STATUS_FILTERS.includes(search.status as LogStatusFilter)) {
-    const status = search.status as LogStatusFilter;
-    if (status !== "all") out.status = status;
-  }
-  if (RANGE_FILTERS.includes(search.range as LogRangeFilter)) {
-    const range = search.range as LogRangeFilter;
-    if (range !== "all") out.range = range;
-  }
+  const q = parseText(search.q);
+  if (q !== undefined) out.q = q;
+  const provider = parseText(search.provider, "all");
+  if (provider !== undefined) out.provider = provider;
+  const model = parseText(search.model);
+  if (model !== undefined) out.model = model;
+  const user = parseText(search.user);
+  if (user !== undefined) out.user = user;
+  const status = parseParam(search.status, STATUS_FILTERS, "all");
+  if (status !== undefined) out.status = status;
+  const range = parseParam(search.range, RANGE_FILTERS, "all");
+  if (range !== undefined) out.range = range;
   return out;
 }
 
@@ -63,5 +55,5 @@ export function withLogsSearchPatch(
   current: LogsSearch,
   patch: Partial<LogsSearch>,
 ): LogsSearch {
-  return parseLogsSearch({ ...current, ...patch });
+  return patchSearch(current, patch, parseLogsSearch);
 }

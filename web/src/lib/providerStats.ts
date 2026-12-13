@@ -6,11 +6,7 @@
 // terbaru (default 1000 baris = batas retensi server) memakai endpoint
 // ringkasan — tanpa body request/response — supaya ringan.
 
-import { api } from './apiEndpoints'
 import { type LogEntry } from './apiTypes'
-
-/** Batas retensi log di server (`logRetention` di internal/httpapi/logging.go). */
-export const LOG_WINDOW = 1000
 
 export interface ProviderLogStats {
   /** Jumlah log provider ini di dalam jendela. */
@@ -69,9 +65,4 @@ export function summarizeProviderLogs(logs: LogEntry[], name: string): ProviderL
     p95Latency: p95,
     recent: mine,
   }
-}
-
-/** Ambil jendela log ringkasan terbaru untuk statistik provider. */
-export function fetchLogWindow(): Promise<LogEntry[]> {
-  return api.logs(LOG_WINDOW, 0, false).then((r) => r.data ?? [])
 }

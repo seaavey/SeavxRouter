@@ -1,57 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import {
-  Box,
-  ChartColumn,
-  FlaskConical,
-  KeyRound,
-  Layers,
-  LayoutDashboard,
-  ListChecks,
-  ScrollText,
-  Server,
-  Settings,
-  type LucideIcon,
-} from "lucide-react";
-
-// Navigasi dikelompokkan menurut pekerjaan, sesuai alur operasional:
-// ringkasan -> kelola konfigurasi -> observasi -> sistem.
-const NAV_GROUPS: {
-  label: string;
-  items: { to: string; label: string; icon: LucideIcon }[];
-}[] = [
-  {
-    label: "Overview",
-    items: [{ to: "/", label: "Dashboard", icon: LayoutDashboard }],
-  },
-  {
-    label: "Management",
-    items: [
-      { to: "/providers", label: "Providers", icon: Server },
-      { to: "/models", label: "Models", icon: Box },
-      { to: "/combo", label: "Combo", icon: Layers },
-      { to: "/playground", label: "Playground", icon: FlaskConical },
-    ],
-  },
-  {
-    label: "Observability",
-    items: [
-      { to: "/logs", label: "Logs", icon: ScrollText },
-      { to: "/usage", label: "Usage", icon: ChartColumn },
-    ],
-  },
-  {
-    label: "System",
-    items: [
-      { to: "/keys", label: "API Keys", icon: KeyRound },
-      { to: "/audit", label: "Audit", icon: ListChecks },
-      { to: "/settings", label: "Settings", icon: Settings },
-    ],
-  },
-];
+import { NAV_GROUPS } from "@/lib/navigation";
 
 /**
  * Main navigation, grouped by job. Shared by the desktop sidebar and the
- * mobile sheet; a tap closes the mobile sheet via onNavigate.
+ * mobile sheet; a tap closes the mobile sheet via onNavigate. The groups
+ * themselves live in lib/navigation.ts, together with the page titles.
  */
 export default function Navigation({ onNavigate }: { onNavigate: () => void }) {
   return (

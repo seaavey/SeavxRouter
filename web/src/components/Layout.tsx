@@ -1,28 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Route, X } from "lucide-react";
+import { X } from "lucide-react";
 import { adminStatusQueryOptions } from "@/lib/queries";
 import { formatProviderName } from "@/lib/providers";
+import { pageTitleFor } from "@/lib/navigation";
 import documentTitle from "@/lib/documentTitle";
 import useAdmin from "@/hooks/useAdmin";
 import useDocumentTitle from "@/hooks/useDocumentTitle";
 import useTheme from "@/hooks/useTheme";
-import Sidebar, { SidebarFooter } from "./Sidebar";
+import Sidebar, { SidebarBrand, SidebarFooter } from "./Sidebar";
 import Navigation from "./Navigation";
 import Topbar from "./Topbar";
-
-const PAGE_TITLES: { path: string; title: string }[] = [
-  { path: "/providers", title: "Providers" },
-  { path: "/models", title: "Models" },
-  { path: "/combo", title: "Combo" },
-  { path: "/playground", title: "Playground" },
-  { path: "/logs", title: "Logs" },
-  { path: "/usage", title: "Usage" },
-  { path: "/audit", title: "Audit" },
-  { path: "/settings", title: "Settings" },
-  { path: "/keys", title: "API Keys" },
-];
 
 /**
  * App shell: desktop sidebar, top bar, and the mobile navigation sheet.
@@ -40,10 +29,7 @@ export default function Layout({ connectionError }: { connectionError: boolean }
   const [mobileNav, setMobileNav] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  const pageTitle =
-    PAGE_TITLES.find(
-      (p) => pathname === p.path || pathname.startsWith(`${p.path}/`),
-    )?.title ?? "Dashboard";
+  const pageTitle = pageTitleFor(pathname);
 
   // Halaman detail provider (/providers/$name): nama provider jadi segmen
   // terakhir di header, diformat sama seperti nama di tabel Providers.
@@ -131,18 +117,13 @@ export default function Layout({ connectionError }: { connectionError: boolean }
             id="mobile-nav"
             className="absolute inset-y-0 left-0 flex w-72 flex-col bg-bg shadow-xl"
           >
-            <div className="flex h-14 items-center justify-between border-b border-border px-4">
-              <span className="flex items-center gap-2.5">
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ink text-bg">
-                  <Route size={15} aria-hidden="true" />
-                </span>
-                <p className="text-[13px] font-semibold tracking-tight">
-                  SeavxRouter
-                </p>
-              </span>
+            <div className="flex h-14 items-center justify-between border-b border-border pr-4">
+              <div className="min-w-0 flex-1">
+                <SidebarBrand />
+              </div>
               <button
                 onClick={closeMobileNav}
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                 aria-label="Tutup navigasi"
               >
                 <X size={15} aria-hidden="true" />

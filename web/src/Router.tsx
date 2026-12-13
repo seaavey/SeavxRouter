@@ -32,7 +32,6 @@ const LogDetailPage = lazy(() => import('./pages/logs/LogDetailPage'))
 const SettingsPage = lazy(() => import('./pages/settings/SettingsPage'))
 const KeysPage = lazy(() => import('./pages/keys/KeysPage'))
 const ModelsPage = lazy(() => import('./pages/models/ModelsPage'))
-const PlaygroundPage = lazy(() => import('./pages/playground/PlaygroundPage'))
 const UsagePage = lazy(() => import('./pages/usage/UsagePage'))
 const AuditPage = lazy(() => import('./pages/audit/AuditPage'))
 
@@ -154,16 +153,6 @@ export const modelsRoute = createRoute({
   component: ModelsPage,
 })
 
-// ?model= lets the Models page deep-link into a prefilled Playground test.
-export const playgroundRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/playground',
-  validateSearch: (search: Record<string, unknown>): { model?: string } => ({
-    model: typeof search.model === 'string' && search.model !== '' ? search.model : undefined,
-  }),
-  component: PlaygroundPage,
-})
-
 // Range and grouping live in the URL (?range=7d&groupBy=provider) so the
 // view survives refresh and is restored by browser back/forward.
 export const usageRoute = createRoute({
@@ -190,7 +179,6 @@ export const routeTree = rootRoute.addChildren([
   settingsRoute,
   keysRoute,
   modelsRoute,
-  playgroundRoute,
   usageRoute,
   auditRoute,
 ])

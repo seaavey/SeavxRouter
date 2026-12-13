@@ -34,13 +34,13 @@ export default function SelectionDock({
         <span className="font-medium text-ink">{fmtNum(selectedCount)}</span>{" "}
         dipilih
       </span>
-      <Button variant="ghost" size="sm" className="h-8" onClick={onCancel} disabled={busy}>
+      <Button variant="ghost" size="sm" className="h-8 max-sm:h-9" onClick={onCancel} disabled={busy}>
         Batal
       </Button>
       <Button
         variant="ghost"
         size="sm"
-        className="h-8"
+        className="h-8 max-sm:h-9"
         onClick={onShow}
         disabled={busy || selectedHiddenCount === 0}
         aria-label={`Tampilkan ${fmtNum(selectedHiddenCount)} model terpilih`}
@@ -51,7 +51,7 @@ export default function SelectionDock({
       <Button
         variant="danger"
         size="sm"
-        className="h-8"
+        className="h-8 max-sm:h-9"
         onClick={onHide}
         disabled={busy || selectedVisibleCount === 0}
         aria-label={`Sembunyikan ${fmtNum(selectedVisibleCount)} model terpilih`}

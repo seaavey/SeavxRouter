@@ -17,6 +17,7 @@ import useSonner from "@/hooks/useSonner";
 import { logDetailQueryOptions } from "@/lib/queries";
 import cn from "@/lib/cn";
 import { hasPayload, prettyPayload } from "./logPayload";
+import StatusExplanation from "./StatusExplanation";
 import type { LogsSearch } from "./logFilters";
 
 /**
@@ -137,6 +138,8 @@ function LogDetailContent({ detail }: { detail: LogEntry }) {
           </span>
         </p>
       </header>
+
+      <StatusExplanation detail={detail} />
 
       <section className="space-y-2 border-t border-border pt-4">
         <h2 className="text-[12px] font-medium text-ink">Request</h2>

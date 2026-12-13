@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/apiEndpoints";
+import { qk } from "@/lib/queryKeys";
 import type { ProviderModelRow } from "@/lib/providers";
 
 function invalidateCatalog(qc: QueryClient) {
-  void qc.invalidateQueries({ queryKey: ["admin-models"] });
-  void qc.invalidateQueries({ queryKey: ["models"] });
-  void qc.invalidateQueries({ queryKey: ["admin-providers"] });
+  void qc.invalidateQueries({ queryKey: qk.adminModels });
+  void qc.invalidateQueries({ queryKey: qk.models });
+  void qc.invalidateQueries({ queryKey: qk.adminProviders });
 }
 
 /** Toasts for the visibility mutations. The card renders them (JSX lives

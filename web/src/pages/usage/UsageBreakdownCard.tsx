@@ -16,6 +16,7 @@ import {
   fmtUsd,
 } from "@/components/ui";
 import cn from "@/lib/cn";
+import useNewIds from "@/hooks/useNewIds";
 import UsageBreakdownSkeleton from "@/components/skeletons/usage/UsageBreakdownSkeleton";
 import {
   fmtPercent1,
@@ -81,6 +82,18 @@ export default function UsageBreakdownCard({
         .map((row) => `${row.group}:${row.requests}:${row.total}:${row.cost}`)
         .join("|"),
     [rows],
+  );
+  // Baris yang angkanya berubah (entri live menambah bucket yang sama, atau
+  // baris baru muncul) disorot sekali; baris lain diam.
+  const changed = useNewIds(
+    useMemo(
+      () =>
+        rows.map(
+          (row) =>
+            `${row.group}:${row.requests}:${row.total}:${row.cost}`,
+        ),
+      [rows],
+    ),
   );
 
   return (
@@ -177,7 +190,12 @@ export default function UsageBreakdownCard({
               {rows.map((row, index) => (
                 <tr
                   key={row.group || `row-${index}`}
-                  className="border-b border-border/60 transition-colors last:border-0 hover:bg-surface-2/40"
+                  className={cn(
+                    "border-b border-border/60 transition-colors last:border-0 hover:bg-surface-2/40",
+                    changed.has(
+                      `${row.group}:${row.requests}:${row.total}:${row.cost}`,
+                    ) && "animate-row-enter motion-reduce:animate-none",
+                  )}
                 >
                   <td
                     className="max-w-64 truncate px-4 py-2 font-mono text-[12px]"

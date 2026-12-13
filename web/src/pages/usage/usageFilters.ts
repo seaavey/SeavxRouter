@@ -1,4 +1,5 @@
 import type { UsageGroupBy, UsageRange } from "@/lib/queries";
+import { patchSearch } from "@/lib/searchParams";
 
 /** Range filter for the Usage page: the three server ranges plus all-time. */
 export type UsageRangeFilter = UsageRange | "all";
@@ -73,5 +74,5 @@ export function withUsageSearchPatch(
   current: UsageSearch,
   patch: Partial<UsageSearch>,
 ): UsageSearch {
-  return parseUsageSearch({ ...current, ...patch });
+  return patchSearch(current, patch, parseUsageSearch);
 }

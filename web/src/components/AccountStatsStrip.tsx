@@ -1,5 +1,6 @@
 import { remainingTone, TONE_TEXT } from "@/lib/accountFormatters";
 import { type AccountStats } from "@/lib/providers";
+import cn from "@/lib/cn";
 import { Skeleton, fmtClock, fmtDate, fmtNum, fmtPercent, fmtTime } from "./ui";
 
 /**
@@ -22,7 +23,7 @@ export default function AccountStatsStrip({
 
   return (
     <dl
-      className="grid grid-cols-3 divide-x divide-border border-b border-border"
+      className="grid grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0"
       aria-busy={pending || undefined}
     >
       {pending ? (
@@ -106,7 +107,10 @@ function AccountStatCell({
           <dt className="truncate text-[11px] text-muted">{label}</dt>
           <dd className="min-w-0">
             <p
-              className={`mt-0.5 text-[19px] leading-6 font-semibold tracking-tight tabular-nums ${color}`}
+              className={cn(
+                "mt-0.5 text-[19px] leading-6 font-semibold tracking-tight tabular-nums",
+                color,
+              )}
             >
               {value}
             </p>

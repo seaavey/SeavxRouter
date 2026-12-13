@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef } from "react";
-import { useSSE } from "@/hooks/useSSE";
-import { type LogEntry } from "@/lib/apiTypes";
+import { useMemo } from "react";
+import useLiveLogs from "@/hooks/useLiveLogs";
 import mergeLogEntries from "@/lib/logs";
+import cn from "@/lib/cn";
+import { qk } from "@/lib/queryKeys";
 import {
   adminStatusQueryOptions,
   compressionQueryOptions,
@@ -65,51 +66,20 @@ export default function DashboardPage() {
   // dihitung server dari seluruh ledger statistik, bukan dari tabel ini.
   const snapshot = logsQ.data?.data ?? [];
   // Live-tail: pesan baru dari /v1/logging/stream ditaruh di depan snapshot,
-  // de-dupe by id, dan dipotong 100 supaya tabel tetap ringkas.
-  const live = useSSE<LogEntry>({
-    path: "/v1/logging/stream",
-    event: "log",
+  // de-dupe by id, dan dipotong 100 supaya tabel tetap ringkas. Tiap log baru
+  // juga menyegarkan ringkasan pemakaian dan statistik request (throttled
+  // 1,5 dtk, leading + trailing) supaya angka ikut bergerak tanpa menunggu
+  // stale 60 dtk.
+  const qc = useQueryClient();
+  const live = useLiveLogs({
     enabled: !logsQ.isPending && !logsQ.isError,
     limit: 100,
-  });
-
-  // Tiap log baru dari SSE, segarkan ringkasan pemakaian (Permintaan/Token/
-  // Biaya) dan statistik request supaya AnimatedNumber ikut bergerak, bukan
-  // nunggu stale 60 dtk. Di-throttle ~1,5 dtk (leading + trailing) supaya
-  // stream deras tidak membanjiri backend, tapi log terakhir tetap memicu
-  // satu refresh.
-  const qc = useQueryClient();
-  const lastLiveId = live.messages[0]?.id;
-  const seenLiveId = useRef<string | undefined>(undefined);
-  const lastRefresh = useRef(0);
-  const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
-  useEffect(() => {
-    if (!lastLiveId || lastLiveId === seenLiveId.current) return;
-    seenLiveId.current = lastLiveId;
-    const refresh = () => {
-      lastRefresh.current = Date.now();
-      void qc.invalidateQueries({ queryKey: ["usage", range] });
-      void qc.invalidateQueries({ queryKey: ["usage-by-provider", range] });
-      void qc.invalidateQueries({ queryKey: ["log-stats"] });
-    };
-    const wait = 1500 - (Date.now() - lastRefresh.current);
-    if (wait <= 0) {
-      refresh();
-    } else if (!refreshTimer.current) {
-      refreshTimer.current = setTimeout(() => {
-        refreshTimer.current = undefined;
-        refresh();
-      }, wait);
-    }
-  }, [lastLiveId, qc, range]);
-  useEffect(
-    () => () => {
-      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    onNewLog: () => {
+      void qc.invalidateQueries({ queryKey: qk.usage(range) });
+      void qc.invalidateQueries({ queryKey: qk.usageByProvider(range) });
+      void qc.invalidateQueries({ queryKey: qk.logStats() });
     },
-    [],
-  );
+  });
   // Memoized: RecentRequestsCard feeds this to useReactTable, whose core
   // row model auto-resets pagination (setState) whenever the data array
   // identity changes. A fresh array on every render therefore loops:
@@ -135,11 +105,12 @@ export default function DashboardPage() {
                 key={r.value}
                 onClick={() => void navigate({ search: { range: r.value } })}
                 aria-pressed={range === r.value}
-                className={`h-7 rounded-md px-2.5 text-[12px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none ${
+                className={cn(
+                  "h-7 rounded-md px-2.5 text-[12px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none",
                   range === r.value
                     ? "bg-surface-2 text-ink"
-                    : "text-muted hover:text-ink"
-                }`}
+                    : "text-muted hover:text-ink",
+                )}
               >
                 {r.label}
               </button>

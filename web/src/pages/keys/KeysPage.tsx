@@ -10,9 +10,11 @@ import {
 } from "@tanstack/react-table";
 import { Plus } from "lucide-react";
 import { api } from "@/lib/apiEndpoints";
+import { normalizeKeys } from "@/lib/apiNormalizers";
 import { type ApiError } from "@/lib/apiClient";
 import { type TenantKey } from "@/lib/apiTypes";
 import { keysQueryOptions, adminStatusQueryOptions, usageByUserMonthQueryOptions } from "@/lib/queries";
+import { qk } from "@/lib/queryKeys";
 import useSonner from "@/hooks/useSonner";
 import { TenantKeyDialog } from "@/components/dialogs";
 import {
@@ -33,15 +35,6 @@ import KeysTable from "./KeysTable";
 
 type KeyFilter = "all" | "active" | "revoked";
 type DialogState = { mode: "create" } | { mode: "edit"; key: TenantKey } | null;
-
-/** GET /v1/keys replies { keys: [...] }; older shapes used { data: [...] }. */
-function normalizeKeys(
-  res: { keys: TenantKey[] } | { data: TenantKey[] } | TenantKey[],
-): TenantKey[] {
-  if (Array.isArray(res)) return res;
-  if ("keys" in res) return res.keys ?? [];
-  return res.data ?? [];
-}
 
 export default function KeysPage() {
   const qc = useQueryClient();
@@ -99,7 +92,7 @@ export default function KeysPage() {
         </>,
       );
       setPendingDelete(null);
-      void qc.invalidateQueries({ queryKey: ["keys"] });
+      void qc.invalidateQueries({ queryKey: qk.keys });
     },
     onError: (e) =>
       toast.error(`Gagal me-revoke key: ${(e as Error).message}`),

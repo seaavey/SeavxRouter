@@ -267,20 +267,6 @@ export interface AdminCombo {
   [k: string]: unknown
 }
 
-export interface PricingEntry {
-  key: string
-  input: number
-  output: number
-  cached: number
-}
-
-export interface PricingResponse {
-  object: string
-  source?: string
-  pricing_file?: string
-  data: PricingEntry[]
-}
-
 export interface AuditEntry {
   id: number
   ts: string
@@ -302,6 +288,16 @@ export interface TenantKey {
 }
 export interface CreatedTenantKey extends TenantKey {
   key: string
+}
+
+/** POST /v1/admin/providers: a custom provider after key verification. */
+export interface CustomProviderResult {
+  name: string
+  base_url: string
+  models: string[]
+  model_count: number
+  note?: string
+  restart_required: boolean
 }
 
 /** GET /v1/admin/auth: keadaan login panel sebelum kredensial dikirim. */

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useDebouncedCallback } from "@/lib/searchParams";
 import {
   DEFAULT_STATUS_FILTER,
   type ModelsSearch,
@@ -19,18 +20,10 @@ export default function useModelsFilters() {
     search.status ?? DEFAULT_STATUS_FILTER,
   );
 
-  const pendingWrite = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const writeToUrl = useCallback(
-    (next: ModelsSearch) => {
-      if (pendingWrite.current) clearTimeout(pendingWrite.current);
-      pendingWrite.current = setTimeout(() => {
-        void navigate({ to: "/models", search: next, replace: true });
-        pendingWrite.current = null;
-      }, 300);
-    },
-    [navigate],
-  );
+  // Timer debounce dibersihkan saat unmount oleh hook bersama.
+  const writeToUrl = useDebouncedCallback((next: ModelsSearch) => {
+    void navigate({ to: "/models", search: next, replace: true });
+  });
 
   const updateFilters = useCallback(
     (patch: Partial<ModelsSearch>) => {

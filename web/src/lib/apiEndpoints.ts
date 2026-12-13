@@ -1,5 +1,5 @@
 import { apiFetch } from './apiClient'
-import type { AdminAuthInfo, AdminCombo, AdminModel, AdminProvider, AdminSession, AdminStatus, AuditEntry, CompressionResponse, CreatedTenantKey, LogBucketsResponse, LogEntry, LogHistoryParams, LogStatsResponse, LogsResponse, ModelItem, ModelsResponse, PricingResponse, QuotaResponse, TenantKey, UsageResponse } from './apiTypes'
+import type { AdminAuthInfo, AdminCombo, AdminModel, AdminProvider, AdminSession, AdminStatus, AuditEntry, CompressionResponse, CreatedTenantKey, CustomProviderResult, LogBucketsResponse, LogEntry, LogHistoryParams, LogStatsResponse, LogsResponse, ModelItem, ModelsResponse, QuotaResponse, TenantKey, UsageResponse } from './apiTypes'
 
 // ---------------------------------------------------------------------------
 // Pemanggilan endpoint
@@ -63,11 +63,6 @@ export const api = {
     return apiFetch<LogBucketsResponse>(`/v1/logging/buckets${qs ? `?${qs}` : ''}`)
   },
   log: (id: string) => apiFetch<LogEntry>(`/v1/logging/${encodeURIComponent(id)}`),
-  chat: (body: Record<string, unknown>) =>
-    apiFetch<Record<string, unknown>>('/v1/chat/completions', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
   adminStatus: () => apiFetch<AdminStatus>('/v1/admin/status'),
   /**
    * Ubah setting runtime dari panel: require_keys (opt-out manajemen key
@@ -81,12 +76,6 @@ export const api = {
       key_management_open?: boolean;
       admin_password?: string;
     }>('/v1/admin/settings', { method: 'POST', body: JSON.stringify(patch) }),
-  adminPricing: () => apiFetch<PricingResponse>('/v1/admin/pricing'),
-  setPrice: (key: string, price: { input: number; output: number; cached: number }) =>
-    apiFetch<{ key: string; persisted: boolean }>('/v1/admin/pricing', {
-      method: 'POST',
-      body: JSON.stringify({ key, ...price }),
-    }),
   updateCompression: (patch: { enabled?: boolean; min_bytes?: number; min_savings?: number }) =>
     apiFetch<CompressionResponse>('/v1/admin/compression', {
       method: 'POST',
@@ -94,8 +83,21 @@ export const api = {
     }),
   audit: (limit = 100) =>
     apiFetch<{ data: AuditEntry[] }>(`/v1/admin/audit?limit=${limit}`),
-  adminProviders: () =>
-    apiFetch<{ data: AdminProvider[] } | AdminProvider[]>('/v1/admin/providers'),
+  adminProviders: () => apiFetch<{ data: AdminProvider[] } | AdminProvider[]>('/v1/admin/providers'),
+  /**
+   * Daftarkan provider custom (OpenAI/Anthropic-compatible). Server
+   * memverifikasi API key dulu (katalog model + satu chat kecil); key yang
+   * gagal tidak disimpan.
+   */
+  addProvider: (
+    input: { name: string; base_url: string; api_key: string; type: 'openai' | 'anthropic' },
+    signal?: AbortSignal,
+  ) =>
+    apiFetch<CustomProviderResult>('/v1/admin/providers', {
+      method: 'POST',
+      body: JSON.stringify(input),
+      signal,
+    }),
   setProviderDisabled: (name: string, disabled: boolean) =>
     apiFetch<{ name: string; disabled: boolean }>(
       `/v1/admin/providers/${encodeURIComponent(name)}`,

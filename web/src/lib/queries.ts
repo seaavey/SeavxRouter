@@ -1,11 +1,12 @@
-// Konfigurasi query bersama (tanstack-query: queryOptions). Satu sumber
-// kebenaran untuk query key, queryFn, staleTime, dan gcTime — halaman
-// memakai opsi yang sama, jadi cache ['models'] dipakai bersama
-// Dashboard/Models/Playground/Logs tanpa duplikasi definisi.
+// Shared query configuration (TanStack Query queryOptions). One source of
+// truth for query key, queryFn, staleTime and gcTime: pages use the same
+// options, so the ['models'] cache is shared across Dashboard/Models/Logs
+// without duplicating definitions. Every key comes from lib/queryKeys, which
+// is also what invalidations import.
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { api } from './apiEndpoints'
 import type { UsageGroup } from './apiTypes'
-import { fetchLogWindow } from './providerStats'
+import { qk } from './queryKeys'
 
 export type UsageRange = '24h' | '7d' | '30d'
 
@@ -44,7 +45,7 @@ export function usageRangeStart(range: UsageRange | 'all'): string {
  */
 export const usageAllTimeQueryOptions = (provider: string) =>
   queryOptions({
-    queryKey: ['usage-all-time', provider],
+    queryKey: qk.usageAllTime(provider),
     queryFn: () => api.usage({ group_by: 'day', provider }),
     staleTime: 5 * 60_000,
     enabled: provider !== '',
@@ -52,7 +53,7 @@ export const usageAllTimeQueryOptions = (provider: string) =>
 
 export const probeQueryOptions = () =>
   queryOptions({
-    queryKey: ['probe'],
+    queryKey: qk.probe,
     queryFn: api.quota,
     retry: false,
     staleTime: 30_000,
@@ -65,7 +66,7 @@ export const probeQueryOptions = () =>
  */
 export const adminAuthInfoQueryOptions = () =>
   queryOptions({
-    queryKey: ['admin-auth-info'],
+    queryKey: qk.adminAuthInfo,
     queryFn: api.adminAuthInfo,
     retry: false,
     staleTime: 10_000,
@@ -73,7 +74,7 @@ export const adminAuthInfoQueryOptions = () =>
 
 export const modelsQueryOptions = () =>
   queryOptions({
-    queryKey: ['models'],
+    queryKey: qk.models,
     queryFn: api.models,
     // /v1/models bisa lambat di cold cache (~20 dtk per custom provider):
     // tahan cache 5 menit, jangan refetch tiap render/fokus.
@@ -84,14 +85,14 @@ export const modelsQueryOptions = () =>
 
 export const quotaQueryOptions = () =>
   queryOptions({
-    queryKey: ['quota'],
+    queryKey: qk.quota,
     queryFn: api.quota,
     staleTime: 60_000,
   })
 
 export const usageQueryOptions = (range: UsageRange) =>
   queryOptions({
-    queryKey: ['usage', range],
+    queryKey: qk.usage(range),
     queryFn: () => api.usage({ start: usageRangeStart(range) }),
     // Ganti rentang tidak boleh mengosongkan layar: tampilkan data rentang
     // sebelumnya sampai data baru tiba (tanpa skeleton berkedip).
@@ -101,7 +102,7 @@ export const usageQueryOptions = (range: UsageRange) =>
 
 export const usageByProviderQueryOptions = (range: UsageRange | 'all') =>
   queryOptions({
-    queryKey: ['usage-by-provider', range],
+    queryKey: qk.usageByProvider(range),
     queryFn: () => api.usage({ start: usageRangeStart(range), group_by: 'provider' }),
     placeholderData: keepPreviousData,
     staleTime: 60_000,
@@ -109,7 +110,7 @@ export const usageByProviderQueryOptions = (range: UsageRange | 'all') =>
 
 export const usageByModelQueryOptions = (range: UsageRange) =>
   queryOptions({
-    queryKey: ['usage-by-model', range],
+    queryKey: qk.usageByModel(range),
     queryFn: () => api.usage({ start: usageRangeStart(range), group_by: 'model' }),
     placeholderData: keepPreviousData,
     staleTime: 60_000,
@@ -124,7 +125,7 @@ export const usageByModelQueryOptions = (range: UsageRange) =>
  */
 export const usageBucketsQueryOptions = (provider: string, range: UsageRange | 'all') =>
   queryOptions({
-    queryKey: ['usage-buckets', provider, range, usageGranularity(range)],
+    queryKey: qk.usageBuckets(provider, range, usageGranularity(range)),
     queryFn: () =>
       api.usage({ start: usageRangeStart(range), group_by: usageGranularity(range), provider }),
     // Placeholder dari rentang sebelumnya hanya dipakai bila bentuk barisnya
@@ -137,21 +138,14 @@ export const usageBucketsQueryOptions = (provider: string, range: UsageRange | '
 
 export const compressionQueryOptions = () =>
   queryOptions({
-    queryKey: ['compression'],
+    queryKey: qk.compression,
     queryFn: api.compression,
     staleTime: 60_000,
   })
 
-export const recentLogsQueryOptions = () =>
-  queryOptions({
-    queryKey: ['logs-recent'],
-    queryFn: () => api.logs(10, 0, true),
-    staleTime: 15_000,
-  })
-
 export const logsQueryOptions = () =>
   queryOptions({
-    queryKey: ['logs', 100, 0],
+    queryKey: qk.logs(100, 0),
     queryFn: () => api.logs(100, 0, true),
     staleTime: 15_000,
   })
@@ -172,23 +166,15 @@ export interface LogStatsParams {
  */
 export const logStatsQueryOptions = (params: LogStatsParams = {}) =>
   queryOptions({
-    queryKey: ['log-stats', params],
+    queryKey: qk.logStats(params),
     queryFn: () => api.logStats({ ...params, start: params.start ?? usageRangeStart(params.range ?? 'all') }),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   })
 
 /**
- * Jendela log ringkasan (tanpa body) untuk statistik provider. Terpisah dari
- * logsQueryOptions yang memuat 100 log terbaru lengkap dengan request/response.
+ * Satu halaman history lengkap dari ledger stats (pagination server).
  */
-export const logWindowQueryOptions = () =>
-  queryOptions({
-    queryKey: ['logs-window', 1000],
-    queryFn: fetchLogWindow,
-    staleTime: 30_000,
-  })
-
 export interface LogHistoryQueryParams {
   limit: number
   offset: number
@@ -202,7 +188,7 @@ export interface LogHistoryQueryParams {
 /** Satu halaman history lengkap dari ledger stats (pagination server). */
 export const logHistoryQueryOptions = (params: LogHistoryQueryParams) =>
   queryOptions({
-    queryKey: ['log-history', params],
+    queryKey: qk.logHistory(params),
     queryFn: () => api.logHistory(params),
     placeholderData: keepPreviousData,
     staleTime: 15_000,
@@ -220,7 +206,7 @@ export interface LogBucketsQueryParams {
 /** Agregasi bucket waktu untuk chart tren dari seluruh history terfilter. */
 export const logBucketsQueryOptions = (params: LogBucketsQueryParams) =>
   queryOptions({
-    queryKey: ['log-buckets', params],
+    queryKey: qk.logBuckets(params),
     queryFn: () => api.logBuckets(params),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
@@ -228,7 +214,7 @@ export const logBucketsQueryOptions = (params: LogBucketsQueryParams) =>
 
 export const logDetailQueryOptions = (id: string | null) =>
   queryOptions({
-    queryKey: ['log', id],
+    queryKey: qk.logDetail(id),
     queryFn: () => api.log(id as string),
     enabled: !!id,
     staleTime: 60_000,
@@ -236,7 +222,7 @@ export const logDetailQueryOptions = (id: string | null) =>
 
 export const adminStatusQueryOptions = () =>
   queryOptions({
-    queryKey: ['admin-status'],
+    queryKey: qk.adminStatus,
     queryFn: api.adminStatus,
     staleTime: 30_000,
     retry: false,
@@ -244,7 +230,7 @@ export const adminStatusQueryOptions = () =>
 
 export const adminProvidersQueryOptions = () =>
   queryOptions({
-    queryKey: ['admin-providers'],
+    queryKey: qk.adminProviders,
     queryFn: api.adminProviders,
     staleTime: 60_000,
     retry: false,
@@ -252,7 +238,7 @@ export const adminProvidersQueryOptions = () =>
 
 export const adminCombosQueryOptions = () =>
   queryOptions({
-    queryKey: ['admin-combos'],
+    queryKey: qk.adminCombos,
     queryFn: api.adminCombos,
     staleTime: 30_000,
     retry: false,
@@ -260,7 +246,7 @@ export const adminCombosQueryOptions = () =>
 
 export const adminModelsQueryOptions = () =>
   queryOptions({
-    queryKey: ['admin-models'],
+    queryKey: qk.adminModels,
     queryFn: api.adminModels,
     staleTime: 30_000,
     retry: false,
@@ -268,23 +254,15 @@ export const adminModelsQueryOptions = () =>
 
 export const keysQueryOptions = () =>
   queryOptions({
-    queryKey: ['keys'],
+    queryKey: qk.keys,
     queryFn: api.keys,
-    staleTime: 30_000,
-    retry: false,
-  })
-
-export const adminPricingQueryOptions = () =>
-  queryOptions({
-    queryKey: ['admin-pricing'],
-    queryFn: api.adminPricing,
     staleTime: 30_000,
     retry: false,
   })
 
 export const auditQueryOptions = (limit = 100) =>
   queryOptions({
-    queryKey: ['admin-audit', limit],
+    queryKey: qk.adminAudit(limit),
     queryFn: () => api.audit(limit),
     staleTime: 30_000,
     retry: false,
@@ -294,7 +272,7 @@ export type UsageGroupBy = 'day' | 'hour' | 'provider' | 'model' | 'user' | 'end
 
 export const usageGroupedQueryOptions = (groupBy: UsageGroupBy, range: UsageRange | 'all') =>
   queryOptions({
-    queryKey: ['usage-grouped', groupBy, range],
+    queryKey: qk.usageGrouped(groupBy, range),
     queryFn: () =>
       api.usage({ start: usageRangeStart(range), group_by: groupBy }),
     placeholderData: keepPreviousData,
@@ -310,7 +288,7 @@ export function monthToDateStart(now: Date = new Date()): string {
 /** Month-to-date usage grouped by tenant user (`key:<name>` attribution). */
 export const usageByUserMonthQueryOptions = () =>
   queryOptions({
-    queryKey: ['usage-by-user-month'],
+    queryKey: qk.usageByUserMonth,
     queryFn: () => api.usage({ start: monthToDateStart(), group_by: 'user' }),
     placeholderData: keepPreviousData,
     staleTime: 60_000,

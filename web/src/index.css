@@ -52,6 +52,9 @@
   --animate-chart-dot-in: chart-dot-in 400ms ease-out 120ms both;
   /* Baris tabel Usage memudar halus saat data atau urutan berubah. */
   --animate-rows-in: rows-in 220ms ease-out;
+  /* Baris yang baru masuk dari live-tail SSE (Logs) menyorot singkat lalu
+   * memudar ke latar normal: satu kali jalan, bukan animasi berulang. */
+  --animate-row-enter: row-enter 1400ms ease-out;
   /* Panel dropdown Select: fade + geser sedikit, durasi pendek. */
   --animate-select-in: select-in 100ms ease-out;
 
@@ -182,6 +185,23 @@
     }
     to {
       opacity: 1;
+    }
+  }
+  @keyframes row-enter {
+    0% {
+      opacity: 0;
+      transform: translateY(-4px);
+      background-color: var(--color-accent-soft);
+    }
+    12% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    70% {
+      background-color: var(--color-accent-soft);
+    }
+    100% {
+      background-color: transparent;
     }
   }
 }

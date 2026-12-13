@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 import type { AdminStatus, LogStats, ProviderQuota } from "@/lib/apiTypes";
+import { accountStatusGroup } from "@/lib/accountStatus";
 import { Badge, CollapsibleRegion, fmtNum, fmtPercent } from "@/components/ui";
 import { versionedGet, versionedSet } from "@/lib/storage";
 import cn from "@/lib/cn";
@@ -39,7 +40,7 @@ export function deriveHealthAlerts(input: {
     if (provider.disabled) continue;
     for (const account of provider.accounts ?? []) {
       const label = account.email ?? account.account_id ?? provider.provider;
-      if (account.status === "limited") {
+      if (accountStatusGroup(account.status) === "limited") {
         alerts.push({
           id: `limited-${provider.provider}-${label}`,
           tone: "warning",

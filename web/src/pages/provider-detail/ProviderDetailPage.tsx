@@ -21,6 +21,7 @@ import {
 } from "@/components/ui";
 import { accountStats, accountsForRow } from "@/lib/providers";
 import { RECENT_LIMIT, type OverviewMetric } from "@/lib/providerRanges";
+import { qk } from "@/lib/queryKeys";
 import { ProviderToolbar, BackLink } from "./ProviderToolbar";
 import { ProviderHeader, OverviewMetrics } from "./Overview";
 import { UsageCard } from "./UsageCard";
@@ -101,7 +102,7 @@ export default function ProviderDetailPage() {
       detailUsageQ.refetch(),
       detailBucketsQ.refetch(),
       allTimeQ.refetch(),
-      qc.invalidateQueries({ queryKey: ["logs-recent"] }),
+      qc.invalidateQueries({ queryKey: qk.logsRecent }),
     ]).then(() => setReloading(false));
   };
 

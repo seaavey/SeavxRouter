@@ -37,7 +37,7 @@ export default function ModelsFilters({
 
       {/* Filter visibilitas dan tombol bersihkan menempel di kanan; di
           layar sempit keduanya turun ke baris sendiri. */}
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
         <div
           className="inline-flex items-center gap-0.5 rounded-lg border border-border p-0.5"
           role="group"

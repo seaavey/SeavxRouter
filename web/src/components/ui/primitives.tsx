@@ -162,22 +162,3 @@ export function Badge({
     </span>
   );
 }
-
-export function StatusBadge({ status }: { status: string }) {
-  const s = (status || "").toLowerCase();
-  let tone: Tone = "neutral";
-  if (
-    ["ready", "ok", "active", "operational", "success", "healthy"].includes(s)
-  )
-    tone = "success";
-  else if (["limited", "revoked", "expired", "warning", "degraded"].includes(s))
-    tone = "warning";
-  else if (s.includes("error") || s.includes("fail") || s.includes("offline"))
-    tone = "danger";
-  return (
-    <Badge tone={tone}>
-      <StatusDot tone={tone} />
-      {status || "—"}
-    </Badge>
-  );
-}

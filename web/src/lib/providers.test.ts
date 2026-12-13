@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  accountStatusGroup,
   accountStats,
   accountsForRow,
   buildProviderRows,
@@ -183,18 +182,6 @@ describe('accountStats', () => {
 
   it('daftar kosong aman', () => {
     expect(accountStats([])).toMatchObject({ total: 0, maxUsedPercent: undefined })
-  })
-})
-
-describe('accountStatusGroup', () => {
-  it('ready/ok/active usable, limited sendiri, sisanya unusable', () => {
-    expect(accountStatusGroup('ready')).toBe('usable')
-    expect(accountStatusGroup('ACTIVE')).toBe('usable')
-    expect(accountStatusGroup('limited')).toBe('limited')
-    expect(accountStatusGroup('suspended')).toBe('unusable')
-    expect(accountStatusGroup('banned')).toBe('unusable')
-    expect(accountStatusGroup('revoked')).toBe('unusable')
-    expect(accountStatusGroup(undefined)).toBe('unusable')
   })
 })
 

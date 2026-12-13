@@ -263,9 +263,29 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
               <g
                 key={bucket.start}
                 tabIndex={0}
+                role="img"
                 aria-label={`${fmtTime(bucket.start)}, ${fmtNum(bucket.total)} request`}
                 onFocus={() => setHoverIndex(i)}
                 onBlur={() => setHoverIndex(null)}
+                onKeyDown={(e) => {
+                  // Same arrow/Home/End walk as the LineChart tooltip: focus
+                  // lands on one bucket, the keys move the hover marker.
+                  if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    setHoverIndex(Math.min(buckets.length - 1, i + 1));
+                  } else if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    setHoverIndex(Math.max(0, i - 1));
+                  } else if (e.key === "Home") {
+                    e.preventDefault();
+                    setHoverIndex(0);
+                  } else if (e.key === "End") {
+                    e.preventDefault();
+                    setHoverIndex(buckets.length - 1);
+                  } else if (e.key === "Escape") {
+                    setHoverIndex(null);
+                  }
+                }}
                 className="animate-chart-bar-in [transform-box:fill-box] [transform-origin:50%_100%] outline-none motion-reduce:animate-none"
                 style={{ opacity: dimmed ? 0.45 : 1, transition: "opacity 200ms ease" }}
               >

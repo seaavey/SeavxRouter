@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import type { ProviderAuthType, ProviderHealth } from '@/lib/providers'
+import cn from '@/lib/cn'
 import { Input, Skeleton } from './ui'
 
 export type AuthFilter = 'all' | Exclude<ProviderAuthType, 'unknown'>
@@ -107,11 +108,12 @@ export function ProvidersStatusHeader({
               key={s.value}
               onClick={() => onStatusChange(active && s.value !== 'all' ? 'all' : s.value)}
               aria-pressed={active}
-              className={`group relative overflow-hidden rounded-xl border px-3.5 py-3 text-left transition-all focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none ${
+              className={cn(
+                "group relative overflow-hidden rounded-xl border px-3.5 py-3 text-left transition-all focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none",
                 active
-                  ? 'border-border-strong bg-surface shadow-sm'
-                  : 'border-border bg-surface hover:border-border-strong'
-              }`}
+                  ? "border-border-strong bg-surface shadow-sm"
+                  : "border-border bg-surface hover:border-border-strong",
+              )}
             >
               <span
                 aria-hidden="true"
@@ -145,7 +147,7 @@ export function ProvidersStatusHeader({
 
       {/* Pencarian sebagai kontrol utama, filter tipe & refresh di ujungnya. */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[200px] flex-1">
+        <div className="relative min-w-0 flex-1 basis-full sm:basis-auto">
           <Search
             size={15}
             aria-hidden="true"
@@ -156,7 +158,12 @@ export function ProvidersStatusHeader({
             onChange={(e) => onQueryChange(e.target.value)}
             placeholder="Cari provider, model, atau URL…"
             aria-label="Cari provider"
-            className="h-10 rounded-xl pl-9 pr-24"
+            className={cn(
+              "h-10 rounded-xl pl-9",
+              // Right padding only reserves room for the controls that are
+              // actually rendered: the clear button and/or the result counter.
+              query && filtering ? "pr-24" : query || filtering ? "pr-14" : "pr-3",
+            )}
           />
           {query && (
             <button
@@ -199,13 +206,14 @@ export function ProvidersStatusHeader({
                 }}
                 onClick={() => onAuthFilterChange(t.value)}
                 aria-pressed={active}
-                className={`relative inline-flex h-9 items-center gap-1 rounded-[9px] px-2.5 text-[12.5px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none ${
-                  active ? 'text-ink' : 'text-muted hover:text-ink'
-                }`}
+                className={cn(
+                  "relative inline-flex h-9 items-center gap-1 rounded-[9px] px-2.5 text-[12.5px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none",
+                  active ? "text-ink" : "text-muted hover:text-ink",
+                )}
               >
                 {t.label}
                 <span
-                  className={`hidden tabular-nums sm:inline ${active ? 'text-muted' : 'text-faint'}`}
+                  className={cn("hidden tabular-nums sm:inline", active ? "text-muted" : "text-faint")}
                 >
                   {authCounts[t.value]}
                 </span>

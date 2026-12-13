@@ -1,5 +1,4 @@
-import { Copy, Eye, EyeOff, FlaskConical } from "lucide-react";
-import { Link } from "@tanstack/react-router";
+import { Copy, Eye, EyeOff } from "lucide-react";
 import type { AdminModel } from "@/lib/apiTypes";
 import {
   Button,
@@ -20,10 +19,10 @@ export interface ModelRowProps {
 
 /**
  * One model in the catalog: keeper checkbox, mono id (plus display name and
- * custom marker when they add information), row-attached copy/playground
- * actions, and the visibility state with its toggle. The row keeps its height
- * on every breakpoint; secondary actions reveal on hover/focus and stay
- * visible on touch, where hover does not exist.
+ * custom marker when they add information), row-attached copy action, and the
+ * visibility state with its toggle. The row keeps its height on every
+ * breakpoint; secondary actions reveal on hover/focus and stay visible on
+ * touch, where hover does not exist.
  */
 export default function ModelRow({
   model,
@@ -78,15 +77,6 @@ export default function ModelRow({
         >
           <Copy size={14} aria-hidden="true" />
         </Button>
-        <Link
-          to="/playground"
-          search={{ model: id }}
-          aria-label={`Uji ${id} di Playground`}
-          title="Uji di Playground"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-faint transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-        >
-          <FlaskConical size={14} aria-hidden="true" />
-        </Link>
       </div>
 
       {/* Di layar sempit tombol visibilitas hanya ikon, jadi statusnya harus

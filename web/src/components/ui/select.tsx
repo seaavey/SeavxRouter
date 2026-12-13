@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import cn from "@/lib/cn";
 import { resolvePopoverRect, type PopoverRect } from "./popover";
 
@@ -589,81 +589,6 @@ export function SelectLabel({
       {...props}
     >
       {children}
-    </div>
-  );
-}
-
-export function SelectSeparator({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      role="separator"
-      data-slot="select-separator"
-      className={cn("pointer-events-none -mx-1 my-1 h-px bg-border", className)}
-      {...props}
-    />
-  );
-}
-
-/**
- * Panah scroll ala shadcn. Panel memakai overflow native, jadi tombol ini
- * hanya menandai bahwa masih ada item di atas/bawah dan bisa diklik.
- */
-export function SelectScrollUpButton({
-  className,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <div role="presentation" className="sticky top-0 z-10 -mx-1 -mt-1 bg-surface">
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-hidden="true"
-        data-slot="select-scroll-up-button"
-        className={cn(
-          "flex w-full cursor-default items-center justify-center py-1 text-muted hover:text-ink",
-          className,
-        )}
-        onClick={(event) => {
-          const list = event.currentTarget.closest<HTMLElement>("[role=listbox]");
-          list?.scrollBy({ top: -48 });
-        }}
-        {...props}
-      >
-        <ChevronUpIcon aria-hidden="true" className="size-3.5" />
-      </button>
-    </div>
-  );
-}
-
-export function SelectScrollDownButton({
-  className,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <div
-      role="presentation"
-      className="sticky bottom-0 z-10 -mx-1 -mb-1 bg-surface"
-    >
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-hidden="true"
-        data-slot="select-scroll-down-button"
-        className={cn(
-          "flex w-full cursor-default items-center justify-center py-1 text-muted hover:text-ink",
-          className,
-        )}
-        onClick={(event) => {
-          const list = event.currentTarget.closest<HTMLElement>("[role=listbox]");
-          list?.scrollBy({ top: 48 });
-        }}
-        {...props}
-      >
-        <ChevronDownIcon aria-hidden="true" className="size-3.5" />
-      </button>
     </div>
   );
 }

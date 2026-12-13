@@ -15,6 +15,7 @@ import {
   type ProviderRow,
 } from "@/lib/providers";
 import { DOT_TONE, type OverviewMetric } from "@/lib/providerRanges";
+import cn from "@/lib/cn";
 
 /** Header provider: identitas + metadata satu baris, tanpa badge. */
 export function ProviderHeader({
@@ -56,7 +57,7 @@ export function ProviderHeader({
           <div className="flex items-center gap-1.5">
             <span
               aria-hidden="true"
-              className={`h-1.5 w-1.5 rounded-full ${DOT_TONE[health]}`}
+              className={cn("h-1.5 w-1.5 rounded-full", DOT_TONE[health])}
             />
             <span className="text-ink">{HEALTH_LABEL[health]}</span>
           </div>
@@ -177,7 +178,7 @@ export function SmallMetric({
     <div className="min-w-0">
       <p className="text-[11px] text-muted">{label}</p>
       <p
-        className={`mt-0.5 text-[15px] leading-5 font-semibold tabular-nums ${color}`}
+        className={cn("mt-0.5 text-[15px] leading-5 font-semibold tabular-nums", color)}
       >
         {value}
       </p>

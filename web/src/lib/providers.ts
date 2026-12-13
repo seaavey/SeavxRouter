@@ -1,4 +1,5 @@
 import type { AccountQuota, AdminProvider, ProviderQuota } from './apiTypes'
+import { accountStatusGroup, type AccountStatusGroup } from './accountStatus'
 
 export type ProviderHealth = 'operational' | 'limited' | 'no_accounts' | 'error' | 'unknown'
 
@@ -137,10 +138,6 @@ export const HEALTH_TONE: Record<ProviderHealth, 'neutral' | 'success' | 'warnin
   unknown: 'neutral',
 }
 
-export function providerLabel(row: ProviderRow): string {
-  return HEALTH_LABEL[row.health]
-}
-
 /**
  * Akun untuk tampilan: pakai /v1/quota bila ada (lengkap dengan window
  * kuota), jika tidak turunkan dari /v1/admin/providers (hanya identitas +
@@ -230,25 +227,6 @@ export function accountStats(accounts: AccountQuota[]): AccountStats {
   }
 }
 
-export type AccountStatusGroup = 'usable' | 'limited' | 'unusable'
-
-const USABLE_STATUSES = new Set(['ready', 'ok', 'active'])
-
-/**
- * Kelompok kegunaan akun dari status mentah provider: bisa dipakai
- * sekarang (`usable`), habis kuota tapi akan reset (`limited`), atau tidak
- * bisa dipakai sama sekali (`unusable` — suspend/ban/revoked/expired/error,
- * termasuk status yang tidak dikenal). Backend saat ini hanya mengirim
- * ready/limited, tetapi frontend tidak boleh salah urut/warna hanya karena
- * provider mengirim status lain.
- */
-export function accountStatusGroup(status: string | undefined): AccountStatusGroup {
-  const s = (status ?? '').toLowerCase()
-  if (USABLE_STATUSES.has(s)) return 'usable'
-  if (s === 'limited') return 'limited'
-  return 'unusable'
-}
-
 const STATUS_GROUP_RANK: Record<AccountStatusGroup, number> = {
   usable: 0,
   limited: 1,
@@ -310,7 +288,7 @@ export interface ModelItemLike {
 /**
  * Model milik provider, urut abjad. Bila katalog membawa prefix (mis.
  * "openai/gpt-4o" untuk provider openai), versi tanpa prefix ditampilkan
- * lebih dulu karena itu yang biasanya diketik pengguna di Playground.
+ * lebih dulu karena itu yang biasanya diketik pengguna untuk model.
  */
 export function providerModels<T extends ModelItemLike>(models: T[], provider: string): T[] {
   return models

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { api } from "@/lib/apiEndpoints";
+import { qk } from "@/lib/queryKeys";
 import { normalizeList } from "@/lib/apiNormalizers";
 import { type AdminModel } from "@/lib/apiTypes";
 import { adminModelsQueryOptions, adminProvidersQueryOptions } from "@/lib/queries";
@@ -20,13 +21,12 @@ import {
   SelectTrigger,
   SelectValue,
   fmtNum,
-  fmtProvider,
 } from "@/components/ui";
-import ProviderAvatar from "@/components/ProviderAvatar";
 import ModelsCatalogSkeleton from "@/components/skeletons/models/ModelsCatalogSkeleton";
-import ModelRow from "./ModelRow";
 import SelectionDock from "./SelectionDock";
+import ProviderGroupSection from "./ProviderGroupSection";
 import useModelsFilters from "./useModelsFilters";
+import useModelsSelection from "./useModelsSelection";
 import {
   countModelStatuses,
   groupModelsByProvider,
@@ -44,13 +44,15 @@ const STATUS_OPTIONS: ReadonlyArray<{ value: ModelsStatusFilter; label: string }
 
 /**
  * Global model catalog across providers: visibility (hide/unhide, per row or
- * in bulk for the checked selection), custom registrations, copy-id and a
- * shortcut into the Playground. Per-provider management stays on the provider
- * detail page; this page is the cross-provider view, laid out as a dense
- * listing grouped by provider so a long catalog stays scannable.
+ * in bulk for the checked selection), custom registrations and copy-id.
+ * Per-provider management stays on the provider detail page; this page is
+ * the cross-provider view, laid out as a dense listing grouped by provider
+ * so a long catalog stays scannable.
  *
  * Checkboxes select models (they are not "keepers"): the dock at the bottom
- * then hides or shows exactly the selected ones.
+ * then hides or shows exactly the selected ones. Selection and bulk actions
+ * live in useModelsSelection; this component is layout plus the confirm
+ * dialog.
  */
 export default function ModelsPage() {
   const qc = useQueryClient();
@@ -75,7 +77,6 @@ export default function ModelsPage() {
   }, [providersQ.data]);
 
   const { q, provider, status, updateFilters, hasFilters } = useModelsFilters();
-  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [confirmHide, setConfirmHide] = useState(false);
 
   const providers = useMemo(() => {
@@ -115,91 +116,26 @@ export default function ModelsPage() {
 
   const groups = useMemo(() => groupModelsByProvider(filtered), [filtered]);
 
-  const selectedModels = useMemo(
-    () => models.filter((m) => selectedIds.has(m.id)),
-    [models, selectedIds],
-  );
-  const selectedVisible = selectedModels.filter((m) => !m.hidden);
-  const selectedHidden = selectedModels.filter((m) => m.hidden);
-
-  const allFilteredSelected =
-    filtered.some((m) => !m.id.startsWith("combo/")) &&
-    filtered
-      .filter((m) => !m.id.startsWith("combo/"))
-      .every((m) => selectedIds.has(m.id));
-  const someFilteredSelected =
-    filtered.some((m) => selectedIds.has(m.id)) && !allFilteredSelected;
-
-  const toggleSelected = (id: string, checked: boolean) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  };
-  const toggleAllFiltered = () => {
-    // Read the live selection instead of the checked state from render time:
-    // after the first click the header checkbox is checked, and the next
-    // click must clear exactly what is currently selected (rows selected
-    // outside the view stay untouched). Combo rows are never hideable, so
-    // they are not part of the bulk selection.
-    const selectable = filtered.filter((m) => !m.id.startsWith("combo/"));
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      const allSelected =
-        selectable.length > 0 && selectable.every((m) => prev.has(m.id));
-      for (const m of selectable) {
-        if (allSelected) next.delete(m.id);
-        else next.add(m.id);
-      }
-      return next;
-    });
-  };
-
-  const invalidateCatalog = () => {
-    void qc.invalidateQueries({ queryKey: ["admin-models"] });
-    void qc.invalidateQueries({ queryKey: ["models"] });
-    void qc.invalidateQueries({ queryKey: ["admin-providers"] });
-  };
-
-  // Bulk visibility for the selection: each model goes through the same
-  // hide/unhide endpoint as the per-row toggle, so the outcome per model is
-  // exactly what the row button would do.
-  const bulk = useMutation({
-    mutationFn: async ({
-      targets,
-      hidden,
-    }: {
-      targets: AdminModel[];
-      hidden: boolean;
-    }) => {
-      for (const m of targets) {
-        await api.setModelVisibility(m.id, hidden);
-      }
-      return { count: targets.length, hidden };
-    },
-    onSuccess: ({ count, hidden }) => {
-      invalidateCatalog();
-      setSelectedIds(new Set());
-      setConfirmHide(false);
-      toast.success(
-        hidden
-          ? `${fmtNum(count)} model disembunyikan.`
-          : `${fmtNum(count)} model ditampilkan kembali.`,
-      );
-    },
-    onError: (e) => {
-      invalidateCatalog();
-      toast.error(`Gagal mengubah visibilitas model: ${(e as Error).message}`);
-    },
-  });
+  const selection = useModelsSelection(models, filtered);
+  const {
+    selectedIds,
+    selectedModels,
+    selectedVisible,
+    selectedHidden,
+    allFilteredSelected,
+    someFilteredSelected,
+    toggleSelected,
+    toggleAllFiltered,
+    groupSelection,
+    clearSelection,
+    bulk,
+  } = selection;
 
   const visibility = useMutation({
     mutationFn: (m: AdminModel) => api.setModelVisibility(m.id, !m.hidden),
     onSuccess: (_d, m) => {
-      void qc.invalidateQueries({ queryKey: ["admin-models"] });
-      void qc.invalidateQueries({ queryKey: ["models"] });
+      void qc.invalidateQueries({ queryKey: qk.adminModels });
+      void qc.invalidateQueries({ queryKey: qk.models });
       toast.success(
         m.hidden ? (
           <>
@@ -270,7 +206,7 @@ export default function ModelsPage() {
               <SelectItem value="all">Semua provider</SelectItem>
               {providers.map((p) => (
                 <SelectItem key={p} value={p}>
-                  {fmtProvider(p)}
+                  {p}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -408,85 +344,19 @@ export default function ModelsPage() {
           </div>
         ) : (
           <div className="divide-y divide-border">
-            {groups.map((group) => {
-              // Combo rows are never hideable, so group selection skips them.
-              const groupIds = group.models
-                .map((m) => m.id)
-                .filter((id) => !id.startsWith("combo/"));
-              const selectedInGroup = groupIds.filter((id) =>
-                selectedIds.has(id),
-              );
-              const allGroupSelected =
-                groupIds.length > 0 &&
-                selectedInGroup.length === groupIds.length;
-              const someGroupSelected =
-                selectedInGroup.length > 0 && !allGroupSelected;
-              return (
-                <div key={group.provider || "__none__"}>
-                  {/* Header grup menempel di bawah Topbar (h-14) selama grup itu
-                      masih digulir: nama provider dan hitungannya tetap terbaca
-                      saat menyusuri daftar model yang panjang. z-0 menahannya di
-                      bawah Topbar dan dock aksi. */}
-                  <div className="sticky top-14 z-0 flex items-center gap-2 border-b border-border bg-surface-2 px-3 py-2">
-                    {group.provider ? (
-                      <ProviderAvatar
-                        name={group.provider}
-                        baseUrl={baseUrlByProvider.get(
-                          group.provider.toLowerCase(),
-                        )}
-                        size="sm"
-                      />
-                    ) : (
-                      <span
-                        aria-hidden="true"
-                        className="h-7 w-7 shrink-0 rounded-[7px] border border-dashed border-border"
-                      />
-                    )}
-                    <h2 className="min-w-0 truncate text-[12.5px] font-semibold text-ink">
-                      {group.provider
-                        ? fmtProvider(group.provider)
-                        : "Tanpa provider"}
-                    </h2>
-                    <span className="text-[11px] text-faint tabular-nums">
-                      {fmtNum(group.models.length)} model
-                      {group.hiddenCount > 0 &&
-                        ` · ${fmtNum(group.hiddenCount)} tersembunyi`}
-                    </span>
-                    <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11px] text-muted">
-                      <Checkbox
-                        aria-label={`Pilih semua model ${group.provider || "tanpa provider"}`}
-                        checked={allGroupSelected}
-                        indeterminate={someGroupSelected}
-                        onChange={(e) =>
-                          setSelectedIds((prev) => {
-                            const next = new Set(prev);
-                            for (const id of groupIds) {
-                              if (e.target.checked) next.add(id);
-                              else next.delete(id);
-                            }
-                            return next;
-                          })
-                        }
-                      />
-                      <span className="hidden sm:inline">Pilih</span>
-                    </label>
-                  </div>
-                  <ul className="divide-y divide-border">
-                    {group.models.map((m) => (
-                      <ModelRow
-                        key={m.id}
-                        model={m}
-                        checked={selectedIds.has(m.id)}
-                        pending={pendingIds.has(m.id)}
-                        onToggle={toggleSelected}
-                        onCopy={(id) => void copyId(id)}
-                        onVisibility={(model) => visibility.mutate(model)}
-                      />
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
+            {groups.map((group) => (
+              <ProviderGroupSection
+                key={group.provider || "__none__"}
+                group={group}
+                baseUrl={baseUrlByProvider.get(group.provider.toLowerCase())}
+                selection={groupSelection(group.models)}
+                selectedIds={selectedIds}
+                pendingIds={pendingIds}
+                onToggle={toggleSelected}
+                onCopy={(id) => void copyId(id)}
+                onVisibility={(model) => visibility.mutate(model)}
+              />
+            ))}
           </div>
         )}
       </section>
@@ -497,11 +367,9 @@ export default function ModelsPage() {
           selectedVisibleCount={selectedVisible.length}
           selectedHiddenCount={selectedHidden.length}
           busy={bulk.isPending}
-          onCancel={() => setSelectedIds(new Set())}
+          onCancel={clearSelection}
           onHide={() => setConfirmHide(true)}
-          onShow={() =>
-            bulk.mutate({ targets: selectedHidden, hidden: false })
-          }
+          onShow={() => bulk.mutate({ targets: selectedHidden, hidden: false })}
         />
       )}
 
@@ -524,7 +392,10 @@ export default function ModelsPage() {
               variant="dangerSolid"
               disabled={bulk.isPending}
               onClick={() =>
-                bulk.mutate({ targets: selectedVisible, hidden: true })
+                bulk.mutate(
+                  { targets: selectedVisible, hidden: true },
+                  { onSuccess: () => setConfirmHide(false) },
+                )
               }
             >
               {bulk.isPending

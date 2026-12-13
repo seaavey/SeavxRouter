@@ -3,6 +3,7 @@ import { LineChart, type ChartPoint } from "@/components/LineChart";
 import type { UsageGroup } from "@/lib/apiTypes";
 import type { UsageRange } from "@/lib/queries";
 import { RANGES, fmtDayKey, type RangeChoice } from "@/lib/providerRanges";
+import cn from "@/lib/cn";
 import { SmallMetric } from "./Overview";
 
 export interface RequestStatsSummary {
@@ -117,9 +118,10 @@ export function UsageCard({
                       ? `Klik untuk kembali ke rentang otomatis`
                       : undefined
                 }
-                className={`h-7 rounded-md px-2 text-[12px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none ${
-                  current ? "bg-surface-2 text-ink" : "text-muted hover:text-ink"
-                }`}
+                className={cn(
+                  "h-7 rounded-md px-2 text-[12px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none",
+                  current ? "bg-surface-2 text-ink" : "text-muted hover:text-ink",
+                )}
               >
                 {r.label}
                 {isAuto && <span className="sr-only"> (otomatis)</span>}
@@ -139,9 +141,10 @@ export function UsageCard({
       {/* Saat ganti rentang, grafik tetap tampil (angka lama) dengan opasitas
           turun sampai data baru tiba — bukan berkedip kosong lalu terisi. */}
       <div
-        className={`grid gap-5 transition-opacity duration-150 lg:grid-cols-2 ${
-          waiting ? "opacity-50" : "opacity-100"
-        }`}
+        className={cn(
+          "grid gap-5 transition-opacity duration-150 lg:grid-cols-2",
+          waiting ? "opacity-50" : "opacity-100",
+        )}
         aria-busy={waiting}
       >
         <figure className="min-w-0">
@@ -261,9 +264,11 @@ export function UsageCard({
 }
 
 function ChartPlaceholder() {
+  // 228px = LineChart default height (200) + bottom padding (28), so the
+  // placeholder occupies exactly the space the real chart will.
   return (
     <div
-      className="flex h-[190px] items-end gap-1.5"
+      className="flex h-[228px] items-end gap-1.5"
       role="status"
       aria-label="Memuat grafik"
     >
@@ -281,7 +286,7 @@ function ChartPlaceholder() {
 
 function ChartError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
-    <div className="flex h-[190px] flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border px-3 text-center">
+    <div className="flex h-[228px] flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border px-3 text-center">
       <p className="text-[12px] text-muted">
         Grafik harian tidak dapat dimuat:{" "}
         <span className="text-ink">

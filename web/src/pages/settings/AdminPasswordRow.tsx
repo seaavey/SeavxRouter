@@ -4,7 +4,7 @@ import { LockKeyhole } from "lucide-react";
 import type { AdminStatus } from "@/lib/apiTypes";
 import type { ApiError } from "@/lib/apiClient";
 import { api } from "@/lib/apiEndpoints";
-import { adminStatusQueryOptions } from "@/lib/queries";
+import { qk } from "@/lib/queryKeys";
 import useSonner from "@/hooks/useSonner";
 import { Badge, Button, Input, Label } from "@/components/ui";
 
@@ -37,7 +37,7 @@ export default function AdminPasswordRow({
       setPassword("");
       setConfirm("");
       setOpen(false);
-      void qc.invalidateQueries({ queryKey: adminStatusQueryOptions().queryKey });
+      void qc.invalidateQueries({ queryKey: qk.adminStatus });
     },
     onError: (e) => toast.error(`Gagal menyimpan password: ${(e as ApiError).message}`),
   });

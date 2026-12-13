@@ -52,5 +52,12 @@ changing code — especially before touching `web/`.
   `export default function AddModelDialog(...)` in
   `AddModelDialog.tsx`); multi-export files keep named exports, and
   barrels bridge with `export { default as <Name> } from ...`.
+- Every screen **must** work in four modes: phone (`< 640`), tablet
+  (`sm:` 640), laptop (`lg:` 1024), desktop (`xl:` 1280). No fixed
+  widths that never adapt, no desktop-only layout, no bare
+  `grid-cols-3`, no `flex-row` that never stacks; wide tables scroll
+  inside `overflow-x-auto` and hidden columns stay reachable in the row
+  detail or detail page; toolbars wrap; dialogs use `ResponsiveDialog`.
 - Full details, correct/forbidden examples, and tooling exceptions:
-  [`.agents/rules/web-naming.md`](.agents/rules/web-naming.md).
+  [`.agents/rules/web-naming.md`](.agents/rules/web-naming.md) and
+  [`.agents/rules/web-responsive.md`](.agents/rules/web-responsive.md).

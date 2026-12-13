@@ -3,7 +3,7 @@ import { KeyRound } from "lucide-react";
 import type { AdminStatus } from "@/lib/apiTypes";
 import type { ApiError } from "@/lib/apiClient";
 import { api } from "@/lib/apiEndpoints";
-import { adminStatusQueryOptions } from "@/lib/queries";
+import { qk } from "@/lib/queryKeys";
 import useSonner from "@/hooks/useSonner";
 import { Badge, Switch } from "@/components/ui";
 
@@ -38,8 +38,8 @@ export default function KeyManagementRow({
           ? "require_keys aktif: manajemen key butuh master key."
           : "require_keys nonaktif: manajemen key terbuka di listener loopback.",
       );
-      void qc.invalidateQueries({ queryKey: adminStatusQueryOptions().queryKey });
-      void qc.invalidateQueries({ queryKey: ["keys"] });
+      void qc.invalidateQueries({ queryKey: qk.adminStatus });
+      void qc.invalidateQueries({ queryKey: qk.keys });
     },
     onError: (e) => toast.error(`Gagal menyimpan setting: ${(e as ApiError).message}`),
   });

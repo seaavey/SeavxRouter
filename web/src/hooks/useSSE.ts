@@ -16,7 +16,6 @@
 //   (`prepend`) atau belakang (`append`). `last` selalu pesan terakhir.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, streamSSE } from "@/lib/apiClient";
-import { getCredential } from "@/lib/credentials";
 
 export type SSEStatus = "idle" | "connecting" | "open" | "retrying" | "error";
 
@@ -144,11 +143,19 @@ export function useSSE<T>({
     const run = async () => {
       setStatus("connecting");
       setError(null);
+      // Status "open" baru setelah server benar-benar mengirim pesan pertama
+      // (endpoint SSE kita langsung mengirim event `ready`): selama request
+      // berjalan statusnya tetap "connecting", bukan "open".
+      let opened = false;
       try {
         await streamSSE(
           path,
           (name, data) => {
             if (disposed) return;
+            if (!opened) {
+              opened = true;
+              setStatus("open");
+            }
             onEventRef.current?.(name, data);
             if (onMessageRef.current) {
               onMessageRef.current(name, data);
@@ -181,7 +188,6 @@ export function useSSE<T>({
       }
     };
 
-    setStatus("open");
     void run();
 
     return () => {
@@ -204,17 +210,4 @@ export function useSSE<T>({
     close,
     open: openFn,
   };
-}
-
-/** Header JSON + Authorization, siap dipakai `streamSSE`. */
-export function sseAuthHeaders(
-  extra?: Record<string, string>,
-): Record<string, string> {
-  const headers: Record<string, string> = {
-    Accept: "text/event-stream",
-    ...extra,
-  };
-  const key = getCredential();
-  if (key) headers["Authorization"] = `Bearer ${key}`;
-  return headers;
 }

@@ -30,7 +30,7 @@ export default function AccountList({
   if (pending && accounts.length === 0) {
     return (
       <ul className="divide-y divide-border" role="status">
-        <span className="sr-only">Memuat akun…</span>
+        <li className="sr-only">Memuat akun…</li>
         {Array.from({ length: 2 }).map((_, i) => (
           <AccountRowSkeleton key={i} compact={compact} />
         ))}

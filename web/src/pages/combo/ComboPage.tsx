@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronsDownUp, ChevronsUpDown, Plus } from "lucide-react";
+import { arrayMove } from "@dnd-kit/sortable";
 import { api } from "@/lib/apiEndpoints";
 import { normalizeComboStats, normalizeCombos } from "@/lib/apiNormalizers";
 import { type ApiError } from "@/lib/apiClient";
-import moveMember from "@/lib/combos";
 import { adminCombosQueryOptions, modelsQueryOptions } from "@/lib/queries";
 import useDelayedFlag from "@/hooks/useDelayedFlag";
 import useSonner from "@/hooks/useSonner";
@@ -17,6 +17,7 @@ import {
   SearchInput,
   fmtNum,
 } from "@/components/ui";
+import { qk } from "@/lib/queryKeys";
 import ComboListSkeleton from "@/components/skeletons/combo/ComboListSkeleton";
 import { ComboDialog } from "@/components/dialogs";
 import ComboRow from "./ComboRow";
@@ -126,7 +127,7 @@ export default function ComboPage() {
       // Keep the draft until the refetch lands: the list keeps showing
       // the just-saved order, and the dirty flag clears on its own once
       // the draft matches the fresh server data.
-      void qc.invalidateQueries({ queryKey: ["admin-combos"] });
+      void qc.invalidateQueries({ queryKey: qk.adminCombos });
       toast.success(
         <>
           Urutan prioritas <strong>{v.name}</strong> disimpan.
@@ -147,7 +148,7 @@ export default function ComboPage() {
         next.delete(name);
         return next;
       });
-      void qc.invalidateQueries({ queryKey: ["admin-combos"] });
+      void qc.invalidateQueries({ queryKey: qk.adminCombos });
       toast.success(
         <>
           Combo <strong>{name}</strong> dihapus.
@@ -158,11 +159,16 @@ export default function ComboPage() {
       toast.error(`Gagal menghapus combo: ${(e as Error).message}`),
   });
 
+  // Same reorder primitive as drag-and-drop (arrayMove): the arrows just move a
+  // member one step, and out-of-range indexes keep the list unchanged.
   const move = (name: string, index: number, delta: -1 | 1) => {
+    const target = index + delta;
     setDrafts((d) => {
       const current = d[name] ?? combos[name] ?? [];
-      const next = moveMember(current, index, delta);
-      return next === current ? d : { ...d, [name]: next };
+      if (index < 0 || index >= current.length || target < 0 || target >= current.length) {
+        return d;
+      }
+      return { ...d, [name]: arrayMove(current, index, target) };
     });
   };
 
@@ -374,7 +380,7 @@ export default function ComboPage() {
           onClose={() => setDialog(null)}
           onSaved={(message, oldName) => {
             if (oldName) clearDraft(oldName);
-            void qc.invalidateQueries({ queryKey: ["admin-combos"] });
+            void qc.invalidateQueries({ queryKey: qk.adminCombos });
             toast.success(message);
           }}
         />

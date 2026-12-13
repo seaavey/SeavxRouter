@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/apiEndpoints";
 import { compressionQueryOptions } from "@/lib/queries";
+import { qk } from "@/lib/queryKeys";
 import useSonner from "@/hooks/useSonner";
 import {
   Button,
@@ -49,7 +50,7 @@ export default function CompressionSection() {
         min_savings: Number(minSavings),
       }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["compression"] });
+      void qc.invalidateQueries({ queryKey: qk.compression });
       toast.success("Pengaturan kompresi diterapkan untuk request berikutnya.");
     },
     onError: (e) => toast.error(`Gagal menyimpan kompresi: ${(e as Error).message}`),

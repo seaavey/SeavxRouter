@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getCoreRowModel,
   useReactTable,
@@ -19,14 +19,18 @@ import {
 import { Download } from "lucide-react";
 import { Button, EmptyState, ErrorBox, PageHeader } from "@/components/ui";
 import { api } from "@/lib/apiEndpoints";
+import { qk } from "@/lib/queryKeys";
 import { downloadCsv } from "@/lib/csv";
 import useSonner from "@/hooks/useSonner";
+import useLiveLogs from "@/hooks/useLiveLogs";
+import LiveStatus from "@/components/LiveStatus";
 import TableSkeleton from "@/components/skeletons/shared/TableSkeleton";
 import createLogColumns from "./LogsColumns";
 import LogsChart from "./LogsChart";
 import LogsFilters from "./LogsFilters";
 import LogsStatsStrip from "./LogsStatsStrip";
 import LogsTable from "./LogsTable";
+import { matchesLogsFilter, mergeLiveIntoRows } from "./logsLive";
 import {
   LOG_RANGE_MS,
   withLogsSearchPatch,
@@ -64,6 +68,34 @@ export default function LogsPage() {
       void navigate({ to: "/logs", search: next, replace: true });
     },
     [navigate, search],
+  );
+
+  // Live-tail SSE: setiap request yang selesai langsung disisipkan ke baris
+  // tabel (lihat mergeLiveIntoRows), lalu filter aktif diterapkan di klien
+  // supaya isi live sama dengan tabel di bawahnya. Entri baru juga menyegarkan
+  // history, statistik, dan bucket (throttled 1,5 dtk, leading + trailing)
+  // tanpa menunggu refetchInterval.
+  const qc = useQueryClient();
+  const live = useLiveLogs({
+    limit: 50,
+    onNewLog: () => {
+      void qc.invalidateQueries({ queryKey: qk.logHistory() });
+      void qc.invalidateQueries({ queryKey: qk.logStats() });
+      void qc.invalidateQueries({ queryKey: qk.logBuckets() });
+    },
+  });
+  const liveFiltered = useMemo(
+    () =>
+      live.messages.filter((entry) =>
+        matchesLogsFilter(entry, {
+          provider: providerFilter === "all" ? "" : providerFilter,
+          model: modelFilter,
+          user: userFilter,
+          status: statusFilter,
+          q,
+        }),
+      ),
+    [live.messages, providerFilter, modelFilter, userFilter, statusFilter, q],
   );
 
   const resetFilters = useCallback(() => {
@@ -147,11 +179,14 @@ export default function LogsPage() {
   });
 
   const table = useReactTable({
-    data: rows,
+    // Live-tail SSE disisipkan langsung ke baris tabel (hanya saat diurutkan
+    // menurut waktu) supaya request baru muncul di tabel, bukan di panel
+    // terpisah. Id yang sudah ada tidak diduplikasi.
+    data: mergeLiveIntoRows(rows, liveFiltered, sorting[0]),
     columns,
     // Id kosong pada baris history lama (sebelum metadata dicatat) tidak
     // boleh bentrok; gabungkan dengan indeks baris supaya unik per halaman.
-    getRowId: (row, index) => row.id || `${index}`,
+    getRowId: (row, index) => row.id || `row-${index}`,
     state: { sorting, pagination },
     onSortingChange: (updater) => {
       setSorting(updater);
@@ -232,6 +267,12 @@ export default function LogsPage() {
           onFiltersChange={updateFilters}
           onResetFilters={resetFilters}
         />
+
+        {live.messages.length > 0 && (
+          <div className="border-b border-border px-3 py-1.5">
+            <LiveStatus status={live.status} count={live.messages.length} />
+          </div>
+        )}
 
         {total > 0 && buckets.length > 0 && <LogsChart buckets={buckets} />}
 

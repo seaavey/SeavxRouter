@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ApiError, apiFetch } from '@/lib/apiClient'
+import { api } from '@/lib/apiEndpoints'
+import { ApiError } from '@/lib/apiClient'
+import type { CustomProviderResult } from '@/lib/apiTypes'
 import { Button, Input, Label, ResponsiveDialog } from '@/components/ui'
 import useSonner from '@/hooks/useSonner'
 
@@ -10,14 +12,7 @@ export interface CustomProviderInput {
   type: 'openai' | 'anthropic'
 }
 
-export interface CustomProviderResult {
-  name: string
-  base_url: string
-  models: string[]
-  model_count: number
-  note?: string
-  restart_required: boolean
-}
+export type { CustomProviderResult }
 
 const EMPTY: CustomProviderInput = { name: '', baseUrl: '', apiKey: '', type: 'openai' }
 
@@ -91,16 +86,15 @@ export function AddProviderDialog({
     const ctrl = new AbortController()
     abortRef.current = ctrl
     try {
-      const res = await apiFetch<CustomProviderResult>('/v1/admin/providers', {
-        method: 'POST',
-        body: JSON.stringify({
+      const res = await api.addProvider(
+        {
           name: value.name.trim(),
           base_url: value.baseUrl.trim(),
           api_key: value.apiKey.trim(),
           type: value.type,
-        }),
-        signal: ctrl.signal,
-      })
+        },
+        ctrl.signal,
+      )
       setResult(res)
       onAdded?.(res)
     } catch (err) {

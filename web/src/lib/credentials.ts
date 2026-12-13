@@ -43,10 +43,3 @@ export function setApiKey(key: string | null) {
 export function getCredential(): string | null {
   return getSessionToken() ?? getApiKey()
 }
-
-/** Forget both credentials. */
-export function clearCredentials() {
-  versionedSet(SESSION_STORAGE, null)
-  versionedSet(MASTER_KEY_STORAGE, null)
-  emit()
-}
