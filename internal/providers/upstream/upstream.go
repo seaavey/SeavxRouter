@@ -416,6 +416,7 @@ func (e *Engine) chatOnce(ctx context.Context, a *auth.Auth, data []byte, onDelt
 	)
 	reader := backend.AcquireSSEReader(resp.Body)
 	defer backend.ReleaseSSEReader(reader)
+	var cutErr error
 	for {
 		line, readErr := reader.ReadBytes('\n')
 		trimmed := bytes.TrimSpace(line)
@@ -479,11 +480,20 @@ func (e *Engine) chatOnce(ctx context.Context, a *auth.Auth, data []byte, onDelt
 			}
 		}
 		if readErr != nil {
+			if readErr != io.EOF {
+				cutErr = readErr
+			}
 			break
 		}
 	}
 	if ctx.Err() != nil {
 		return nil, started, ctx.Err()
+	}
+	// A stream that ends without its terminator was cut (the idle guard or a
+	// dead connection); surfacing it as a transport failure keeps a truncated
+	// answer from being recorded as a success.
+	if cutErr != nil && !started {
+		return nil, false, cutErr
 	}
 	return finishResult(&full, toToolCalls(all), usage, finish, started, onDelta), started, nil
 }
