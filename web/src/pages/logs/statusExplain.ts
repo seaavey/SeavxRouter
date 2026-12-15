@@ -39,80 +39,80 @@ const REASONS: Record<number, string> = {
 };
 
 const SUMMARIES: Record<number, string> = {
-  400: "Request ditolak karena isinya tidak valid.",
-  401: "Request tidak membawa kredensial yang sah.",
-  403: "Kredensial dikenali, tapi aksinya tidak diizinkan.",
-  404: "Yang diminta tidak ada di server ini.",
-  408: "Request tidak selesai: waktu habis atau koneksi dibatalkan.",
-  409: "Aksi bentrok dengan state server saat ini.",
-  410: "Resource ini sudah tidak tersedia lagi.",
-  413: "Body request terlalu besar.",
-  422: "Request terbaca, tapi tidak bisa diproses apa adanya.",
-  429: "Terlalu banyak request atau kuota habis.",
-  500: "Server gagal saat memproses request.",
-  501: "Server belum mengimplementasi fitur ini.",
-  502: "Provider upstream memberi respons yang gagal.",
-  503: "Layanan sementara tidak bisa melayani request.",
-  504: "Upstream terlalu lama menjawab.",
+  400: "The request was rejected because its contents are invalid.",
+  401: "The request carried no valid credentials.",
+  403: "The credentials were recognized, but the action is not allowed.",
+  404: "What was requested does not exist on this server.",
+  408: "The request did not finish: it timed out or the connection was cancelled.",
+  409: "The action conflicts with the current server state.",
+  410: "This resource is no longer available.",
+  413: "The request body is too large.",
+  422: "The request was readable, but cannot be processed as-is.",
+  429: "Too many requests, or the quota is exhausted.",
+  500: "The server failed while processing the request.",
+  501: "The server does not implement this feature yet.",
+  502: "The upstream provider returned a failed response.",
+  503: "The service temporarily cannot handle requests.",
+  504: "The upstream took too long to respond.",
 };
 
 const CAUSES: Record<number, string[]> = {
   400: [
-    "Body request tidak valid: JSON rusak atau field wajib hilang",
-    "Model atau parameter tidak dikenal provider",
-    "Model tidak mendukung fitur yang diminta (tools, multimodal)",
+    "Invalid request body: malformed JSON or a required field is missing",
+    "The provider does not recognize the model or a parameter",
+    "The model does not support the requested feature (tools, multimodal)",
   ],
-  401: ["API key tidak dikirim atau sudah tidak berlaku"],
+  401: ["No API key was sent, or it is no longer valid"],
   403: [
-    "Key valid tapi tidak punya akses ke endpoint ini (mis. aksi admin)",
-    "Provider atau model sedang dinonaktifkan",
+    "The key is valid but has no access to this endpoint (e.g. admin actions)",
+    "The provider or model is disabled",
   ],
   404: [
-    "Model tidak ditemukan: salah ketik, tidak terdaftar, atau disembunyikan",
-    "ID log atau route tidak ada di server",
+    "Model not found: a typo, not registered, or hidden",
+    "The log ID or route does not exist on the server",
   ],
   408: [
-    "Klien memutus koneksi atau timeout sebelum respons selesai",
-    "Upstream provider tidak menjawab dalam batas waktu",
-    "Stream berhenti di tengah jalan",
+    "The client disconnected or timed out before the response finished",
+    "The upstream provider did not answer within the time limit",
+    "The stream stopped midway",
   ],
   409: [
-    "Perubahan bentrok dengan state server saat ini (mis. setelan terkunci)",
+    "The change conflicts with the current server state (e.g. locked settings)",
   ],
-  410: ["Body log sudah di luar retensi 1000 request terbaru"],
-  413: ["Body request melebihi batas ukuran server"],
+  410: ["The log body is outside the retention window of the latest 1000 requests"],
+  413: ["The request body exceeds the server size limit"],
   422: [
-    "Konteks melebihi batas model (context_length_exceeded)",
-    "Parameter valid JSON tapi tidak bisa diproses",
+    "The context exceeds the model limit (context_length_exceeded)",
+    "The parameters are valid JSON but cannot be processed",
   ],
   429: [
-    "Semua akun provider untuk model ini kena rate limit atau kuota habis",
-    "Combo kehabisan member yang masih tersedia",
+    "Every provider account for this model is rate-limited or out of quota",
+    "The combo has no available members left",
   ],
   500: [
-    "Kesalahan internal gateway",
-    "Provider mengembalikan error yang tidak terklasifikasi",
+    "Internal gateway error",
+    "The provider returned an unclassified error",
   ],
-  501: ["Fitur belum diimplementasi server"],
+  501: ["The feature is not implemented by the server yet"],
   502: [
-    "Provider upstream gagal atau mengembalikan respons tidak valid",
-    "Kredensial provider ditolak atau tidak punya akses",
+    "The upstream provider failed or returned an invalid response",
+    "The provider credentials were rejected or have no access",
   ],
   503: [
-    "Tidak ada provider yang bisa dipakai untuk model atau combo ini",
-    "Layanan sementara tidak tersedia",
+    "No provider is available for this model or combo",
+    "The service is temporarily unavailable",
   ],
-  504: ["Upstream tidak menjawab tepat waktu"],
+  504: ["The upstream did not answer in time"],
 };
 
 const CLIENT_FALLBACK_CAUSES = [
-  "Request ditolak sebelum diproses provider",
-  "Periksa parameter, model, dan kredensial request",
+  "The request was rejected before the provider processed it",
+  "Check the request parameters, model, and credentials",
 ];
 
 const SERVER_FALLBACK_CAUSES = [
-  "Kesalahan di gateway atau provider upstream",
-  "Biasanya sementara: ulangi request sekali lagi",
+  "An error in the gateway or the upstream provider",
+  "Usually temporary: retry the request once",
 ];
 
 export function statusReason(status: number): string {
@@ -131,8 +131,8 @@ export function explainStatus(e: LogEntry): StatusExplanation | null {
     summary:
       SUMMARIES[status] ??
       (klass === "server"
-        ? "Server gagal melayani request ini."
-        : "Request ditolak server."),
+        ? "The server failed to handle this request."
+        : "The server rejected the request."),
     causes:
       CAUSES[status] ??
       (klass === "server" ? SERVER_FALLBACK_CAUSES : CLIENT_FALLBACK_CAUSES),
@@ -150,18 +150,18 @@ function hintsFor(e: LogEntry): string[] {
     !e.ttft_ms;
   if (noTokens) {
     hints.push(
-      "Tidak ada token yang terkirim: request gagal sebelum respons mulai.",
+      "No tokens were sent: the request failed before the response started.",
     );
   }
   const requestBytes = e.request_bytes ?? 0;
   if (requestBytes >= 100_000 && (e.response_bytes ?? 0) === 0) {
     hints.push(
-      `Server sudah menerima ${fmtBytes(requestBytes)} body request, tapi respons yang kembali kosong.`,
+      `The server received a ${fmtBytes(requestBytes)} request body, but the response that came back was empty.`,
     );
   }
   if (e.status === 408 && e.stream) {
     hints.push(
-      "Request ini stream: klien yang memutus koneksi atau timeout di SDK juga tercatat sebagai 408.",
+      "This request was streaming: a client disconnect or an SDK timeout is also recorded as 408.",
     );
   }
   return hints;
@@ -169,13 +169,13 @@ function hintsFor(e: LogEntry): string[] {
 
 function adviceFor(status: number, klass: "client" | "server"): string {
   if (status === 408) {
-    return "Kalau klien menunggu terlalu lama, naikkan timeout di sisi klien; kalau upstream yang lambat, ulangi request.";
+    return "If the client waited too long, raise the client-side timeout; if the upstream is slow, retry the request.";
   }
   if (status === 429) {
-    return "Tunggu jendela limit reset, atau pindah ke provider atau model lain.";
+    return "Wait for the limit window to reset, or switch to another provider or model.";
   }
   if (klass === "server") {
-    return "Ulangi sekali; kalau statusnya sama, cek kondisi provider di halaman Providers.";
+    return "Retry once; if the status is the same, check the provider on the Providers page.";
   }
-  return "Perbaiki request dulu: mengulang body yang sama akan ditolak lagi.";
+  return "Fix the request first: resending the same body will be rejected again.";
 }

@@ -42,8 +42,8 @@ export function usageForKey(
 
 /**
  * Percentage of the tightest limit a key has reached. `pct` is undefined when
- * the key has no limit at all or no usage yet — callers must render "tanpa
- * batas" instead of "0%".
+ * the key has no limit at all or no usage yet — callers must render "no
+ * limit" instead of "0%".
  */
 export function keyLimit(
   key: Pick<TenantKey, "budget_usd" | "limit_token">,

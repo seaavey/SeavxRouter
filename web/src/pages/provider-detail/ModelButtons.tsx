@@ -4,11 +4,11 @@ import { Button } from "@/components/ui";
 import type { ProviderModelRow } from "@/lib/providers";
 
 /**
- * Nama model itu sendiri adalah tombol salinnya: arahkan kursor ke nama lalu
- * klik untuk menyalin ID penuh. Ikon copy hanya muncul saat hover/fokus
- * (dan berubah jadi centang sesaat setelah tersalin) supaya kolom Aksi hanya
- * berisi aksi visibilitas. Tooltip membawa ID penuh, sekaligus tetap berguna
- * untuk nama yang terpotong truncate.
+ * The model name itself is the copy button: hover the name and click to
+ * copy the full ID. The copy icon only appears on hover/focus (and turns
+ * into a check briefly after copying) so the Actions column only holds
+ * visibility actions. The tooltip carries the full ID, which also helps
+ * for truncated names.
  */
 export function CopyModelButton({
   id,
@@ -21,8 +21,8 @@ export function CopyModelButton({
   return (
     <button
       type="button"
-      title={copied ? "Tersalin" : `${id} · klik untuk menyalin`}
-      aria-label={`Salin model ${id}`}
+      title={copied ? "Copied" : `${id} · click to copy`}
+      aria-label={`Copy model ${id}`}
       onClick={() => {
         void navigator.clipboard?.writeText(id).then(() => {
           setCopied(true);
@@ -78,12 +78,12 @@ export function ModelVisibilityButton({
       disabled={disabled || pending}
       title={
         disabled
-          ? "Katalog admin tidak tersedia dari server"
+          ? "Admin catalog is not available from the server"
           : hidden
-            ? "Tampilkan kembali di katalog publik"
-            : "Sembunyikan dari katalog publik"
+            ? "Show again in the public catalog"
+            : "Hide from the public catalog"
       }
-      aria-label={`${hidden ? "Tampilkan" : "Sembunyikan"} model ${model.id}`}
+      aria-label={`${hidden ? "Show" : "Hide"} model ${model.id}`}
     >
       {pending ? (
         <Loader2 size={13} aria-hidden="true" className="animate-spin" />
@@ -93,7 +93,7 @@ export function ModelVisibilityButton({
         <EyeOff size={13} aria-hidden="true" />
       )}
       <span className="hidden sm:inline">
-        {pending ? "Memproses…" : hidden ? "Tampilkan" : "Sembunyikan"}
+        {pending ? "Processing…" : hidden ? "Show" : "Hide"}
       </span>
     </Button>
   );

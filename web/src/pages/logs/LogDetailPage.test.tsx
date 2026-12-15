@@ -104,7 +104,7 @@ describe("LogDetailPage", () => {
       expect(screen.queryByText("Request body")).toBeNull();
       expect(
         screen.getByText(
-          /Body request\/response tidak disimpan di mode ini/,
+          /Request\/response bodies are not stored in this mode/,
         ),
       ).toBeTruthy();
     } finally {
@@ -122,8 +122,8 @@ describe("LogDetailPage", () => {
     const queryClient = renderPage();
 
     try {
-      expect(await screen.findByText("Log tidak ditemukan")).toBeTruthy();
-      expect(screen.queryByText(/Gagal memuat data/)).toBeNull();
+      expect(await screen.findByText("Log not found")).toBeTruthy();
+      expect(screen.queryByText(/Failed to load data/)).toBeNull();
     } finally {
       queryClient.clear();
       fetchSpy.mockRestore();
@@ -144,9 +144,9 @@ describe("LogDetailPage", () => {
 
     try {
       expect(
-        await screen.findByText(/di luar retensi 1000 request terbaru/),
+        await screen.findByText(/retention window of the latest 1000 requests/),
       ).toBeTruthy();
-      expect(screen.queryByText(/Gagal memuat data/)).toBeNull();
+      expect(screen.queryByText(/Failed to load data/)).toBeNull();
     } finally {
       queryClient.clear();
       fetchSpy.mockRestore();
@@ -206,8 +206,8 @@ describe("LogDetailPage", () => {
       });
       idButton.click();
       expect(writeText).toHaveBeenCalledWith(metadataOnlyEntry.id);
-      expect(toast.success).toHaveBeenCalledWith("Request ID disalin.");
-      expect(screen.queryByText("Salin")).toBeNull();
+      expect(toast.success).toHaveBeenCalledWith("Request ID copied.");
+      expect(screen.queryByText("Copy")).toBeNull();
     } finally {
       queryClient.clear();
       fetchSpy.mockRestore();

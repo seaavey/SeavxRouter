@@ -15,15 +15,17 @@ import {
 
 const columnHelper = createColumnHelper<ProviderRow>();
 
-// Di layar sempit hanya Provider dan Status yang ditampilkan; kolom detail
-// disembunyikan lewat CSS agar tabel muat tanpa scroll horizontal. Nilainya
-// tetap tersedia di panel baris yang bisa dibuka dan di halaman detail.
+// On narrow screens only Provider and Status show; detail columns are
+// hidden via CSS so the table fits without horizontal scrolling. Their values
+// stay available in the expandable row panel and on the detail page.
 export const COLUMN_HIDDEN: Record<string, string> = {
-  type: "hidden md:table-cell",
+  // Key must match the column id ("authType", the accessor key); a stale
+  // "type" key here left the Auth column visible and squeezed on phones.
+  authType: "hidden md:table-cell",
   models: "hidden lg:table-cell",
   accounts: "hidden lg:table-cell",
 };
-// Header memakai display tabel yang sama dengan sel, jadi kelasnya identik.
+// Headers use the same table display as cells, so their classes are identical.
 export const HEADER_HIDDEN = COLUMN_HIDDEN;
 export const CELL_HIDDEN = COLUMN_HIDDEN;
 
@@ -45,7 +47,7 @@ function HealthBadge({ health }: { health: ProviderHealth }) {
   );
 }
 
-/** Kolom tabel Providers; `expanded` menentukan ikon buka/tutup per baris. */
+/** Providers table columns; `expanded` drives each row's open/close icon. */
 export function useProviderColumns({
   expanded,
   onToggleExpanded,
@@ -53,7 +55,7 @@ export function useProviderColumns({
 }: {
   expanded: Set<string>;
   onToggleExpanded: (name: string) => void;
-  /** Buka dialog login panel; hanya ditawarkan bila server mendukung. */
+  /** Open the panel sign-in dialog; only offered when the server supports it. */
   onSignIn?: (name: string) => void;
 }) {
   // Column definitions must stay stable: TanStack's flexRender uses the
@@ -68,12 +70,19 @@ export function useProviderColumns({
         header: "Provider",
         cell: (info) => {
           const row = info.row.original;
+          const dimmed = row.disabled || row.accountCount === 0;
           return (
-            <div className="flex items-center gap-2.5">
-              <ProviderAvatar name={row.name} baseUrl={row.baseUrl} size="sm" />
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className={dimmed ? "shrink-0 opacity-50" : "shrink-0"}>
+                <ProviderAvatar name={row.name} baseUrl={row.baseUrl} size="sm" />
+              </span>
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate text-[13px] font-medium text-ink">
+                  <span
+                    className={`truncate text-[13px] font-medium ${
+                      dimmed ? "text-muted" : "text-ink"
+                    }`}
+                  >
                     {formatProviderName(row.name)}
                   </span>
                   {row.type === "custom" && (
@@ -102,8 +111,8 @@ export function useProviderColumns({
           const row = info.row.original;
           if (row.modelsError) {
             return (
-              <span className="text-[12px] text-danger" title={row.modelsError}>
-                Gagal dimuat
+              <span title={row.modelsError}>
+                <Badge tone="danger">Failed to load</Badge>
               </span>
             );
           }
@@ -126,9 +135,7 @@ export function useProviderColumns({
                 {row.accountCount}
               </span>
               {row.limitedCount > 0 && (
-                <span className="text-warning">
-                  {row.limitedCount} limited
-                </span>
+                <Badge tone="warning">{row.limitedCount} limited</Badge>
               )}
             </span>
           );
@@ -145,12 +152,12 @@ export function useProviderColumns({
       }),
       columnHelper.display({
         id: "actions",
-        header: () => <span className="sr-only">Aksi</span>,
+        header: () => <span className="sr-only">Actions</span>,
         cell: (info) => {
           const row = info.row.original;
           const isOpen = expandedRef.current.has(row.name);
           return (
-            <div className="flex flex-wrap items-center justify-end gap-1">
+            <div className="flex flex-nowrap items-center justify-end gap-0.5 sm:gap-1">
               {row.loginSupported && onSignIn && (
                 <Button
                   size="sm"
@@ -168,10 +175,10 @@ export function useProviderColumns({
                 aria-expanded={isOpen}
                 aria-label={
                   isOpen
-                    ? `Tutup detail ${row.name}`
-                    : `Buka detail ${row.name}`
+                    ? `Close details ${row.name}`
+                    : `Open details ${row.name}`
                 }
-                className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
               >
                 <ChevronDown
                   size={14}
@@ -185,10 +192,11 @@ export function useProviderColumns({
               <Link
                 to="/providers/$name"
                 params={{ name: row.name }}
-                className="inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 text-[12px] font-medium text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                aria-label={`Details ${row.name}`}
+                className="hidden h-8 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[12px] font-medium whitespace-nowrap text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none min-[480px]:inline-flex"
               >
-                Detail
-                <ChevronRight size={13} aria-hidden="true" />
+                <span>Details</span>
+                <ChevronRight size={14} aria-hidden="true" />
               </Link>
             </div>
           );

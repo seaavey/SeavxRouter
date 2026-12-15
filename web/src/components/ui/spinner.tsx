@@ -1,4 +1,4 @@
-export default function Spinner({ label = "Memuat…" }: { label?: string }) {
+export default function Spinner({ label = "Loading…" }: { label?: string }) {
   return (
     <div
       className="flex items-center gap-2 py-6 text-[13px] text-muted"

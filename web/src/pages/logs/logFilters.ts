@@ -4,9 +4,9 @@ export type LogStatusFilter = "all" | "2xx" | "4xx" | "5xx";
 export type LogRangeFilter = "all" | "1h" | "24h" | "7d";
 
 /**
- * State filter Logs yang hidup di search params URL (`/admin/logs?q=…`)
- * supaya bisa di-share dan selamat dari refresh/back/forward. Nilai bawaan
- * ("all", string kosong) tidak pernah ditulis ke URL.
+ * Logs filter state living in the URL search params (`/admin/logs?q=…`)
+ * so it can be shared and survives refresh/back/forward. Default values
+ * ("all", empty string) are never written to the URL.
  */
 export interface LogsSearch {
   q?: string;
@@ -27,9 +27,9 @@ const STATUS_FILTERS: LogStatusFilter[] = ["all", "2xx", "4xx", "5xx"];
 const RANGE_FILTERS: LogRangeFilter[] = ["all", "1h", "24h", "7d"];
 
 /**
- * Validasi search params mentah dari URL menjadi `LogsSearch`. Nilai yang
- * tidak dikenal atau sama dengan bawaan dibuang, jadi URL yang dibagikan
- * selalu bersih dan halaman tidak pernah membaca nilai liar.
+ * Validate raw URL search params into `LogsSearch`. Unknown values or
+ * ones equal to the default are dropped, so shared URLs stay clean and
+ * the page never reads wild values.
  */
 export function parseLogsSearch(
   search: Record<string, unknown>,
@@ -50,7 +50,7 @@ export function parseLogsSearch(
   return out;
 }
 
-/** Terapkan patch ke search sekarang, lalu normalisasi ulang lewat parser. */
+/** Apply a patch to the current search, then re-normalize through the parser. */
 export function withLogsSearchPatch(
   current: LogsSearch,
   patch: Partial<LogsSearch>,

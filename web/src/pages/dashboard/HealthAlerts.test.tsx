@@ -22,7 +22,7 @@ vi.mock("@tanstack/react-router", () => ({
 const NOW = new Date("2026-12-07T00:00:00Z");
 
 describe("deriveHealthAlerts", () => {
-  it("memperingatkan token kedaluwarsa dan yang akan segera kedaluwarsa", () => {
+  it("warns about expired and soon-to-expire tokens", () => {
     const alerts = deriveHealthAlerts({
       now: NOW,
       quota: [
@@ -41,10 +41,10 @@ describe("deriveHealthAlerts", () => {
       "expiring-codex-b@example.com",
     ]);
     expect(alerts[0].tone).toBe("danger");
-    expect(alerts[0].detail).toContain("belum tersedia di panel");
+    expect(alerts[0].detail).toContain("not available in the panel yet");
   });
 
-  it("memperingatkan akun limited dan kuota window yang hampir habis", () => {
+  it("warns about limited accounts and almost-exhausted quota windows", () => {
     const alerts = deriveHealthAlerts({
       now: NOW,
       quota: [
@@ -55,17 +55,17 @@ describe("deriveHealthAlerts", () => {
               provider: "groq",
               email: "g@example.com",
               status: "limited",
-              windows: [{ name: "harian", remaining_percent: 4 }],
+              windows: [{ name: "daily", remaining_percent: 4 }],
             },
           ],
         },
       ],
     });
     expect(alerts.map((a) => a.id)).toContain("limited-groq-g@example.com");
-    expect(alerts.some((a) => a.title.includes("hampir habis"))).toBe(true);
+    expect(alerts.some((a) => a.title.includes("almost exhausted"))).toBe(true);
   });
 
-  it("memperingatkan auth nonaktif, usage-db mati, dan error rate tinggi", () => {
+  it("warns about disabled auth, usage DB off, and a high error rate", () => {
     const alerts = deriveHealthAlerts({
       now: NOW,
       status: { auth_enabled: false, usage_db: false, keys_db: true },
@@ -94,7 +94,7 @@ describe("deriveHealthAlerts", () => {
     expect(alerts).toEqual([]);
   });
 
-  it("tidak menghasilkan alert saat sehat", () => {
+  it("produces no alerts when healthy", () => {
     const alerts = deriveHealthAlerts({
       now: NOW,
       quota: [{ provider: "codex", accounts: [{ provider: "codex", status: "ready" }] }],
@@ -146,21 +146,21 @@ describe("HealthAlerts", () => {
   it("sorts danger first and caps visible rows behind an expand toggle", () => {
     renderPanel();
 
-    expect(screen.getByText("2 kritis · 4 peringatan")).toBeTruthy();
+    expect(screen.getByText("2 critical · 4 warnings")).toBeTruthy();
     const links = screen.getAllByRole("link");
     expect(links).toHaveLength(3);
-    expect(links[0].textContent).toContain("Token kiro (kiro) sudah kedaluwarsa");
-    expect(links[1].textContent).toContain("Server terbuka tanpa autentikasi");
-    expect(screen.getAllByText("1 hari")).toHaveLength(1);
+    expect(links[0].textContent).toContain("Token kiro (kiro) has expired");
+    expect(links[1].textContent).toContain("Server is open without authentication");
+    expect(screen.getAllByText("1 day")).toHaveLength(1);
     expect(screen.queryByText(/seaavey85/)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /Tampilkan 3 lainnya/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Show 3 more/ }));
 
     expect(screen.getAllByRole("link")).toHaveLength(6);
     expect(screen.getByText(/seaavey85/)).toBeTruthy();
     expect(
       screen.queryByText(
-        "Perbarui login sebelum token mati agar provider tetap bisa dipakai.",
+        "Refresh the sign-in before the token expires so the provider stays usable.",
       ),
     ).toBeNull();
   });
@@ -186,18 +186,18 @@ describe("HealthAlerts", () => {
     localStorage.clear();
     renderPanel();
 
-    expect(screen.getByText("2 kritis · 4 peringatan")).toBeTruthy();
+    expect(screen.getByText("2 critical · 4 warnings")).toBeTruthy();
     expect(screen.getAllByRole("link")).toHaveLength(3);
     expectRowsHidden(false);
 
-    fireEvent.click(screen.getByRole("button", { name: "Sembunyikan peringatan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide alerts" }));
 
     // Header stays (counts still visible), the rows become inert.
-    expect(screen.getByText("2 kritis · 4 peringatan")).toBeTruthy();
+    expect(screen.getByText("2 critical · 4 warnings")).toBeTruthy();
     expectRowsHidden(true);
     expect(localStorage.getItem("seavx-health-alerts-hidden:v1")).toBe("1");
 
-    fireEvent.click(screen.getByRole("button", { name: "Tampilkan peringatan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show alerts" }));
     expectRowsHidden(false);
     expect(screen.getAllByRole("link")).toHaveLength(3);
     expect(localStorage.getItem("seavx-health-alerts-hidden:v1")).toBeNull();
@@ -209,7 +209,7 @@ describe("HealthAlerts", () => {
 
     expectRowsHidden(true);
     expect(
-      screen.getByRole("button", { name: "Tampilkan peringatan" }),
+      screen.getByRole("button", { name: "Show alerts" }),
     ).toBeTruthy();
     localStorage.clear();
   });

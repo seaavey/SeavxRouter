@@ -30,7 +30,7 @@ function Entry({
             <span className={mono ? "font-mono text-ink" : "text-ink"}>{value}</span>
           )
         ) : (
-          <span className="text-faint">tidak diset</span>
+          <span className="text-faint">not set</span>
         )}
       </dd>
     </div>
@@ -62,7 +62,7 @@ export default function RuntimeFacts({
   if (!config) {
     return (
       <p className="px-4 py-3 text-[12.5px] text-muted">
-        Server ini belum melaporkan blok config pada /v1/admin/status.
+        This server does not report a config block on /v1/admin/status yet.
       </p>
     );
   }
@@ -78,29 +78,29 @@ export default function RuntimeFacts({
         <Entry
           label={
             config.credentials_in_db
-              ? "Kredensial provider"
-              : "File kredensial (-auth-file)"
+              ? "Provider credentials"
+              : "Credentials file (-auth-file)"
           }
-          value={config.credentials_in_db ? "seavx.db (tabel providers)" : config.auth_file}
+          value={config.credentials_in_db ? "seavx.db (providers table)" : config.auth_file}
           copyLabel={config.credentials_in_db ? undefined : "auth file"}
         />
-        <Entry label="File combo (-combos)" value={config.combos_file} copyLabel="combos file" />
+        <Entry label="Combos file (-combos)" value={config.combos_file} copyLabel="combos file" />
         <Entry
-          label="File model tersembunyi"
+          label="Hidden models file"
           value={config.hidden_models_file}
           copyLabel="hidden models file"
         />
-        <Entry label="File harga (-pricing)" value={config.pricing_file} copyLabel="pricing file" />
+        <Entry label="Pricing file (-pricing)" value={config.pricing_file} copyLabel="pricing file" />
         <Entry
-          label="Sumber harga efektif"
+          label="Effective pricing source"
           value={config.pricing_source}
           mono={false}
         />
       </dl>
       <p className="border-t border-border px-4 py-2.5 text-[12px] text-muted">
-        Diatur lewat flag CLI dan berlaku sejak server dimulai. File combo dan
-        daftar model tersembunyi dimuat ulang otomatis; nilai lain butuh
-        restart.
+        Set through CLI flags and in effect since the server started. The
+        combos file and hidden models list reload automatically; other
+        values need a restart.
       </p>
     </>
   );

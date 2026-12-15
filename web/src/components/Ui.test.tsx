@@ -4,13 +4,13 @@ import { ApiError } from '@/lib/apiClient'
 import { AnimatedNumber, Badge, EmptyState, ErrorBox, Progress, SearchInput, Spinner, StatusPill, fmtBytes, fmtCostLocal, fmtDuration, fmtNum, fmtUsd, statusTone } from './ui'
 
 describe('format helpers', () => {
-  it('fmtNum memakai pemisah ribuan id-ID dan — untuk kosong', () => {
-    expect(fmtNum(1234567)).toBe('1.234.567')
+  it('fmtNum uses en-US thousands separators and — for empty', () => {
+    expect(fmtNum(1234567)).toBe('1,234,567')
     expect(fmtNum(undefined)).toBe('—')
     expect(fmtNum(null)).toBe('—')
   })
 
-  it('fmtCostLocal memakai rupiah untuk locale id dan dolar untuk lainnya', () => {
+  it('fmtCostLocal uses rupiah for id locales and dollars otherwise', () => {
     const original = Object.getOwnPropertyDescriptor(window.navigator, 'language')
     try {
       Object.defineProperty(window.navigator, 'language', { value: 'id-ID', configurable: true })
@@ -25,7 +25,7 @@ describe('format helpers', () => {
     expect(fmtCostLocal(undefined)).toBe('—')
   })
 
-  it('fmtUsd selalu dua desimal dan fmtBytes menangani kosong', () => {
+  it('fmtUsd always shows two decimals and fmtBytes handles empty', () => {
     expect(fmtUsd(1.5)).toBe('$1.50')
     expect(fmtUsd(83.999)).toBe('$84.00')
     expect(fmtUsd(1234.5)).toBe('$1,234.50')
@@ -34,73 +34,73 @@ describe('format helpers', () => {
     expect(fmtBytes(undefined)).toBe('—')
   })
 
-  it('fmtDuration memakai detik mulai 1 detik dan koma id-ID', () => {
-    expect(fmtDuration(4341)).toBe('4,3 s')
-    expect(fmtDuration(1000)).toBe('1,0 s')
+  it('fmtDuration uses seconds from 1s up, with an en-US decimal point', () => {
+    expect(fmtDuration(4341)).toBe('4.3 s')
+    expect(fmtDuration(1000)).toBe('1.0 s')
     expect(fmtDuration(774)).toBe('774 ms')
     expect(fmtDuration(undefined)).toBe('—')
   })
 })
 
-describe('komponen ui (smoke)', () => {
-  it('Badge menampilkan children', () => {
+describe('ui components (smoke)', () => {
+  it('Badge renders its children', () => {
     render(<Badge tone="success">ready</Badge>)
     expect(screen.getByText('ready').textContent).toBe('ready')
   })
 
-  it('EmptyState menyebut judul dan langkah selanjutnya', () => {
+  it('EmptyState states the title and the next step', () => {
     render(
       <EmptyState
-        title="Belum ada model"
-        hint="Periksa konfigurasi provider di server."
+        title="No models yet"
+        hint="Check the provider configuration on the server."
       />,
     )
-    expect(screen.getByText('Belum ada model').textContent).toBe('Belum ada model')
+    expect(screen.getByText('No models yet').textContent).toBe('No models yet')
     expect(
-      screen.getByText('Periksa konfigurasi provider di server.').textContent,
-    ).toBe('Periksa konfigurasi provider di server.')
+      screen.getByText('Check the provider configuration on the server.').textContent,
+    ).toBe('Check the provider configuration on the server.')
   })
 
-  it('ErrorBox menyebut penyebab saat server tidak terjangkau', () => {
-    render(<ErrorBox error={new ApiError(0, 'Tidak dapat terhubung ke server')} />)
+  it('ErrorBox states the cause when the server is unreachable', () => {
+    render(<ErrorBox error={new ApiError(0, "Couldn't connect to the server")} />)
     // Judul dan pesan memakai kalimat yang sama — keduanya harus tampil.
-    expect(screen.getAllByText('Tidak dapat terhubung ke server')).toHaveLength(2)
+    expect(screen.getAllByText("Couldn't connect to the server")).toHaveLength(2)
   })
 
-  it('AnimatedNumber menampilkan nilai awal tanpa animasi dari nol', () => {
+  it('AnimatedNumber shows the initial value without animating from zero', () => {
     render(<AnimatedNumber value={1234} />)
-    expect(screen.getByText('1.234')).toBeTruthy()
+    expect(screen.getByText('1,234')).toBeTruthy()
   })
 
-  it('Spinner memberi tahu apa yang dimuat', () => {
-    render(<Spinner label="Memuat model…" />)
-    expect(screen.getByRole('status').textContent).toContain('Memuat model…')
+  it('Spinner says what is loading', () => {
+    render(<Spinner label="Loading models…" />)
+    expect(screen.getByRole('status').textContent).toContain('Loading models…')
   })
 
   it('Progress clamps value into a 0-100 progressbar', () => {
-    const { rerender } = render(<Progress value={120} aria-label="Kuota" />)
-    expect(screen.getByRole('progressbar', { name: 'Kuota' }).getAttribute('aria-valuenow')).toBe('100')
-    rerender(<Progress value={-5} aria-label="Kuota" />)
-    expect(screen.getByRole('progressbar', { name: 'Kuota' }).getAttribute('aria-valuenow')).toBe('0')
-    rerender(<Progress aria-label="Kuota" />)
-    expect(screen.getByRole('progressbar', { name: 'Kuota' }).getAttribute('aria-valuenow')).toBeNull()
+    const { rerender } = render(<Progress value={120} aria-label="Quota" />)
+    expect(screen.getByRole('progressbar', { name: 'Quota' }).getAttribute('aria-valuenow')).toBe('100')
+    rerender(<Progress value={-5} aria-label="Quota" />)
+    expect(screen.getByRole('progressbar', { name: 'Quota' }).getAttribute('aria-valuenow')).toBe('0')
+    rerender(<Progress aria-label="Quota" />)
+    expect(screen.getByRole('progressbar', { name: 'Quota' }).getAttribute('aria-valuenow')).toBeNull()
   })
 
-  it('statusTone memetakan kelas kode HTTP', () => {
+  it('statusTone maps HTTP status classes', () => {
     expect(statusTone(200)).toBe('success')
     expect(statusTone(302)).toBe('neutral')
     expect(statusTone(429)).toBe('warning')
     expect(statusTone(503)).toBe('danger')
   })
 
-  it('StatusPill menampilkan kode status dan — untuk nilai kosong', () => {
+  it('StatusPill shows the status code and — for empty values', () => {
     const { rerender } = render(<StatusPill status={503} />)
     expect(screen.getByText('503').textContent).toBe('503')
     rerender(<StatusPill status={0} />)
     expect(screen.getByText('—').textContent).toBe('—')
   })
 
-  it('SearchInput meneruskan ketikan sebagai string', () => {
+  it('SearchInput forwards typing as a string', () => {
     let typed = ''
     render(
       <SearchInput
@@ -108,11 +108,11 @@ describe('komponen ui (smoke)', () => {
         onChange={(v) => {
           typed = v
         }}
-        ariaLabel="Cari combo"
-        placeholder="Cari combo…"
+        ariaLabel="Search combos"
+        placeholder="Search combos…"
       />,
     )
-    const input = screen.getByLabelText('Cari combo')
+    const input = screen.getByLabelText('Search combos')
     fireEvent.change(input, { target: { value: 'gpt' } })
     expect(typed).toBe('gpt')
   })

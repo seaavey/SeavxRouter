@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Route, ShieldPlus } from "lucide-react";
+import { Eye, EyeOff, KeyRound, Route, ShieldPlus } from "lucide-react";
 import useAuth from "@/hooks/useAuth";
 import { api } from "@/lib/apiEndpoints";
 import { adminAuthInfoQueryOptions } from "@/lib/queries";
@@ -29,6 +29,7 @@ export default function LockScreen({
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [showSecret, setShowSecret] = useState(false);
   const { login, loginWithApiKey } = useAuth();
   const qc = useQueryClient();
   const info = useQuery(adminAuthInfoQueryOptions());
@@ -77,93 +78,97 @@ export default function LockScreen({
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-bg px-4">
-      <div className="w-full max-w-sm rounded-xl border border-border bg-surface p-6">
-        <div className="mb-5 flex h-8 w-8 items-center justify-center rounded-md bg-ink text-bg">
-          <Route size={16} aria-hidden="true" />
+    <div className="flex min-h-dvh items-center justify-center bg-bg px-4 py-6">
+      <div className="w-full max-w-sm rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+        <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-ink text-bg">
+          <Route size={18} aria-hidden="true" />
         </div>
-        <h1 className="text-[15px] font-semibold">SeavxRouter Admin</h1>
+        <h1 className="text-[17px] font-semibold tracking-tight">
+          SeavxRouter Admin
+        </h1>
 
         {info.isPending ? (
-          <p className="mt-1 text-[13px] text-muted">Memeriksa status server…</p>
+          <p className="mt-1.5 text-[13px] leading-5 text-muted text-pretty">Checking server status…</p>
         ) : mode === "api-key" ? (
           <form onSubmit={submitApiKey}>
-            <p className="mt-1 text-[13px] text-muted">
-              Masukkan master API key server (cara lama, untuk deployment tanpa
-              admin password).
+            <p className="mt-1.5 text-[13px] leading-5 text-muted text-pretty">
+              Enter the server master API key (the legacy option, for deployments
+              without an admin password).
             </p>
             <div className="mt-4">
               <Label htmlFor="lock-api-key" className="text-[13px]">
                 Master API key
               </Label>
-              <Input
+              <SecretInput
                 id="lock-api-key"
-                type="password"
                 value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
+                onChange={setApiKey}
                 placeholder="sk-…"
                 autoComplete="off"
-                className="font-mono"
+                show={showSecret}
+                onToggleShow={() => setShowSecret((v) => !v)}
+                mono
               />
             </div>
             {errorText && <ErrorNote text={errorText} />}
             <SubmitButton busy={busy} disabled={!apiKey.trim()}>
-              Masuk
+              Sign in
             </SubmitButton>
-            <div className="mt-3 text-center">
+            <div className="mt-2">
               <button
                 type="button"
                 onClick={() => setMode("password")}
-                className="inline-flex items-center gap-1 text-[11.5px] text-faint underline-offset-2 transition-colors hover:text-muted hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg text-[12.5px] text-muted underline-offset-2 transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
               >
-                <ShieldPlus size={11} aria-hidden="true" />
-                Kembali ke login password
+                <ShieldPlus size={13} aria-hidden="true" />
+                Back to password sign-in
               </button>
             </div>
           </form>
         ) : (
           <form onSubmit={submitPassword}>
-            <p className="mt-1 text-[13px] text-muted">
+            <p className="mt-1.5 text-[13px] leading-5 text-muted text-pretty">
               {needsSetup
                 ? setupAllowed
-                  ? "Belum ada admin password. Buat sekarang — hanya hash argon2id yang disimpan di server."
-                  : "Belum ada admin password. Setup langsung hanya bisa dari mesin server (127.0.0.1) tanpa proxy/tunnel. Dari sini, masuk pakai master API key lalu buat password di halaman Settings."
-                : "Masukkan admin password untuk membuka panel."}
+                  ? "No admin password yet. Create one now — only its argon2id hash is stored on the server."
+                  : "No admin password yet. Direct setup is only available from the server machine (127.0.0.1) without a proxy or tunnel. From here, sign in with the master API key, then create a password on the Settings page."
+                : "Enter the admin password to open the panel."}
             </p>
             {(needsSetup ? setupAllowed : info.data?.password_supported) && (
               <>
                 <div className="mt-4">
                   <Label htmlFor="lock-password" className="text-[13px]">
-                    {needsSetup ? "Admin password baru" : "Admin password"}
+                    {needsSetup ? "New admin password" : "Admin password"}
                   </Label>
-                  <Input
+                  <SecretInput
                     id="lock-password"
-                    type="password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={needsSetup ? "minimal 8 karakter" : "••••••••"}
+                    onChange={setPassword}
+                    placeholder={needsSetup ? "at least 8 characters" : "••••••••"}
                     autoComplete={needsSetup ? "new-password" : "current-password"}
-                    autoFocus
+                    show={showSecret}
+                    onToggleShow={() => setShowSecret((v) => !v)}
                   />
                 </div>
                 {needsSetup && (
                   <div className="mt-3">
                     <Label htmlFor="lock-confirm" className="text-[13px]">
-                      Ulangi password
+                      Repeat password
                     </Label>
                     <Input
                       id="lock-confirm"
-                      type="password"
+                      type={showSecret ? "text" : "password"}
                       value={confirm}
                       onChange={(e) => setConfirm(e.target.value)}
                       autoComplete="new-password"
+                      className="h-11 text-[15px]"
                     />
                   </div>
                 )}
               </>
             )}
             {mismatch && (
-              <p className="mt-1 text-[12px] text-danger">Konfirmasi belum sama.</p>
+              <p role="alert" className="mt-2 text-[12.5px] text-danger">The passwords don't match.</p>
             )}
             {errorText && <ErrorNote text={errorText} />}
             <SubmitButton
@@ -172,16 +177,16 @@ export default function LockScreen({
                 !password || (needsSetup && (password !== confirm || !setupAllowed))
               }
             >
-              {needsSetup ? "Buat password" : "Masuk"}
+              {needsSetup ? "Create password" : "Sign in"}
             </SubmitButton>
-            <div className="mt-3 text-center">
+            <div className="mt-2">
               <button
                 type="button"
                 onClick={() => setMode("api-key")}
-                className="inline-flex items-center gap-1 text-[11.5px] text-faint underline-offset-2 transition-colors hover:text-muted hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg text-[12.5px] text-muted underline-offset-2 transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
               >
-                <KeyRound size={11} aria-hidden="true" />
-                Pakai master API key
+                <KeyRound size={13} aria-hidden="true" />
+                Use master API key
               </button>
             </div>
           </form>
@@ -194,8 +199,9 @@ export default function LockScreen({
 function ErrorNote({ text }: { text: string }) {
   return (
     <p
+      role="alert"
       aria-live="polite"
-      className="mt-3 rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger"
+      className="mt-3 rounded-lg bg-danger-soft px-3 py-2.5 text-[13px] leading-5 text-danger"
     >
       {text}
     </p>
@@ -215,9 +221,61 @@ function SubmitButton({
     <button
       type="submit"
       disabled={busy || disabled}
-      className="mt-4 w-full rounded-lg bg-accent px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+      className="mt-4 min-h-11 w-full rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
     >
-      {busy ? "Memeriksa…" : children}
+      {busy ? "Checking…" : children}
     </button>
+  );
+}
+
+/**
+ * Password/master-key field with a 44px show/hide toggle. The toggle is
+ * type="button" so it never submits the form; visibility is shared by
+ * the password and confirm fields so setup can be checked in one tap.
+ */
+function SecretInput({
+  id,
+  value,
+  onChange,
+  placeholder,
+  autoComplete,
+  show,
+  onToggleShow,
+  mono = false,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  autoComplete: string;
+  show: boolean;
+  onToggleShow: () => void;
+  mono?: boolean;
+}) {
+  return (
+    <div className="relative">
+      <Input
+        id={id}
+        type={show ? "text" : "password"}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        className={`h-11 pr-12 text-[15px]${mono ? " font-mono" : ""}`}
+      />
+      <button
+        type="button"
+        onClick={onToggleShow}
+        aria-label={show ? "Hide" : "Show"}
+        aria-pressed={show}
+        className="absolute top-1/2 right-0 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-muted transition-colors hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+      >
+        {show ? (
+          <EyeOff size={17} aria-hidden="true" />
+        ) : (
+          <Eye size={17} aria-hidden="true" />
+        )}
+      </button>
+    </div>
   );
 }

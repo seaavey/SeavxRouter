@@ -66,22 +66,22 @@ describe('ProviderLoginDialog', () => {
     const { invalidate } = renderDialog()
 
     // Pending: waiting state plus a manual link to the auth URL.
-    expect(await screen.findByText(/Menunggu login selesai/)).toBeTruthy()
+    expect(await screen.findByText(/Waiting for sign-in to finish/)).toBeTruthy()
     expect(openSpy).toHaveBeenCalledWith(
       START.auth_url,
       '_blank',
       'noopener,noreferrer',
     )
-    const link = screen.getByRole('link', { name: /Buka halaman login/ })
+    const link = screen.getByRole('link', { name: /Open sign-in page/ })
     expect(link.getAttribute('href')).toBe(START.auth_url)
-    expect(screen.getByText(/tidak membatalkan login/)).toBeTruthy()
+    expect(screen.getByText(/doesn't cancel sign-in/)).toBeTruthy()
 
     // Complete on the next status poll (2s interval): account label and
     // the live-activation statement from the server.
     expect(
       await screen.findByText(/op@example\.com/, undefined, { timeout: 4000 }),
     ).toBeTruthy()
-    expect(screen.getByText(/langsung aktif tanpa restart/)).toBeTruthy()
+    expect(screen.getByText(/active right away, with no restart/)).toBeTruthy()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['admin-providers'] })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['quota'] })
   })
@@ -101,8 +101,8 @@ describe('ProviderLoginDialog', () => {
       })
     })
     renderDialog()
-    expect(await screen.findByText(/baru aktif sesudah server di-restart/)).toBeTruthy()
-    expect(screen.queryByText(/langsung aktif/)).toBeNull()
+    expect(await screen.findByText(/becomes active after the server restarts/)).toBeTruthy()
+    expect(screen.queryByText(/active right away/)).toBeNull()
   })
 
   it('shows expired and offers a retry that starts a new attempt', async () => {
@@ -122,9 +122,9 @@ describe('ProviderLoginDialog', () => {
       })
     })
     renderDialog()
-    expect(await screen.findByText(/kedaluwarsa sebelum selesai/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Coba lagi' }))
-    expect(await screen.findByText(/Menunggu login selesai/)).toBeTruthy()
+    expect(await screen.findByText(/expired before it finished/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText(/Waiting for sign-in to finish/)).toBeTruthy()
     expect(starts).toBe(2)
   })
 
@@ -141,11 +141,11 @@ describe('ProviderLoginDialog', () => {
       })
     })
     renderDialog()
-    expect(await screen.findByText('Login gagal.')).toBeTruthy()
+    expect(await screen.findByText('Sign-in failed.')).toBeTruthy()
     expect(
       screen.getByText('the provider sign-in could not be completed'),
     ).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Coba lagi' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
   })
 
   it('cancel stops the attempt server-side and shows cancelled', async () => {
@@ -171,9 +171,9 @@ describe('ProviderLoginDialog', () => {
         })
       })
     renderDialog()
-    expect(await screen.findByText(/Menunggu login selesai/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Batalkan login' }))
-    expect(await screen.findByText(/Login dibatalkan/)).toBeTruthy()
+    expect(await screen.findByText(/Waiting for sign-in to finish/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel sign-in' }))
+    expect(await screen.findByText(/Sign-in canceled/)).toBeTruthy()
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledWith(
         '/v1/admin/providers/workbuddy/login/attempt-1',
@@ -195,7 +195,7 @@ describe('ProviderLoginDialog', () => {
       ),
     )
     renderDialog()
-    expect(await screen.findByText('Login gagal.')).toBeTruthy()
+    expect(await screen.findByText('Sign-in failed.')).toBeTruthy()
     expect(screen.getByText(/not supported yet/)).toBeTruthy()
   })
 })

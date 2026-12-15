@@ -1,7 +1,7 @@
 import type { LogEntry } from "@/lib/apiTypes";
 import type { LogStatusFilter } from "./logFilters";
 
-/** Filter tabel Logs yang juga bisa diterapkan ke satu entri live. */
+/** Logs table filters that can also be applied to one live entry. */
 export interface LogsLiveFilter {
   provider: string;
   model: string;
@@ -18,9 +18,9 @@ function matchesStatus(status: number, filter: LogStatusFilter): boolean {
 }
 
 /**
- * Apakah satu entri live lolos filter yang sedang aktif. Rentang waktu tidak
- * dicek: entri live selalu request yang baru saja selesai, jadi selalu di
- * dalam rentang mana pun.
+ * Whether one live entry passes the active filters. The time range is
+ * not checked: a live entry is always a just-finished request, so it is
+ * always inside any range.
  */
 export function matchesLogsFilter(
   entry: LogEntry,
@@ -45,10 +45,11 @@ export function matchesLogsFilter(
 }
 
 /**
- * Sisipkan entri live langsung ke baris tabel: hanya selama tabel diurutkan
- * menurut waktu (kolom lain diurutkan server, jadi urutannya tidak bisa
- * ditiru di klien). Urutan menurun menaruh entri baru di depan, menaik di
- * belakang. Id yang sudah ada di baris tidak diduplikasi.
+ * Insert live entries straight into the table rows: only while the
+ * table is sorted by time (other columns are sorted server-side, so
+ * their order cannot be mimicked on the client). Descending puts new
+ * entries first, ascending last. Ids already in the rows are not
+ * duplicated.
  */
 export function mergeLiveIntoRows(
   rows: LogEntry[],

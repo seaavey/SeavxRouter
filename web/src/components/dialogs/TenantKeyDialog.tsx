@@ -53,7 +53,7 @@ export default function TenantKeyDialog({
       setCopied(false);
       invalidate();
     },
-    onError: (e) => toast.error(`Gagal membuat key: ${(e as Error).message}`),
+    onError: (e) => toast.error(`Failed to create key: ${(e as Error).message}`),
   });
 
   const updateKey = useMutation({
@@ -65,14 +65,14 @@ export default function TenantKeyDialog({
     onSuccess: (_d) => {
       toast.success(
         <>
-          Key <strong>{initial!.name}</strong> diperbarui.
+          Key <strong>{initial!.name}</strong> updated.
         </>,
       );
       invalidate();
       setOpen(false);
     },
     onError: (e) =>
-      toast.error(`Gagal memperbarui key: ${(e as Error).message}`),
+      toast.error(`Failed to update key: ${(e as Error).message}`),
   });
 
   const busy = createKey.isPending || updateKey.isPending;
@@ -102,17 +102,17 @@ export default function TenantKeyDialog({
       onClosed={onClose}
       title={
         created
-          ? "Key Baru Dibuat"
+          ? "New Key Created"
           : initial
             ? `Edit key "${initial.name}"`
-            : "Buat API key tenant"
+            : "Create tenant API key"
       }
       description={
         created
-          ? "Salin key ini sekarang — plaintext hanya tampil sekali."
+          ? "Copy this key now — the plaintext is shown only once."
           : initial
-            ? "Ubah budget bulanan dan/atau batas token. Nilai 0 berarti tanpa batas."
-            : "Key tenant bisa memanggil endpoint inference dan /v1/models, bukan rute operator."
+            ? "Change the monthly budget and/or token limit. A value of 0 means unlimited."
+            : "A tenant key can call the inference endpoints and /v1/models, but not operator routes."
       }
       size="sm"
       footer={
@@ -123,30 +123,30 @@ export default function TenantKeyDialog({
               onClick={() => {
                 const p = navigator.clipboard?.writeText(created.key);
                 if (!p) {
-                  toast.error("Clipboard tidak tersedia di browser ini.");
+                  toast.error("Clipboard isn't available in this browser.");
                   return;
                 }
                 void p.then(
                   () => setCopied(true),
-                  () => toast.error("Gagal menyalin key."),
+                  () => toast.error("Failed to copy the key."),
                 );
               }}
             >
-              {copied ? "Tersalin" : "Salin"}
+              {copied ? "Copied" : "Copy"}
             </Button>
-            <Button onClick={() => setOpen(false)}>Selesai</Button>
+            <Button onClick={() => setOpen(false)}>Done</Button>
           </>
         ) : (
           <>
             <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>
-              Batal
+              Cancel
             </Button>
             <Button type="submit" form={formId} disabled={!canSubmit}>
               {busy
-                ? "Menyimpan…"
+                ? "Saving…"
                 : initial
-                  ? "Simpan perubahan"
-                  : "Buat key"}
+                  ? "Save changes"
+                  : "Create key"}
             </Button>
           </>
         )
@@ -155,8 +155,8 @@ export default function TenantKeyDialog({
       {created ? (
         <div className="rounded-xl border border-warning/40 bg-warning-soft px-3 py-2.5">
           <p className="text-sm font-medium text-warning">
-            Key <span className="font-mono">{created.name}</span> (hanya
-            tampil sekali):
+            Key <span className="font-mono">{created.name}</span> (shown
+            only once):
           </p>
           <p className="mt-1 font-mono text-sm break-all select-all">
             {created.key}
@@ -167,13 +167,13 @@ export default function TenantKeyDialog({
           {!initial ? (
             <div>
               <Label htmlFor={nameId} className="text-[13px]">
-                Nama key
+                Key name
               </Label>
               <Input
                 id={nameId}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="mis. tim-backend"
+                placeholder="e.g. backend-team"
                 autoComplete="off"
                 data-autofocus
               />
@@ -181,7 +181,7 @@ export default function TenantKeyDialog({
           ) : (
             <div>
               <span className="mb-1 block text-[13px] font-medium text-ink">
-                Nama key
+                Key name
               </span>
               <p className="rounded-lg border border-border bg-surface-2/60 px-2.5 py-1.5 text-[13px] text-ink">
                 {initial.name}
@@ -190,7 +190,7 @@ export default function TenantKeyDialog({
           )}
           <div>
             <Label htmlFor={budgetId} className="text-[13px]">
-              Budget (USD/bulan)
+              Budget (USD/month)
             </Label>
             <Input
               id={budgetId}
@@ -199,12 +199,12 @@ export default function TenantKeyDialog({
               step={0.01}
               value={budget}
               onChange={(e) => setBudget(e.target.value)}
-              placeholder="0 = tanpa batas"
+              placeholder="0 = unlimited"
             />
           </div>
           <div>
             <Label htmlFor={limitId} className="text-[13px]">
-              Batas token (per bulan)
+              Token limit (per month)
             </Label>
             <Input
               id={limitId}
@@ -213,12 +213,12 @@ export default function TenantKeyDialog({
               step={1}
               value={limit}
               onChange={(e) => setLimit(e.target.value)}
-              placeholder="0 = tanpa batas"
+              placeholder="0 = unlimited"
             />
           </div>
           {!numbersValid && (
             <p className="text-[12px] text-danger" role="alert">
-              Budget dan batas token harus angka nol atau lebih.
+              Budget and token limit must be zero or greater.
             </p>
           )}
         </form>

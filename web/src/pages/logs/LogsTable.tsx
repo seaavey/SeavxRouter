@@ -4,12 +4,14 @@ import {
   DataTableHead,
   DataTableRow,
   TablePagination,
+  TableScroll,
 } from "@/components/DataTable";
+import { CELL_HIDDEN, HEADER_HIDDEN } from "./LogsColumns";
 import type { LogEntry } from "@/lib/apiTypes";
 import cn from "@/lib/cn";
 import useNewIds from "@/hooks/useNewIds";
 
-/** Tabel log: header bisa diurutkan, baris membuka detail, footer pagination. */
+/** Log table: sortable header, rows open details, pagination footer. */
 export default function LogsTable({
   table,
   columnCount,
@@ -18,19 +20,25 @@ export default function LogsTable({
 }: {
   table: Table<LogEntry>;
   columnCount: number;
-  /** Total baris dari server (pagination manual). */
+  /** Total rows from the server (manual pagination). */
   total: number;
   onRowClick: (entry: LogEntry) => void;
 }) {
   const rows = table.getRowModel().rows;
-  // Baris yang baru masuk dari live-tail SSE disorot sekali lalu memudar;
-  // baris yang sudah ada (pindah halaman, refetch) tidak ikut beranimasi.
+  // Rows newly arrived from the live-tail SSE are highlighted once then
+  // fade; existing rows (page change, refetch) do not animate.
   const fresh = useNewIds(rows.map((row) => row.original.id));
   return (
     <>
-      <div className="overflow-x-auto">
+      <TableScroll>
         <table className="w-full text-[13px]">
-          <DataTableHead table={table} sortable="always" />
+          <DataTableHead
+            table={table}
+            sortable="always"
+            cellClassName={(id) =>
+              `px-2.5 py-2 font-medium whitespace-nowrap sm:px-3 ${HEADER_HIDDEN[id] ?? ""}`
+            }
+          />
           <tbody>
             {rows.map((row) => {
               const entry = row.original;
@@ -38,8 +46,11 @@ export default function LogsTable({
                 <DataTableRow
                   key={row.id}
                   row={row}
-                  // Metadata detail selalu tersedia, jadi setiap baris bisa
-                  // dibuka; body payload hanya ada di server legacy.
+                  cellClassName={(id) =>
+                    `px-2.5 py-2 align-middle sm:px-3 ${CELL_HIDDEN[id] ?? ""}`
+                  }
+                  // Detail metadata is always available, so every row can
+                  // be opened; payload bodies only exist on legacy servers.
                   className={cn(
                     "cursor-pointer border-b border-border last:border-0 hover:bg-surface-2/40 focus-visible:bg-surface-2 focus-visible:outline-none",
                     fresh.has(entry.id) &&
@@ -58,16 +69,16 @@ export default function LogsTable({
             })}
             {rows.length === 0 && (
               <DataTableEmptyRow colSpan={columnCount}>
-                Tidak ada entri pada halaman ini.
+                No entries on this page.
               </DataTableEmptyRow>
             )}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
 
       <TablePagination
         table={table}
-        unit="entri"
+        unit="entries"
         total={total}
         pageSizeOptions={[10, 25, 50, 100]}
       />

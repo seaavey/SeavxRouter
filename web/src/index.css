@@ -277,3 +277,46 @@ button:not(:disabled),
 :focus-visible {
   outline: none;
 }
+
+/*
+ * Phone touch targets: dense desktop controls (h-7/h-8 buttons, 33px
+ * inputs, 31px nav rows) are too small to tap reliably at 360-412px.
+ * Below the sm breakpoint every interactive element gets a 44px hit
+ * height (and buttons a 44px hit width) without changing the desktop
+ * layout. Switches keep their small track and grow an invisible hit
+ * area instead; checkboxes/radios grow to 20px and their label row
+ * becomes the 44px target.
+ */
+@media (max-width: 639px) {
+  button:not([role="switch"]),
+  [role="button"],
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    min-height: 44px;
+  }
+  button:not([role="switch"]) {
+    min-width: 44px;
+  }
+  a {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  button[role="switch"] {
+    position: relative;
+  }
+  button[role="switch"]::after {
+    content: "";
+    position: absolute;
+    inset: -12px -4px;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 20px;
+    height: 20px;
+  }
+  label:has(> input[type="checkbox"]),
+  label:has(> input[type="radio"]) {
+    min-height: 44px;
+  }
+}

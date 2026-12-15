@@ -49,7 +49,7 @@ export default function StorageFacts({
   if (!storage) {
     return (
       <p className="px-4 py-3 text-[12.5px] text-muted">
-        Server ini belum melaporkan blok storage pada /v1/admin/status.
+        This server does not report a storage block on /v1/admin/status yet.
       </p>
     );
   }
@@ -59,15 +59,15 @@ export default function StorageFacts({
       <dl className="divide-y divide-border px-4 py-1">
         {storage.seavx_db_path ? (
           <>
-            <Row label="Database seavx.db">
-              <CopyValue value={storage.seavx_db_path} label="path database" />
+            <Row label="seavx.db database">
+              <CopyValue value={storage.seavx_db_path} label="database path" />
               <Badge tone="success" mono>
                 {fmtBytes(storage.seavx_db_bytes)}
               </Badge>
             </Row>
-            <Row label="Retensi metadata">
-              Permanen · IP dan user-agent dianonimkan setelah{" "}
-              {fmtNum(storage.metadata_retention_days ?? 30)} hari
+            <Row label="Metadata retention">
+              Permanent · IP and user-agent are anonymized after{" "}
+              {fmtNum(storage.metadata_retention_days ?? 30)} days
             </Row>
           </>
         ) : (
@@ -79,7 +79,7 @@ export default function StorageFacts({
                 <span className="text-faint">—</span>
               )}{" "}
               <Badge tone={status?.usage_db ? "success" : "neutral"} mono>
-                {status?.usage_db ? fmtBytes(storage.usage_db_bytes) : "nonaktif"}
+                {status?.usage_db ? fmtBytes(storage.usage_db_bytes) : "off"}
               </Badge>
             </Row>
             <Row label="Keys DB">
@@ -89,26 +89,26 @@ export default function StorageFacts({
                 <span className="text-faint">—</span>
               )}{" "}
               <Badge tone={status?.keys_db ? "success" : "neutral"} mono>
-                {status?.keys_db ? fmtBytes(storage.keys_db_bytes) : "nonaktif"}
+                {status?.keys_db ? fmtBytes(storage.keys_db_bytes) : "off"}
               </Badge>
             </Row>
-            <Row label="Retensi body log">
+            <Row label="Log body retention">
               {storage.log_retention
-                ? `${fmtNum(storage.log_retention)} request terbaru`
+                ? `latest ${fmtNum(storage.log_retention)} requests`
                 : "—"}
               <span className="block text-[12px] text-muted">
-                Hanya body request/response yang diprune; metadata statistik
-                tetap utuh.
+                Only request/response bodies are pruned; statistics
+                metadata stays intact.
               </span>
             </Row>
           </>
         )}
       </dl>
       <p className="border-t border-border px-4 py-2.5 text-[12px] text-muted">
-        Backup: salin file DB saat server berhenti (atau{" "}
-        <span className="font-mono">sqlite3 .backup</span>) bersama file
-        kredensial dan combo. Export CSV dari Usage, Logs, dan Audit adalah
-        cara aman mengambil data dari panel yang berjalan.
+        Backup: copy the DB file while the server is stopped (or use{" "}
+        <span className="font-mono">sqlite3 .backup</span>) together with
+        the credentials and combos files. CSV exports from Usage, Logs, and
+        Audit are the safe way to take data out of a running panel.
       </p>
     </>
   );

@@ -71,13 +71,13 @@ function renderSelect(onValueChange = vi.fn(), value = '10') {
   return render(
     <div style={{ overflow: 'hidden', height: 24 }}>
       <Select value={value} onValueChange={onValueChange}>
-        <SelectTrigger aria-label="Baris per halaman">
+        <SelectTrigger aria-label="Rows per page">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="10">10 / halaman</SelectItem>
-          <SelectItem value="25">25 / halaman</SelectItem>
-          <SelectItem value="50">50 / halaman</SelectItem>
+          <SelectItem value="10">10 / page</SelectItem>
+          <SelectItem value="25">25 / page</SelectItem>
+          <SelectItem value="50">50 / page</SelectItem>
         </SelectContent>
       </Select>
     </div>,
@@ -86,14 +86,14 @@ function renderSelect(onValueChange = vi.fn(), value = '10') {
 
 const openMenu = () =>
   act(() => {
-    fireEvent.click(screen.getByRole('combobox', { name: 'Baris per halaman' }))
+    fireEvent.click(screen.getByRole('combobox', { name: 'Rows per page' }))
   })
 
 describe('Select', () => {
   it('shows the label of the selected item in the trigger', () => {
     stubLayout()
     renderSelect()
-    expect(screen.getByRole('combobox').textContent).toContain('10 / halaman')
+    expect(screen.getByRole('combobox').textContent).toContain('10 / page')
   })
 
   it('renders the listbox in a portal so overflow-hidden parents cannot clip it', () => {
@@ -106,7 +106,7 @@ describe('Select', () => {
     expect(listbox.className).toContain('fixed')
     expect(screen.getAllByRole('option')).toHaveLength(3)
     expect(
-      screen.getByRole('option', { name: '10 / halaman' }).getAttribute(
+      screen.getByRole('option', { name: '10 / page' }).getAttribute(
         'aria-selected',
       ),
     ).toBe('true')
@@ -124,7 +124,7 @@ describe('Select', () => {
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">Semua provider</SelectItem>
+          <SelectItem value="all">All providers</SelectItem>
           {providers.map((p) => (
             <SelectItem key={p} value={p}>
               {p}
@@ -155,7 +155,7 @@ describe('Select', () => {
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
-            <SelectLabel>Grup</SelectLabel>
+            <SelectLabel>Group</SelectLabel>
             {first.map((v) => (
               <SelectItem key={v} value={v}>
                 {v}
@@ -185,8 +185,8 @@ describe('Select', () => {
     openMenu()
 
     act(() => {
-      fireEvent.mouseDown(screen.getByRole('option', { name: '25 / halaman' }))
-      fireEvent.click(screen.getByRole('option', { name: '25 / halaman' }))
+      fireEvent.mouseDown(screen.getByRole('option', { name: '25 / page' }))
+      fireEvent.click(screen.getByRole('option', { name: '25 / page' }))
     })
 
     expect(onValueChange).toHaveBeenCalledWith('25')

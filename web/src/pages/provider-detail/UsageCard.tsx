@@ -17,9 +17,9 @@ export interface RequestStatsSummary {
 }
 
 /**
- * Kartu "Usage & analytics": tab rentang, dua grafik harian, dan kesehatan
- * request dari ledger log. Semua data diturunkan halaman induk supaya angka di
- * strip metrik dan di sini tidak pernah berbeda.
+ * "Usage & analytics" card: range tabs, two daily charts, and request
+ * health from the log ledger. All data is derived by the parent page so
+ * numbers in the metric strip and here never differ.
  */
 export function UsageCard({
   providerName,
@@ -45,7 +45,7 @@ export function UsageCard({
 }: {
   providerName: string;
   rangeChoice: RangeChoice;
-  /** Rentang efektif yang sedang ditampilkan (termasuk pilihan 'auto'). */
+  /** Effective range currently shown (including the 'auto' choice). */
   displayedRange: UsageRange | "all" | undefined;
   onRangeChange: (value: RangeChoice) => void;
   rangeLabel: string;
@@ -61,7 +61,7 @@ export function UsageCard({
   dailyLoading: boolean;
   dailyError: unknown;
   onRetryDaily: () => void;
-  /** Placeholder data dari rentang sebelumnya sedang tampil. */
+  /** Placeholder data from the previous range is showing. */
   waiting: boolean;
   requestStats: RequestStatsSummary;
   logStatsUnavailable: boolean;
@@ -82,12 +82,12 @@ export function UsageCard({
       title="Usage & analytics"
       subtitle={
         usageError
-          ? "Data pemakaian tidak tersedia dari server."
+          ? "Usage data is not available from the server."
           : rangeChoice === "all"
-            ? "Seluruh riwayat pemakaian yang tercatat di server"
-            : `Pemakaian tercatat · ${rangeLabel} terakhir${
+            ? "Entire usage history recorded on the server"
+            : `Recorded usage · last ${rangeLabel}${
                 outsideRange
-                  ? ` · terakhir dipakai ${fmtDayKey(lastUsageDay as string)}`
+                  ? ` · last used ${fmtDayKey(lastUsageDay as string)}`
                   : ""
               }`
       }
@@ -95,11 +95,11 @@ export function UsageCard({
         <div
           className="flex items-center gap-0.5"
           role="group"
-          aria-label="Rentang waktu pemakaian"
+          aria-label="Usage time range"
         >
           {RANGES.map((r) => {
-            // Tab yang sedang tampil (termasuk pilihan otomatis) tidak punya
-            // aksi: mengkliknya tidak boleh diam-diam mengubah mode.
+            // The tab currently shown (including the automatic choice) has no
+            // action: clicking it must not silently change the mode.
             const isActive = rangeChoice === r.value;
             const isAuto = rangeChoice === "auto" && displayedRange === r.value;
             const current = isActive || isAuto;
@@ -113,9 +113,9 @@ export function UsageCard({
                 aria-pressed={current}
                 title={
                   isAuto
-                    ? "Rentang otomatis: dipilih dari pemakaian terakhir provider ini"
+                    ? "Automatic range: chosen from this provider's latest usage"
                     : isActive
-                      ? `Klik untuk kembali ke rentang otomatis`
+                      ? `Click to return to the automatic range`
                       : undefined
                 }
                 className={cn(
@@ -124,7 +124,7 @@ export function UsageCard({
                 )}
               >
                 {r.label}
-                {isAuto && <span className="sr-only"> (otomatis)</span>}
+                {isAuto && <span className="sr-only"> (automatic)</span>}
               </button>
             );
           })}
@@ -133,13 +133,13 @@ export function UsageCard({
     >
       {usageError !== undefined && usageError !== null && (
         <p className="mb-3 rounded-md bg-danger-soft px-2.5 py-1.5 text-[12px] text-danger">
-          Gagal memuat pemakaian:{" "}
-          {(usageError as Error)?.message ?? "kesalahan tidak diketahui"}
+          Failed to load usage:{" "}
+          {(usageError as Error)?.message ?? "unknown error"}
         </p>
       )}
 
-      {/* Saat ganti rentang, grafik tetap tampil (angka lama) dengan opasitas
-          turun sampai data baru tiba — bukan berkedip kosong lalu terisi. */}
+      {/* On range change the charts stay visible (old numbers) at reduced
+          opacity until new data arrives — no empty flash, then fill. */}
       <div
         className={cn(
           "grid gap-5 transition-opacity duration-150 lg:grid-cols-2",
@@ -149,7 +149,7 @@ export function UsageCard({
       >
         <figure className="min-w-0">
           <figcaption className="mb-2 flex items-baseline justify-between gap-2">
-            <span className="text-[12px] font-medium text-ink">Request</span>
+            <span className="text-[12px] font-medium text-ink">Requests</span>
             <span className="text-[11px] text-faint tabular-nums">
               {activeRow ? `${fmtNum(activeRow.requests)} total` : "—"}
             </span>
@@ -161,17 +161,17 @@ export function UsageCard({
           ) : (
             <LineChart
               points={requestPoints}
-              ariaLabel={`Permintaan harian provider ${providerName}`}
+              ariaLabel={`Daily requests for provider ${providerName}`}
               format={(n) => fmtCompact(Math.round(n))}
-              unit=" permintaan"
-              emptyLabel="Tidak ada pemakaian tercatat pada rentang ini."
+              unit=" requests"
+              emptyLabel="No usage recorded in this range."
             />
           )}
         </figure>
 
         <figure className="min-w-0">
           <figcaption className="mb-2 flex items-baseline justify-between gap-2">
-            <span className="text-[12px] font-medium text-ink">Token</span>
+            <span className="text-[12px] font-medium text-ink">Tokens</span>
             <span className="text-[11px] text-faint tabular-nums">
               {activeRow ? `${fmtCompact(activeRow.total_tokens)} total` : "—"}
             </span>
@@ -183,10 +183,10 @@ export function UsageCard({
           ) : (
             <LineChart
               points={tokenPoints}
-              ariaLabel={`Token harian provider ${providerName}`}
+              ariaLabel={`Daily tokens for provider ${providerName}`}
               format={(n) => fmtCompact(Math.round(n))}
-              unit=" token"
-              emptyLabel="Tidak ada pemakaian token pada rentang ini."
+              unit=" tokens"
+              emptyLabel="No token usage in this range."
             />
           )}
         </figure>
@@ -195,21 +195,21 @@ export function UsageCard({
       {!dailyLoading && !waiting && !dailyError && hasDailyData && (
         <p className="mt-2 text-[11px] text-faint">
           {granularity === "hour"
-            ? "Satu titik per jam, dihitung dari tabel usage. Jam tanpa pemakaian dibiarkan kosong, bukan nol."
-            : "Satu titik per hari, dihitung dari tabel usage. Hari tanpa pemakaian dibiarkan kosong, bukan nol."}
+            ? "One point per hour, counted from the usage table. Hours with no usage are left blank, not zero."
+            : "One point per day, counted from the usage table. Days with no usage are left blank, not zero."}
         </p>
       )}
 
-      {/* Kesehatan request dari semua log tercatat. */}
+      {/* Request health from all recorded logs. */}
       <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border pt-3.5 sm:grid-cols-4">
         <SmallMetric
           label="Success rate"
           value={successRate !== undefined ? fmtPercent(successRate) : "—"}
           hint={
             logStatsUnavailable
-              ? "Tidak tersedia"
+              ? "Not available"
               : logTotal > 0
-                ? `${fmtNum(logTotal - errorCount)}/${fmtNum(logTotal)} log tercatat`
+                ? `${fmtNum(logTotal - errorCount)}/${fmtNum(logTotal)} logs recorded`
                 : emptyLogHint
           }
           tone={
@@ -227,7 +227,7 @@ export function UsageCard({
           value={logTotal > 0 ? fmtNum(errorCount) : "—"}
           hint={
             logStatsUnavailable
-              ? "Tidak tersedia"
+              ? "Not available"
               : logTotal > 0
                 ? `${fmtNum(clientErrors)} 4xx · ${fmtNum(serverErrors)} 5xx`
                 : emptyLogHint
@@ -237,24 +237,24 @@ export function UsageCard({
           }
         />
         <SmallMetric
-          label="Latency rata-rata"
+          label="Average latency"
           value={avgLatency !== undefined ? fmtDuration(avgLatency) : "—"}
           hint={
             logStatsUnavailable
-              ? "Tidak tersedia"
+              ? "Not available"
               : logTotal > 0
-                ? "Dari semua log tercatat"
+                ? "From all recorded logs"
                 : emptyLogHint
           }
         />
         <SmallMetric
-          label="Latency p95"
+          label="P95 latency"
           value={p95Latency !== undefined ? fmtDuration(p95Latency) : "—"}
           hint={
             logStatsUnavailable
-              ? "Tidak tersedia"
+              ? "Not available"
               : logTotal > 0
-                ? "Dari semua log tercatat"
+                ? "From all recorded logs"
                 : emptyLogHint
           }
         />
@@ -270,7 +270,7 @@ function ChartPlaceholder() {
     <div
       className="flex h-[228px] items-end gap-1.5"
       role="status"
-      aria-label="Memuat grafik"
+      aria-label="Loading chart"
     >
       {Array.from({ length: 14 }).map((_, i) => (
         <span
@@ -288,9 +288,9 @@ function ChartError({ error, onRetry }: { error: unknown; onRetry: () => void })
   return (
     <div className="flex h-[228px] flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border px-3 text-center">
       <p className="text-[12px] text-muted">
-        Grafik harian tidak dapat dimuat:{" "}
+        The daily chart could not be loaded:{" "}
         <span className="text-ink">
-          {(error as Error)?.message ?? "kesalahan tidak diketahui"}
+          {(error as Error)?.message ?? "unknown error"}
         </span>
       </p>
       <button
@@ -298,7 +298,7 @@ function ChartError({ error, onRetry }: { error: unknown; onRetry: () => void })
         onClick={onRetry}
         className="text-[12px] font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
       >
-        Coba lagi
+        Try again
       </button>
     </div>
   );

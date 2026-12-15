@@ -26,8 +26,8 @@ describe("prettyPayload", () => {
 
   it("returns non-JSON strings untouched and null/undefined as a placeholder", () => {
     expect(prettyPayload("not json")).toBe("not json");
-    expect(prettyPayload(undefined)).toBe("(tidak tersedia)");
-    expect(prettyPayload(null)).toBe("(tidak tersedia)");
+    expect(prettyPayload(undefined)).toBe("(unavailable)");
+    expect(prettyPayload(null)).toBe("(unavailable)");
   });
 
   it("does not throw on a JSON string holding a bare number", () => {

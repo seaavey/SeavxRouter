@@ -104,13 +104,13 @@ export default function useModelsSelection(
       setSelectedIds(new Set());
       toast.success(
         hidden
-          ? `${fmtNum(count)} model disembunyikan.`
-          : `${fmtNum(count)} model ditampilkan kembali.`,
+          ? `${fmtNum(count)} models hidden.`
+          : `${fmtNum(count)} models shown again.`,
       );
     },
     onError: (e) => {
       invalidateCatalog();
-      toast.error(`Gagal mengubah visibilitas model: ${(e as Error).message}`);
+      toast.error(`Failed to change model visibility: ${(e as Error).message}`);
     },
   });
 

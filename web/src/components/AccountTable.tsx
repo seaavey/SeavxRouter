@@ -46,7 +46,7 @@ export default function AccountTable({
   if (pending && accounts.length === 0) {
     return (
       <div role="status">
-        <span className="sr-only">Memuat akun…</span>
+        <span className="sr-only">Loading accounts…</span>
         <AccountTableSkeleton />
       </div>
     );
@@ -55,8 +55,8 @@ export default function AccountTable({
     return (
       <div className="px-4 py-3.5">
         <EmptyState
-          title="Tidak ada akun terdeteksi"
-          hint="Provider ini belum melaporkan akun. Tambah provider beserta API key-nya dari halaman Providers, lalu akunnya muncul di sini."
+          title="No accounts detected"
+          hint="This provider hasn't reported any accounts yet. Add a provider with its API key from the Providers page, and its accounts will appear here."
         />
       </div>
     );
@@ -77,23 +77,26 @@ export default function AccountTable({
   return (
     <div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[460px] text-left">
+        <table className="w-full text-left">
           <thead>
-            <tr className="border-b border-border text-[11px] text-faint">
+            <tr className="border-b border-border text-[11px] tracking-wide text-faint uppercase">
               <th
                 scope="col"
-                className="w-[160px] px-4 py-1.5 font-medium sm:w-[240px]"
+                className="px-3 py-1.5 font-medium sm:w-[240px] sm:px-4"
               >
-                Akun
+                Account
               </th>
               <th
                 scope="col"
-                className="w-[110px] px-4 py-1.5 font-medium sm:w-[140px]"
+                className="w-[88px] px-3 py-1.5 font-medium sm:w-[140px] sm:px-4"
               >
                 Status
               </th>
-              <th scope="col" className="px-4 py-1.5 font-medium">
-                Terpakai
+              <th
+                scope="col"
+                className="hidden px-4 py-1.5 font-medium sm:table-cell"
+              >
+                Used
               </th>
               <th
                 scope="col"
@@ -130,13 +133,13 @@ export default function AccountTable({
             className="text-[12px] font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
           >
             {showAll
-              ? "Tampilkan lebih sedikit"
-              : `Tampilkan semua ${fmtNum(sorted.length)} akun`}
+              ? "Show fewer"
+              : `Show all ${fmtNum(sorted.length)} accounts`}
           </button>
           <span className="text-[11px] text-faint tabular-nums">
             {showAll
-              ? `${fmtNum(sorted.length)} akun`
-              : `${TABLE_PREVIEW} dari ${fmtNum(sorted.length)}`}
+              ? `${fmtNum(sorted.length)} accounts`
+              : `${TABLE_PREVIEW} of ${fmtNum(sorted.length)}`}
           </span>
         </div>
       )}
@@ -159,17 +162,17 @@ function AccountTableRow({
   onToggle: () => void;
 }) {
   const region = useCollapsible(isOpen);
-  const identity = a.email || a.account_id || "Akun tanpa identitas";
+  const identity = a.email || a.account_id || "Unidentified account";
   const hot = hottestWindow(a);
   const used = hot ? usedPercent(hot) : undefined;
-  const label = hot ? hot.group || hot.name || "Kuota" : "Kuota";
+  const label = hot ? hot.group || hot.name || "Quota" : "Quota";
   const tone = remainingTone(used === undefined ? undefined : 100 - used);
   const windowCount = a.windows?.length ?? 0;
 
   return (
     <Fragment>
       <tr className="hover:bg-surface-2/60">
-        <td className="max-w-[200px] px-4 py-1.5">
+        <td className="max-w-[160px] px-3 py-1.5 sm:max-w-[200px] sm:px-4">
           <span
             className={`block truncate text-[13px] leading-5 font-medium text-ink ${
               a.email ? "" : "font-mono text-[12px]"
@@ -179,21 +182,21 @@ function AccountTableRow({
             {identity}
           </span>
         </td>
-        <td className="px-4 py-1.5 whitespace-nowrap">
+        <td className="px-3 py-1.5 whitespace-nowrap sm:px-4">
           <StatusText status={a.status} />
         </td>
-        <td className="px-4 py-1.5">
+        <td className="hidden px-4 py-1.5 sm:table-cell">
           <div
             className="flex min-w-[120px] items-center gap-2.5 sm:min-w-[170px]"
             title={
               hot
-                ? `${label} terpakai${hot.resets_at ? ` · reset ${fmtTime(hot.resets_at)}` : ""}`
-                : "Tidak ada window kuota"
+                ? `${label} used${hot.resets_at ? ` · reset ${fmtTime(hot.resets_at)}` : ""}`
+                : "No quota window"
             }
           >
             <Progress
               value={used}
-              aria-label={`${label} terpakai`}
+              aria-label={`${label} used`}
               className="min-w-[72px] flex-1"
               indicatorClassName={tone ? TONE_BG[tone] : "bg-faint"}
             />
@@ -203,7 +206,7 @@ function AccountTableRow({
             {windowCount > 1 && (
               <span
                 className="shrink-0 text-[11px] text-faint tabular-nums"
-                title="Akun ini punya window kuota lain; buka detail untuk melihat semuanya"
+                title="This account has other quota windows; open the details to see them all"
               >
                 +{windowCount - 1}
               </span>
@@ -221,8 +224,8 @@ function AccountTableRow({
             type="button"
             onClick={onToggle}
             aria-expanded={isOpen}
-            aria-label={`${isOpen ? "Tutup" : "Buka"} detail ${identity}`}
-            className="inline-flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+            aria-label={`${isOpen ? "Close" : "Open"} details for ${identity}`}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
           >
             <ChevronDown
               size={13}

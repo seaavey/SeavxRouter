@@ -61,28 +61,28 @@ describe("Settings page", () => {
       expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
 
       // Identity strip: version, humanized uptime, listener, capacity.
-      expect(await screen.findByText(/Uptime 3 hari 4 jam/)).toBeTruthy();
+      expect(await screen.findByText(/Uptime 3 days 4 hours/)).toBeTruthy();
       expect(screen.getAllByText("v1.2.3").length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText("127.0.0.1:20128").length).toBeGreaterThanOrEqual(1);
-      for (const label of ["Providers", "Akun", "Model tampil", "Combo"]) {
+      for (const label of ["Providers", "Accounts", "Visible models", "Combos"]) {
         expect(screen.getAllByText(label).length).toBeGreaterThanOrEqual(1);
       }
 
       // Numbered sections, in order.
-      for (const title of ["Akses & sesi", "Runtime", "Kompresi", "Penyimpanan", "Quickstart"]) {
+      for (const title of ["Access & session", "Runtime", "Compression", "Storage", "Quickstart"]) {
         expect(screen.getAllByText(title).length).toBeGreaterThanOrEqual(1);
       }
 
       // Access section explains the password login and links to /keys.
-      expect(screen.getByText(/admin password \(hash argon2id/)).toBeTruthy();
-      expect(screen.getByRole("link", { name: /Kelola API key/ }).getAttribute("href")).toBe(
+      expect(screen.getByText(/admin password \(argon2id hash/)).toBeTruthy();
+      expect(screen.getByRole("link", { name: /Manage tenant API keys/ }).getAttribute("href")).toBe(
         "/admin/keys",
       );
 
       // No model management list and no tenant-key management here anymore.
-      expect(screen.queryByText("Manajemen model")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Buat key" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Sembunyikan" })).toBeNull();
+      expect(screen.queryByText("Model management")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Create key" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Hide" })).toBeNull();
     } finally {
       queryClient.clear();
       fetchSpy.mockRestore();

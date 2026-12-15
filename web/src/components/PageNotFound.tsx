@@ -25,11 +25,11 @@ export default function PageNotFound() {
         <span className="font-mono text-[11px] font-medium text-faint">404</span>
       </div>
       <h1 className="mt-5 text-[15px] font-semibold tracking-tight text-ink">
-        Halaman tidak ditemukan
+        Page not found
       </h1>
       <p className="mt-1 max-w-sm text-[13px] text-pretty text-muted">
-        Alamat ini tidak ada di panel admin. Periksa kembali alamatnya, atau
-        kembali ke dashboard.
+        This address doesn't exist in the admin panel. Check the address, or
+        go back to the dashboard.
       </p>
       <p className="mt-3 max-w-md font-mono text-[11.5px] text-faint break-all">
         /admin{pathname}
@@ -39,7 +39,7 @@ export default function PageNotFound() {
           to="/"
           className="inline-flex h-8 items-center justify-center rounded-lg bg-accent px-3 text-[13px] font-medium text-white transition-colors hover:bg-accent-hover focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
         >
-          Kembali ke dashboard
+          Back to dashboard
         </Link>
         {canGoBack && (
           <button
@@ -48,7 +48,7 @@ export default function PageNotFound() {
             className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
           >
             <ArrowLeft size={14} aria-hidden="true" />
-            Halaman sebelumnya
+            Previous page
           </button>
         )}
       </div>

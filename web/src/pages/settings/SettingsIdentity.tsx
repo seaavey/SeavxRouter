@@ -50,14 +50,14 @@ export function readinessItems(
   if (status.auth_enabled === false) {
     items.push({
       tone: "danger",
-      title: "Server terbuka tanpa autentikasi",
-      detail: "Jalankan ulang dengan -api-key untuk memproteksi panel dan /v1/*.",
+      title: "Server is open without authentication",
+      detail: "Restart with -api-key to protect the panel and /v1/*.",
     });
   }
   if (status.models_error) {
     items.push({
       tone: "danger",
-      title: "Katalog model gagal dimuat",
+      title: "Model catalog failed to load",
       detail: status.models_error,
       to: "/providers",
     });
@@ -72,26 +72,26 @@ export function readinessItems(
     items.push({
       tone: "warning",
       title: expired
-        ? "Ada token akun kedaluwarsa"
-        : "Ada akun yang tidak bisa dipakai",
+        ? "An account token has expired"
+        : "An account is unusable",
       detail: expired
-        ? "Login ulang provider terkait belum tersedia di panel; akun itu perlu diperbarui di luar panel."
-        : "Periksa status akun di halaman provider terkait.",
+        ? "Signing in again to the affected provider is not available in the panel yet; that account needs to be refreshed outside the panel."
+        : "Check the account status on the affected provider page.",
       to: "/providers",
     });
   }
   if (status.usage_db === false) {
     items.push({
       tone: "warning",
-      title: "Usage DB nonaktif",
-      detail: "Biaya dan budget tenant tidak tercatat selama mode ini aktif.",
+      title: "Usage DB is off",
+      detail: "Tenant cost and budgets are not recorded while this mode is on.",
     });
   }
   if (status.keys_db === false) {
     items.push({
       tone: "warning",
-      title: "Keys DB nonaktif",
-      detail: "API key tenant tidak tersedia di server ini.",
+      title: "Keys DB is off",
+      detail: "Tenant API keys are unavailable on this server.",
       to: "/keys",
     });
   }
@@ -116,19 +116,19 @@ export default function SettingsIdentity({
   const listen = status?.listen_addr ?? status?.listen ?? "";
   const capacity = [
     { label: "Providers", value: status?.providers },
-    { label: "Akun", value: status?.accounts },
-    { label: "Model tampil", value: status?.models },
-    { label: "Combo", value: status?.combos },
+    { label: "Accounts", value: status?.accounts },
+    { label: "Visible models", value: status?.models },
+    { label: "Combos", value: status?.combos },
   ];
   return (
     <section
       id="identitas"
-      aria-label="Identitas server"
+      aria-label="Server identity"
       className="scroll-mt-20 rounded-xl border border-border bg-surface px-4 py-4 sm:px-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
-          <p className="text-[11px] font-medium text-faint">Server berjalan</p>
+          <p className="text-[11px] font-medium text-faint">Server running</p>
           <p className="mt-1 flex items-baseline gap-2 text-[17px] leading-6 font-semibold tracking-tight text-ink">
             SeavxRouter
             {pending ? (
@@ -140,7 +140,7 @@ export default function SettingsIdentity({
             )}
           </p>
           <p className="mt-0.5 text-[12.5px] text-muted">
-            {pending ? "Memuat status server…" : `Uptime ${fmtUptime(status?.uptime_seconds)}`}
+            {pending ? "Loading server status…" : `Uptime ${fmtUptime(status?.uptime_seconds)}`}
           </p>
         </div>
 
@@ -148,7 +148,7 @@ export default function SettingsIdentity({
           !pending && status ? (
             <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">
               <StatusDot tone="success" />
-              Tidak ada masalah yang perlu ditindak
+              Nothing needs attention
             </span>
           ) : null
         ) : (
@@ -203,7 +203,7 @@ export default function SettingsIdentity({
           <span className="text-faint">·</span>
           <span>Master key</span>
           <Badge tone={status.auth_enabled ? "success" : "warning"}>
-            {status.auth_enabled ? "aktif" : "nonaktif"}
+            {status.auth_enabled ? "active" : "inactive"}
           </Badge>
         </p>
       )}

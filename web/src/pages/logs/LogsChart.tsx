@@ -29,15 +29,15 @@ const SEGMENTS: {
   { key: "successful", label: "2xx", color: "var(--color-accent)" },
   { key: "client_errors", label: "4xx", color: "var(--color-warning)" },
   { key: "server_errors", label: "5xx", color: "var(--color-danger)" },
-  { key: "other", label: "Lainnya", color: "var(--color-faint)" },
+  { key: "other", label: "Other", color: "var(--color-faint)" },
 ];
 
 type MetricKey = "latency" | "errorRate" | "tokens";
 
 const METRICS: { key: MetricKey; label: string }[] = [
-  { key: "latency", label: "Latency rata-rata" },
+  { key: "latency", label: "Average latency" },
   { key: "errorRate", label: "Error rate" },
-  { key: "tokens", label: "Token" },
+  { key: "tokens", label: "Tokens" },
 ];
 
 function metricValue(bucket: LogBucket, metric: MetricKey): number {
@@ -65,10 +65,11 @@ function formatMetric(value: number, metric: MetricKey): string {
 }
 
 /**
- * Panel tren Logs yang interaktif: bar bertumpuk per bucket waktu dengan
- * porsi status yang bisa disembunyikan lewat legenda, garis metrik terpilih
- * (latency rata-rata / error rate / token), tooltip mengikuti kursor, dan
- * animasi bar setiap data baru masuk. Bucket datang dari agregasi server.
+ * Interactive Logs trend panel: stacked bars per time bucket with
+ * status shares that can be hidden via the legend, a selected metric
+ * line (average latency / error rate / tokens), a cursor-following
+ * tooltip, and bar animation whenever new data arrives. Buckets come
+ * from server aggregation.
  */
 export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
@@ -80,7 +81,7 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
   if (buckets.length === 0 || total === 0) {
     return (
       <div className="border-b border-border px-3 py-6 text-center text-[12px] text-muted">
-        Tidak ada data untuk ditampilkan pada chart.
+        No data to show in the chart.
       </div>
     );
   }
@@ -143,15 +144,15 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
 
   return (
     <section
-      aria-label="Tren request per waktu"
+      aria-label="Request trend over time"
       className="space-y-1.5 border-b border-border px-3 py-2.5"
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <p className="text-[12px] font-medium text-ink">
-          Tren request{" "}
+          Request trend{" "}
           <span className="font-normal text-muted">
-            · <AnimatedNumber value={total} format={fmtNum} /> pada rentang
-            ini, mengikuti filter provider/status/waktu
+            · <AnimatedNumber value={total} format={fmtNum} /> in this
+            range, following the provider/status/time filters
           </span>
         </p>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -162,7 +163,7 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
                 key={s.key}
                 type="button"
                 aria-pressed={!isHidden}
-                title={isHidden ? `Tampilkan ${s.label}` : `Sembunyikan ${s.label}`}
+                title={isHidden ? `Show ${s.label}` : `Hide ${s.label}`}
                 onClick={() => toggleSegment(s.key)}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] text-muted transition-opacity hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none",
@@ -185,7 +186,7 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
         <div
           className="inline-flex gap-0.5 rounded-lg border border-border bg-surface p-0.5"
           role="group"
-          aria-label="Metrik garis"
+          aria-label="Line metric"
         >
           {METRICS.map((m) => (
             <button
@@ -205,8 +206,7 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
           ))}
         </div>
         <span className="ml-auto hidden text-[11px] text-faint sm:inline">
-          Klik legenda untuk sembunyikan seri · arahkan kursor ke bucket untuk
-          detail
+          Click the legend to hide a series · hover a bucket for details
         </span>
       </div>
 
@@ -215,11 +215,11 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           className="h-auto w-full"
           role="img"
-          aria-label={`${fmtNum(total)} request dalam ${buckets.length} bucket waktu; garis menunjukkan ${metricLabel.toLowerCase()} per bucket.`}
+          aria-label={`${fmtNum(total)} requests in ${buckets.length} time buckets; the line shows ${metricLabel.toLowerCase()} per bucket.`}
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHoverIndex(null)}
         >
-          {/* Gridline atas/tengah + label sumbu kiri/kanan */}
+          {/* Top/middle gridlines + left/right axis labels */}
           {[0, 0.5, 1].map((f) => (
             <line
               key={f}
@@ -242,7 +242,7 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
             {formatMetric(maxLine, metric)}
           </text>
 
-          {/* Crosshair bucket yang sedang diarahkan */}
+          {/* Crosshair on the hovered bucket */}
           {hoverIndex !== null && (
             <line
               x1={centerX(hoverIndex)}
@@ -255,7 +255,7 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
             />
           )}
 
-          {/* Bar bertumpuk per bucket */}
+          {/* Stacked bars per bucket */}
           {buckets.map((bucket, i) => {
             let cumulative = 0;
             const dimmed = hoverIndex !== null && hoverIndex !== i;
@@ -264,7 +264,7 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
                 key={bucket.start}
                 tabIndex={0}
                 role="img"
-                aria-label={`${fmtTime(bucket.start)}, ${fmtNum(bucket.total)} request`}
+                aria-label={`${fmtTime(bucket.start)}, ${fmtNum(bucket.total)} requests`}
                 onFocus={() => setHoverIndex(i)}
                 onBlur={() => setHoverIndex(null)}
                 onKeyDown={(e) => {
@@ -316,7 +316,7 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
             );
           })}
 
-          {/* Garis metrik terpilih */}
+          {/* Selected metric line */}
           {latencyPoints && (
             <>
               <polyline
@@ -353,7 +353,7 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
             </>
           )}
 
-          {/* Label sumbu waktu, disebar merata */}
+          {/* Time axis labels, spread evenly */}
           {labelIndexes.map((i) => (
             <text
               key={i}
@@ -384,15 +384,15 @@ export default function LogsChart({ buckets }: { buckets: LogBucket[] }) {
               <TipRow label="4xx" value={fmtNum(hovered.client_errors)} color="var(--color-warning)" />
               <TipRow label="5xx" value={fmtNum(hovered.server_errors)} color="var(--color-danger)" />
               {hovered.other > 0 && (
-                <TipRow label="Lainnya" value={fmtNum(hovered.other)} color="var(--color-faint)" />
+                <TipRow label="Other" value={fmtNum(hovered.other)} color="var(--color-faint)" />
               )}
               <TipRow
                 label="Error rate"
                 value={fmtPercent(metricValue(hovered, "errorRate"))}
               />
-              <TipRow label="Token" value={fmtNum(hovered.total_tokens)} />
+              <TipRow label="Tokens" value={fmtNum(hovered.total_tokens)} />
               <TipRow
-                label="Latency rata-rata"
+                label="Average latency"
                 value={fmtDuration(hovered.avg_duration_ms)}
               />
             </dl>

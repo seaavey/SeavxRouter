@@ -52,7 +52,7 @@ describe("KeyManagementRow", () => {
       listen_addr: "127.0.0.1:20128",
     });
 
-    const toggle = screen.getByRole("switch", { name: /Wajibkan master key/ });
+    const toggle = screen.getByRole("switch", { name: /Require a master key/ });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(toggle.hasAttribute("disabled")).toBe(false);
 
@@ -68,13 +68,13 @@ describe("KeyManagementRow", () => {
 
   it("reflects require_keys=false as a checked switch", () => {
     renderRow({ require_keys: false, key_management_open: true, keys_db: true, auth_enabled: false });
-    const toggle = screen.getByRole("switch", { name: /Wajibkan master key/ });
+    const toggle = screen.getByRole("switch", { name: /Require a master key/ });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
   });
 
   it("disables the switch with a reason when -api-key is configured", () => {
     renderRow({ require_keys: true, key_management_open: true, keys_db: true, auth_enabled: true });
-    const toggle = screen.getByRole("switch", { name: /Wajibkan master key/ });
+    const toggle = screen.getByRole("switch", { name: /Require a master key/ });
     expect(toggle.hasAttribute("disabled")).toBe(true);
     expect(screen.getByText(/-api-key/)).toBeTruthy();
   });
@@ -87,21 +87,21 @@ describe("KeyManagementRow", () => {
       auth_enabled: false,
       listen_addr: "0.0.0.0:20128",
     });
-    const toggle = screen.getByRole("switch", { name: /Wajibkan master key/ });
+    const toggle = screen.getByRole("switch", { name: /Require a master key/ });
     expect(toggle.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText(/bukan alamat loopback/)).toBeTruthy();
+    expect(screen.getByText(/not a loopback address/)).toBeTruthy();
   });
 
   it("disables the switch with a reason when the keys DB is off", () => {
     renderRow({ require_keys: true, key_management_open: false, keys_db: false, auth_enabled: false });
-    const toggle = screen.getByRole("switch", { name: /Wajibkan master key/ });
+    const toggle = screen.getByRole("switch", { name: /Require a master key/ });
     expect(toggle.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText(/Keys DB tidak aktif/)).toBeTruthy();
+    expect(screen.getByText(/Keys DB is not enabled/)).toBeTruthy();
   });
 
   it("disables the switch while the status is still loading", () => {
     renderRow(undefined, true);
-    const toggle = screen.getByRole("switch", { name: /Wajibkan master key/ });
+    const toggle = screen.getByRole("switch", { name: /Require a master key/ });
     expect(toggle.hasAttribute("disabled")).toBe(true);
   });
 });

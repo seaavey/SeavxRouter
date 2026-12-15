@@ -11,7 +11,7 @@ export function RequiredMark() {
         {" "}
         *
       </span>
-      <span className="sr-only"> (wajib)</span>
+      <span className="sr-only"> (required)</span>
     </>
   );
 }

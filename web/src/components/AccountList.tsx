@@ -30,7 +30,7 @@ export default function AccountList({
   if (pending && accounts.length === 0) {
     return (
       <ul className="divide-y divide-border" role="status">
-        <li className="sr-only">Memuat akun…</li>
+        <li className="sr-only">Loading accounts…</li>
         {Array.from({ length: 2 }).map((_, i) => (
           <AccountRowSkeleton key={i} compact={compact} />
         ))}
@@ -40,8 +40,8 @@ export default function AccountList({
   if (accounts.length === 0) {
     return (
       <EmptyState
-        title="Tidak ada akun terdeteksi"
-        hint="Provider ini belum melaporkan akun. Tambah provider beserta API key-nya dari halaman Providers, lalu akunnya muncul di sini."
+        title="No accounts detected"
+        hint="This provider hasn't reported any accounts yet. Add a provider with its API key from the Providers page, and its accounts will appear here."
         className="flex flex-1 flex-col items-center justify-center"
       />
     );
@@ -70,13 +70,13 @@ export default function AccountList({
             className="text-[12px] font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
           >
             {showAll
-              ? "Tampilkan lebih sedikit"
-              : `Tampilkan semua ${fmtNum(accounts.length)} akun`}
+              ? "Show fewer"
+              : `Show all ${fmtNum(accounts.length)} accounts`}
           </button>
           <span className="text-[11px] text-faint tabular-nums">
             {showAll
-              ? `${fmtNum(accounts.length)} akun`
-              : `${ACCOUNT_PREVIEW} dari ${fmtNum(accounts.length)}`}
+              ? `${fmtNum(accounts.length)} accounts`
+              : `${ACCOUNT_PREVIEW} of ${fmtNum(accounts.length)}`}
           </span>
         </div>
       )}

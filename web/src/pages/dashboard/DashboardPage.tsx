@@ -26,13 +26,13 @@ import CompressionCard from "./CompressionCard";
 import RecentRequestsCard from "./RecentRequestsCard";
 
 const RANGES: { value: UsageRange; label: string }[] = [
-  { value: "24h", label: "24 jam" },
-  { value: "7d", label: "7 hari" },
-  { value: "30d", label: "30 hari" },
+  { value: "24h", label: "24 hours" },
+  { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
 ];
 
 export default function DashboardPage() {
-  // Rentang hidup di search param (?range=7d) supaya bisa dibagikan lewat URL.
+  // The range lives in a search param (?range=7d) so it can be shared via URL.
   const { range: rangeParam } = useSearch({ from: "/" });
   const range: UsageRange = rangeParam ?? "7d";
   const navigate = useNavigate({ from: "/" });
@@ -49,9 +49,9 @@ export default function DashboardPage() {
   const quotaQ = useQuery(quotaQueryOptions());
 
   const totals = usageQ.data?.totals;
-  // Sebagian upstream melaporkan cache di luar prompt_tokens; total_tokens
-  // tetap memuatnya. Turunkan input dari total agar input + output = total
-  // dan cached selalu jadi bagian dari input.
+  // Some upstreams report cache outside prompt_tokens; total_tokens
+  // still includes it. Derive input from the total so input + output = total
+  // and cached is always part of input.
   const inputTokens = totals
     ? Math.max(totals.prompt_tokens, totals.total_tokens - totals.completion_tokens)
     : undefined;
@@ -62,14 +62,14 @@ export default function DashboardPage() {
     .sort((a, b) => b.requests - a.requests)
     .slice(0, 4);
 
-  // Tabel "Permintaan terakhir" memakai snapshot log terbaru; metrik di atas
-  // dihitung server dari seluruh ledger statistik, bukan dari tabel ini.
+  // The "Recent requests" table uses the latest log snapshot; the metrics above
+  // are computed server-side from the whole stats ledger, not from this table.
   const snapshot = logsQ.data?.data ?? [];
-  // Live-tail: pesan baru dari /v1/logging/stream ditaruh di depan snapshot,
-  // de-dupe by id, dan dipotong 100 supaya tabel tetap ringkas. Tiap log baru
-  // juga menyegarkan ringkasan pemakaian dan statistik request (throttled
-  // 1,5 dtk, leading + trailing) supaya angka ikut bergerak tanpa menunggu
-  // stale 60 dtk.
+  // Live tail: new messages from /v1/logging/stream go in front of the snapshot,
+  // de-duped by id and capped at 100 so the table stays compact. Each new log
+  // also refreshes the usage summary and request stats (throttled
+  // 1.5s, leading + trailing) so the numbers move without waiting for the
+  // 60s stale window.
   const qc = useQueryClient();
   const live = useLiveLogs({
     enabled: !logsQ.isPending && !logsQ.isError,
@@ -93,12 +93,12 @@ export default function DashboardPage() {
     <div className="space-y-4">
       <PageHeader
         title="Dashboard"
-        description="Ringkasan pemakaian, kesehatan request, dan provider teratas."
+        description="Usage summary, request health, and top providers."
         actions={
           <div
             className="flex gap-0.5 rounded-lg border border-border bg-surface p-0.5"
             role="group"
-            aria-label="Rentang waktu"
+            aria-label="Time range"
           >
             {RANGES.map((r) => (
               <button

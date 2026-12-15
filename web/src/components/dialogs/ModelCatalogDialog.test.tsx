@@ -46,13 +46,13 @@ describe('ModelCatalogDialog', () => {
     }) as HTMLInputElement
     expect(checkbox.checked).toBe(true)
     expect(checkbox.disabled).toBe(true)
-    expect(screen.getByText('Sudah dipilih')).toBeTruthy()
+    expect(screen.getByText('Already selected')).toBeTruthy()
   })
 
   it('filters by provider name as well as model id', () => {
     renderCatalog()
 
-    fireEvent.change(screen.getByLabelText('Cari model'), {
+    fireEvent.change(screen.getByLabelText('Search models'), {
       target: { value: 'groq' },
     })
 
@@ -65,7 +65,7 @@ describe('ModelCatalogDialog', () => {
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'codex/gpt-5' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'gemini-pro' }))
-    fireEvent.click(screen.getByText('Tambah 2 model'))
+    fireEvent.click(screen.getByText('Add 2 models'))
 
     // The dialog plays its exit animation before reporting the confirm.
     await vi.waitFor(() => {
@@ -76,7 +76,7 @@ describe('ModelCatalogDialog', () => {
   it('keeps the confirm button disabled with nothing checked', () => {
     renderCatalog()
 
-    const confirm = screen.getByText('Tambah model') as HTMLButtonElement
+    const confirm = screen.getByText('Add models') as HTMLButtonElement
     expect(confirm.disabled).toBe(true)
   })
 
@@ -99,7 +99,7 @@ describe('ModelCatalogDialog', () => {
     expect(screen.getByText('m-29')).toBeTruthy()
     expect(screen.queryByText('m-30')).toBeNull()
 
-    fireEvent.click(screen.getByText('Tampilkan 50 lagi · 50 tersisa'))
+    fireEvent.click(screen.getByText('Show 50 more · 50 remaining'))
 
     expect(screen.getByText('m-79')).toBeTruthy()
   })

@@ -15,15 +15,15 @@ import { qk } from "@/lib/queryKeys";
 export default function useProviderLogs(name: string, hasUsageHistory: boolean) {
   const qc = useQueryClient();
   const logsQ = useQuery(logsQueryOptions());
-  // Statistik header dari ledger lengkap server: semua request provider ini,
-  // bukan hanya 100 log terbaru atau 1000 baris yang tersimpan.
+  // Header stats from the server's full ledger: every request for this
+  // provider, not just the 100 newest logs or 1000 stored rows.
   const statsQ = useQuery(logStatsQueryOptions({ provider: name }));
 
-  // Log operator ini: snapshot 100 log terakhir + live-tail SSE, dinomori
-  // ulang tanpa duplikasi. Hanya log milik provider ini yang dipakai.
-  // Request baru selesai juga menyegarkan statistik header dari ledger server,
-  // throttled 1,5 dtk (leading + trailing) agar stream deras tidak membanjiri
-  // backend.
+  // This provider's logs: the last-100 snapshot plus the live SSE tail,
+  // renumbered without duplicates. Only this provider's logs are used.
+  // A newly finished request also refreshes the header stats from the
+  // server ledger, throttled to 1.5s (leading + trailing) so a heavy
+  // stream does not flood the backend.
   const snapshot = useMemo(
     () => (logsQ.data?.data ?? []).filter((l) => l.provider === name),
     [logsQ.data, name],
@@ -35,8 +35,8 @@ export default function useProviderLogs(name: string, hasUsageHistory: boolean) 
       void qc.invalidateQueries({ queryKey: qk.logStats() });
     },
   });
-  // Log live milik provider ini yang belum tercermin di snapshot/jendela
-  // (request baru selesai), digabung tanpa duplikasi id.
+  // This provider's live logs not yet reflected in the snapshot/window
+  // (newly finished requests), merged without duplicate ids.
   const logs = useMemo(
     () =>
       mergeLogEntries(
@@ -56,16 +56,17 @@ export default function useProviderLogs(name: string, hasUsageHistory: boolean) 
   const p95Latency = logTotal > 0 ? requestStats?.p95_duration_ms : undefined;
   const errorCount = logTotal - successful;
   const logStatsUnavailable = statsQ.isError;
-  // Ledger stats log (sumber success rate/latency) hanya mencatat request
-  // sejak fitur ini aktif — riwayat pemakaian lama hanya ada di tabel usage,
-  // tanpa status/durasi per request. Bedakan dua kasus kosong ini supaya
-  // "—" tidak terbaca sebagai "provider belum pernah dipakai".
+  // The log-stats ledger (source of success rate/latency) only records
+  // requests since the feature was enabled — older usage history lives
+  // only in the usage table, with no per-request status/duration. Keep
+  // the two empty cases distinct so "—" does not read as "this provider
+  // was never used".
   const emptyLogHint = hasUsageHistory
-    ? "Riwayat lama di luar ledger log"
-    : "Belum ada log";
+    ? "Older history is outside the log ledger"
+    : "No logs yet";
   const emptyLogTitle = hasUsageHistory
-    ? "Stats log hanya mencakup request sejak ledger aktif; riwayat lama tidak punya status/durasi per request"
-    : "Belum ada log";
+    ? "Log stats only cover requests since the ledger was enabled; older history has no per-request status or duration"
+    : "No logs yet";
 
   return {
     logsQ,

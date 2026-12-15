@@ -287,7 +287,7 @@ const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
       <button
         type="button"
         disabled={disabled}
-        aria-label={show ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+        aria-label={show ? "Hide password" : "Show password"}
         aria-pressed={show}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => setShow((v) => !v)}

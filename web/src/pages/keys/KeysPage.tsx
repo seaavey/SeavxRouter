@@ -88,14 +88,14 @@ export default function KeysPage() {
       const name = keys.find((k) => k.id === v.id)?.name ?? "";
       toast.success(
         <>
-          Key <strong>{name}</strong> direvoke.
+          Key <strong>{name}</strong> revoked.
         </>,
       );
       setPendingDelete(null);
       void qc.invalidateQueries({ queryKey: qk.keys });
     },
     onError: (e) =>
-      toast.error(`Gagal me-revoke key: ${(e as Error).message}`),
+      toast.error(`Failed to revoke key: ${(e as Error).message}`),
   });
 
   const activeCount = keys.filter((k) => !k.revoked_at).length;
@@ -131,8 +131,8 @@ export default function KeysPage() {
   };
 
   const filterOptions: { value: KeyFilter; label: string; count: number }[] = [
-    { value: "all", label: "Semua", count: keys.length },
-    { value: "active", label: "Aktif", count: activeCount },
+    { value: "all", label: "All", count: keys.length },
+    { value: "active", label: "Active", count: activeCount },
     { value: "revoked", label: "Revoked", count: keys.length - activeCount },
   ];
 
@@ -163,24 +163,24 @@ export default function KeysPage() {
     <div className="space-y-4">
       <PageHeader
         title="API Keys"
-        description="Key tenant untuk memanggil endpoint inference. Aktif bila keys-db dinyalakan dan server memakai master key (-api-key)."
+        description="Tenant keys for calling the inference endpoints. Available when keys-db is enabled and the server uses a master key (-api-key)."
         actions={
           <Button
             onClick={() => setDialog({ mode: "create" })}
             disabled={keysQ.isPending || managementDisabled}
           >
             <Plus size={14} aria-hidden="true" />
-            Buat key
+            Create key
           </Button>
         }
       />
 
       {keysOpenWithoutMaster && !keysQ.isError && !managementDisabled && (
         <div className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[12.5px] text-danger">
-          Key management terbuka tanpa master key (<span className="font-mono">require_keys = false</span>).
-          Siapa pun yang bisa menjangkau alamat loopback server ini dapat
-          membuat dan me-revoke tenant key. Aktifkan lagi dari halaman
-          Settings panel ini, tanpa restart.
+          Key management is open without a master key (<span className="font-mono">require_keys = false</span>).
+          Anyone who can reach this server's loopback address can create
+          and revoke tenant keys. Turn it back on from this panel's
+          Settings page, no restart needed.
         </div>
       )}
 
@@ -197,8 +197,8 @@ export default function KeysPage() {
         title="Tenant keys"
         subtitle={
           managementDisabled
-            ? "Manajemen key tidak tersedia di server ini"
-            : `${keys.length} key terdaftar`
+            ? "Key management is unavailable on this server"
+            : `${keys.length} keys registered`
         }
         bodyClassName="px-0 py-0"
       >
@@ -206,33 +206,33 @@ export default function KeysPage() {
           <TableSkeleton rows={5} cols={6} />
         ) : keysDisabled ? (
           <p className="px-4 py-4 text-sm text-muted">
-            Keys-db tidak aktif di server ini — manajemen API key tenant
-            tidak tersedia. Aktifkan dengan flag{" "}
-            <span className="font-mono">-keys-db</span> di server untuk
-            memakai fitur ini.
+            Keys-db is not enabled on this server — tenant API key
+            management is unavailable. Enable it with the{" "}
+            <span className="font-mono">-keys-db</span> flag on the server
+            to use this feature.
           </p>
         ) : keysNeedsMaster ? (
           <p className="px-4 py-4 text-sm text-muted">
             {requireKeys ? (
               <>
-                Manajemen API key tenant membutuhkan master key di server —
-                server ini berjalan tanpa{" "}
-                <span className="font-mono">-api-key</span>, jadi key tidak
-                bisa dibuat atau direvoke dengan aman. Jalankan ulang server
-                dengan <span className="font-mono">-api-key &lt;kunci&gt;</span>{" "}
-                lalu masukkan kunci yang sama di layar kunci panel. Untuk
-                deployment lokal, matikan pengamannya dari halaman Settings
-                panel ini, tanpa restart.
+                Tenant API key management requires a master key on the
+                server — this server runs without{" "}
+                <span className="font-mono">-api-key</span>, so keys cannot
+                be created or revoked safely. Restart the server with{" "}
+                <span className="font-mono">-api-key &lt;key&gt;</span>, then
+                enter the same key on the panel lock screen. For a local
+                deployment, turn the guard off from this panel's Settings
+                page, no restart needed.
               </>
             ) : (
               <>
-                Manajemen key belum aktif:{" "}
-                <span className="font-mono">require_keys = false</span> hanya
-                berlaku bila server listen di alamat loopback. Listener saat
-                ini tidak loopback, jadi key management tetap terkunci —
-                jalankan dengan{" "}
-                <span className="font-mono">-api-key &lt;kunci&gt;</span> atau
-                pindahkan <span className="font-mono">-listen</span> ke
+                Key management is not active yet:{" "}
+                <span className="font-mono">require_keys = false</span> only
+                applies when the server listens on a loopback address. The
+                current listener is not loopback, so key management stays
+                locked — run with{" "}
+                <span className="font-mono">-api-key &lt;key&gt;</span> or
+                move <span className="font-mono">-listen</span> to
                 127.0.0.1.
               </>
             )}
@@ -244,11 +244,11 @@ export default function KeysPage() {
         ) : keys.length === 0 ? (
           <div className="px-4 py-4">
             <EmptyState
-              title="Belum ada API key tenant"
-              hint="Buat key pertama untuk memberi akses inference ke tenant."
+              title="No tenant API keys yet"
+              hint="Create your first key to give a tenant inference access."
               action={
                 <Button onClick={() => setDialog({ mode: "create" })}>
-                  Buat key
+                  Create key
                 </Button>
               }
             />
@@ -259,14 +259,14 @@ export default function KeysPage() {
               <SearchInput
                 value={search}
                 onChange={updateSearch}
-                placeholder="Cari nama atau prefix key…"
-                ariaLabel="Cari nama atau prefix key"
+                placeholder="Search by key name or prefix…"
+                ariaLabel="Search by key name or prefix"
                 className="min-w-[10rem] max-w-sm flex-1"
               />
               <div
                 className="ml-auto inline-flex items-center gap-0.5 rounded-lg border border-border p-0.5"
                 role="group"
-                aria-label="Filter status key"
+                aria-label="Filter by key status"
               >
                 {filterOptions.map((f) => (
                   <button
@@ -292,7 +292,7 @@ export default function KeysPage() {
                   onClick={resetFilters}
                   className="h-7 rounded-md px-2 text-[12px] font-medium whitespace-nowrap text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                 >
-                  Bersihkan
+                  Clear
                 </button>
               )}
             </div>
@@ -304,9 +304,9 @@ export default function KeysPage() {
                 usageByKey={usageByKey}
                 empty={
                   <div className="space-y-2">
-                    <p>Tidak ada key yang cocok dengan filter saat ini.</p>
+                    <p>No keys match the current filters.</p>
                     <Button variant="ghost" size="sm" onClick={resetFilters}>
-                      Tampilkan semua key
+                      Show all keys
                     </Button>
                   </div>
                 }
@@ -326,7 +326,7 @@ export default function KeysPage() {
       <ResponsiveDialog
         open={pendingDelete !== null}
         title={`Revoke key "${pendingDelete?.name ?? ""}"?`}
-        description="Key tenant akan langsung tidak bisa dipakai. Tindakan ini tidak bisa dibatalkan."
+        description="The tenant key will stop working immediately. This cannot be undone."
         onClose={() => setPendingDelete(null)}
         size="sm"
         footer={
@@ -336,7 +336,7 @@ export default function KeysPage() {
               data-autofocus
               onClick={() => setPendingDelete(null)}
             >
-              Batal
+              Cancel
             </Button>
             <Button
               variant="dangerSolid"
@@ -345,7 +345,7 @@ export default function KeysPage() {
                 pendingDelete && deleteKey.mutate({ id: pendingDelete.id })
               }
             >
-              {deleteKey.isPending ? "Memproses…" : "Revoke"}
+              {deleteKey.isPending ? "Processing…" : "Revoke"}
             </Button>
           </>
         }

@@ -68,17 +68,18 @@ export default function UsagePage() {
     usageGroupedQueryOptions(usageGranularity(range), range),
   );
   const breakdownQ = useQuery(usageGroupedQueryOptions(groupBy, range));
-  // Halaman pertama tabel log membawa id request yang sudah dihitung server;
-  // dipakai untuk mendedupe entri live (bukan untuk ditampilkan).
+  // The first page of the log table carries request ids the server has
+  // already counted; used to dedupe live entries (not for display).
   const historyQ = useQuery(
     logHistoryQueryOptions({ limit: 100, offset: 0, sort: "timestamp:desc" }),
   );
 
-  // Live-tail SSE: request yang baru selesai disisipkan ke baris usage
-  // (KPI, tren, dan rincian) sebelum snapshot server memuatnya. Entri yang
-  // id-nya sudah ada di tabel log (server sudah menghitungnya) dilewati
-  // supaya tidak terhitung dua kali. Entri baru juga menyegarkan query server
-  // (yang membawa biaya & rincian provider/model), throttled 1,5 dtk.
+  // Live-tail SSE: just-finished requests are inserted into the usage
+  // rows (KPIs, trend, and breakdown) before the server snapshot carries
+  // them. Entries whose id is already in the log table (the server has
+  // counted them) are skipped so nothing counts twice. New entries also
+  // refresh the server queries (which carry cost & provider/model
+  // breakdown), throttled 1.5s.
   const qc = useQueryClient();
   const live = useLiveLogs({
     limit: 200,
@@ -132,9 +133,10 @@ export default function UsagePage() {
     );
   };
 
-  // Muat pertama: KPI memakai skeleton-nya sendiri, lalu kartu tren dan
-  // rincian diganti kerangka halaman penuh dengan susunan yang sama seperti
-  // aslinya. Ditahan 120ms supaya tidak berkedip saat data ada di cache.
+  // First load: KPIs use their own skeleton, then the trend and
+  // breakdown cards are replaced by a full-page frame with the same
+  // layout as the real thing. Held 120ms so it does not flash when the
+  // data is cached.
   const skeletonVisible = useDelayedFlag(120);
   const initialLoad = trendQ.isPending && breakdownQ.isPending;
 
@@ -142,13 +144,13 @@ export default function UsagePage() {
     <div className="space-y-4">
       <PageHeader
         title="Usage"
-        description="Konsumsi API, token, dan biaya pada rentang waktu terpilih."
+        description="API, token, and cost consumption over the selected time range."
         actions={
           <>
             <div
               className="flex gap-0.5 rounded-lg border border-border bg-surface p-0.5"
               role="group"
-              aria-label="Rentang waktu"
+              aria-label="Time range"
             >
               {USAGE_RANGE_VALUES.map((value) => (
                 <button

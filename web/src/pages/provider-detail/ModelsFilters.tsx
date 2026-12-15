@@ -3,7 +3,7 @@ import type { VisibilityFilter } from "@/lib/providerRanges";
 
 /**
  * Filter bar for the Models card: search input plus the visibility
- * segmented control (Semua / Tampil / Tersembunyi with counts) and the
+ * segmented control (All / Visible / Hidden with counts) and the
  * clear button that appears while a filter is active.
  */
 export default function ModelsFilters({
@@ -30,30 +30,30 @@ export default function ModelsFilters({
       <SearchInput
         value={modelSearch}
         onChange={onSearchChange}
-        placeholder="Cari model…"
-        ariaLabel="Cari model provider ini"
+        placeholder="Search models…"
+        ariaLabel="Search this provider's models"
         className="min-w-[10rem] max-w-sm flex-1"
       />
 
-      {/* Filter visibilitas dan tombol bersihkan menempel di kanan; di
-          layar sempit keduanya turun ke baris sendiri. */}
+      {/* The visibility filter and clear button stick to the right; on
+          narrow screens both drop to their own row. */}
       <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
         <div
           className="inline-flex items-center gap-0.5 rounded-lg border border-border p-0.5"
           role="group"
-          aria-label="Filter visibilitas model"
+          aria-label="Model visibility filter"
         >
           {(
             [
-              { value: "all", label: "Semua", count: totalCount },
+              { value: "all", label: "All", count: totalCount },
               {
                 value: "visible",
-                label: "Tampil",
+                label: "Visible",
                 count: totalCount - hiddenCount,
               },
               {
                 value: "hidden",
-                label: "Tersembunyi",
+                label: "Hidden",
                 count: hiddenCount,
               },
             ] as {
@@ -93,7 +93,7 @@ export default function ModelsFilters({
             onClick={onReset}
             className="h-7 rounded-md px-2 text-[12px] font-medium whitespace-nowrap text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
           >
-            Bersihkan
+            Clear
           </button>
         )}
       </div>

@@ -7,7 +7,7 @@ import { Input, Skeleton } from './ui'
 export type AuthFilter = 'all' | Exclude<ProviderAuthType, 'unknown'>
 
 const AUTH_OPTIONS = [
-  { value: 'all', label: 'Semua' },
+  { value: 'all', label: 'All' },
   { value: 'oauth', label: 'OAuth' },
   { value: 'api_key', label: 'API key' },
 ] as const satisfies ReadonlyArray<{ value: AuthFilter; label: string }>
@@ -156,8 +156,8 @@ export function ProvidersStatusHeader({
           <Input
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="Cari provider, model, atau URL…"
-            aria-label="Cari provider"
+            placeholder="Search providers, models, or URLs…"
+            aria-label="Search providers"
             className={cn(
               "h-10 rounded-xl pl-9",
               // Right padding only reserves room for the controls that are
@@ -168,7 +168,7 @@ export function ProvidersStatusHeader({
           {query && (
             <button
               onClick={() => onQueryChange('')}
-              aria-label="Hapus pencarian"
+              aria-label="Clear search"
               className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-faint transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
             >
               <X size={13} aria-hidden="true" />
@@ -185,7 +185,7 @@ export function ProvidersStatusHeader({
             pill yang meluncur ke tombol aktif. */}
         <div
           role="group"
-          aria-label="Filter cara autentikasi provider"
+          aria-label="Filter by provider authentication method"
           className="relative flex h-10 items-center gap-0.5 rounded-xl border border-border bg-surface p-0.5"
         >
           <span
@@ -224,8 +224,8 @@ export function ProvidersStatusHeader({
 
         <button
           onClick={onRefresh}
-          aria-label="Muat ulang daftar provider"
-          title="Muat ulang"
+          aria-label="Reload provider list"
+          title="Reload"
           disabled={refreshing}
           className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50"
         >
@@ -250,15 +250,15 @@ export function ProvidersStatusHeader({
       {hasFilters && (
         <div className="flex items-center gap-2 text-[12px] text-muted">
           <span>
-            Menampilkan <span className="font-medium text-ink">{resultCount}</span> dari{' '}
-            {totalCount} provider
+            Showing <span className="font-medium text-ink">{resultCount}</span> of{' '}
+            {totalCount} providers
           </span>
           <button
             onClick={onClearFilters}
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-accent transition-colors hover:bg-accent-soft focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
           >
             <X size={12} aria-hidden="true" />
-            Bersihkan filter
+            Clear filters
           </button>
         </div>
       )}

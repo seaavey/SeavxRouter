@@ -28,16 +28,16 @@ import ModelsFilters from "./ModelsFilters";
 const modelColumnHelper = createColumnHelper<ProviderModelRow>();
 
 /**
- * Kartu "Models": filter pencarian/visibilitas, tabel katalog gabungan
- * (publik + admin), aksi salin & sembunyikan per baris, aksi massal lewat
- * dock bawah, dan dialog tambah model custom.
+ * "Models" card: search/visibility filters, the combined catalog table
+ * (public + admin), per-row copy & hide actions, bulk actions via the
+ * bottom dock, and the add-custom-model dialog.
  *
- * State interaksi tinggal di hook: useModelsTable (filter/sort/page/
- * seleksi), useModelVisibility (mutasi hide/unhide/delete + settling),
- * useBulkVisibility (aksi massal + animasi dock). Halaman induk cukup
- * memberi daftar model. Ganti provider me-remount kartu ini lewat `key`,
- * jadi filter dan pilihan baris selalu mulai bersih tanpa effect reset
- * manual.
+ * Interaction state lives in hooks: useModelsTable (filter/sort/page/
+ * selection), useModelVisibility (hide/unhide/delete mutations + settling),
+ * useBulkVisibility (bulk actions + dock animation). The parent page just
+ * supplies the model list. Switching provider remounts this card via `key`,
+ * so filters and row selection always start clean without a manual
+ * reset effect.
  */
 export default function ModelsCard({
   providerName,
@@ -71,15 +71,15 @@ export default function ModelsCard({
         <>
           Model <strong>{id}</strong>{" "}
           {hidden
-            ? "disembunyikan dari katalog publik."
-            : "ditampilkan kembali di katalog publik."}
+            ? "hidden from the public catalog."
+            : "shown again in the public catalog."}
         </>,
       );
     },
     onToggleError: (e, id, hidden) => {
       toast.error(
         <>
-          Gagal {hidden ? "menyembunyikan" : "menampilkan"} model{" "}
+          Failed to {hidden ? "hide" : "show"} model{" "}
           <strong>{id}</strong>: {e.message}
         </>,
       );
@@ -87,14 +87,14 @@ export default function ModelsCard({
     onRemoveSuccess: (id) => {
       toast.success(
         <>
-          Model custom <strong>{id}</strong> dihapus dari katalog.
+          Custom model <strong>{id}</strong> deleted from the catalog.
         </>,
       );
     },
     onRemoveError: (e, id) => {
       toast.error(
         <>
-          Gagal menghapus model custom <strong>{id}</strong>: {e.message}
+          Failed to delete custom model <strong>{id}</strong>: {e.message}
         </>,
       );
     },
@@ -109,7 +109,7 @@ export default function ModelsCard({
   const toggleMutate = toggleModel.mutate;
 
   const [addModelOpen, setAddModelOpen] = useState(false);
-  // Model custom yang menunggu konfirmasi hapus (null = tidak ada dialog).
+  // Custom model awaiting delete confirmation (null = no dialog).
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
   const modelColumns = useMemo(
@@ -118,7 +118,7 @@ export default function ModelsCard({
         id: "select",
         header: ({ table }) => (
           <Checkbox
-            aria-label="Pilih semua model"
+            aria-label="Select all models"
             checked={table.getIsAllRowsSelected()}
             indeterminate={
               table.getIsSomeRowsSelected() && !table.getIsAllRowsSelected()
@@ -128,7 +128,7 @@ export default function ModelsCard({
         ),
         cell: ({ row }) => (
           <Checkbox
-            aria-label={`Pilih model ${row.original.id}`}
+            aria-label={`Select model ${row.original.id}`}
             checked={row.getIsSelected()}
             disabled={!row.getCanSelect()}
             onChange={(e) => row.toggleSelected(e.target.checked)}
@@ -160,14 +160,14 @@ export default function ModelsCard({
           return (
             <Badge tone={tone}>
               <StatusDot tone={tone} />
-              {info.getValue() ? "Tersembunyi" : "Tampil"}
+              {info.getValue() ? "Hidden" : "Visible"}
             </Badge>
           );
         },
       }),
       modelColumnHelper.display({
         id: "actions",
-        header: () => <span className="sr-only">Aksi</span>,
+        header: () => <span className="sr-only">Actions</span>,
         cell: (info) => {
           const row = info.row.original;
           return (
@@ -179,11 +179,11 @@ export default function ModelsCard({
                   className="whitespace-nowrap text-danger hover:bg-danger-soft"
                   onClick={() => setPendingDelete(row.id)}
                   disabled={adminError || pendingRemoveId === row.id}
-                  title="Hapus model custom"
-                  aria-label={`Hapus model custom ${row.id}`}
+                  title="Delete custom model"
+                  aria-label={`Delete custom model ${row.id}`}
                 >
                   <Trash2 size={13} aria-hidden="true" />
-                  Hapus
+                  Delete
                 </Button>
               )}
               <ModelVisibilityButton
@@ -203,7 +203,7 @@ export default function ModelsCard({
         },
       }),
     ],
-    // toggleMutate stabil dari react-query, jadi tidak perlu di dep.
+    // toggleMutate is stable from react-query, so it needs no dep entry.
     [defaultModel, pendingRemoveId, isRowPending, setSettling, toggleMutate, adminError],
   );
 
@@ -234,21 +234,21 @@ export default function ModelsCard({
         if (failed.length > 0) {
           toast.error(
             <>
-              {`${fmtNum(ok)} model ${
-                hide ? "disembunyikan" : "ditampilkan kembali"
-              }; gagal: `}
+              {`${fmtNum(ok)} models ${
+                hide ? "hidden" : "shown again"
+              }; failed: `}
               <strong>{failed.slice(0, 3).join(", ")}</strong>
               {failed.length > 3
-                ? ` (+${fmtNum(failed.length - 3)} lainnya).`
+                ? ` (+${fmtNum(failed.length - 3)} more).`
                 : "."}
             </>,
           );
         } else {
           toast.success(
-            `${fmtNum(ok)} model ${
+            `${fmtNum(ok)} models ${
               hide
-                ? "disembunyikan dari katalog publik"
-                : "ditampilkan kembali di katalog publik"
+                ? "hidden from the public catalog"
+                : "shown again in the public catalog"
             }.`,
           );
         }
@@ -261,21 +261,21 @@ export default function ModelsCard({
       title="Models"
       subtitle={
         loading
-          ? "Memuat katalog…"
+          ? "Loading catalog…"
           : modelSearch || visibilityFilter !== "all"
-            ? `${fmtNum(filteredModels.length)} dari ${fmtNum(
+            ? `${fmtNum(filteredModels.length)} of ${fmtNum(
                 models.length,
-              )} model`
-            : `${fmtNum(models.length)} model untuk provider ini${
+              )} models`
+            : `${fmtNum(models.length)} models for this provider${
                 hiddenCount > 0
-                  ? ` · ${fmtNum(hiddenCount)} tersembunyi`
+                  ? ` · ${fmtNum(hiddenCount)} hidden`
                   : ""
               }`
       }
       actions={
         <Button onClick={() => setAddModelOpen(true)}>
           <Plus size={14} aria-hidden="true" />
-          Tambah model
+          Add model
         </Button>
       }
       bodyClassName="!px-0 !py-0"
@@ -296,8 +296,8 @@ export default function ModelsCard({
         <div className="px-4 py-8">
           <EmptyState
             className="mx-auto max-w-xl py-16"
-            title="Tidak ada model"
-            hint="Katalog provider ini kosong atau gagal dimuat."
+            title="No models"
+            hint="This provider's catalog is empty or failed to load."
           />
         </div>
       ) : (
@@ -316,15 +316,15 @@ export default function ModelsCard({
           {adminError && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-warning-soft px-4 py-2 text-[12px] text-warning">
               <span>
-                Status tersembunyi tidak tersedia dari server — hanya katalog
-                publik yang tampil, dan aksi sembunyikan/tampilkan dinonaktifkan.
+                Hidden status is not available from the server — only the public
+                catalog is shown, and hide/show actions are disabled.
               </span>
               <button
                 type="button"
                 onClick={onRetryAdmin}
                 className="font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
               >
-                Coba lagi
+                Try again
               </button>
             </div>
           )}
@@ -346,19 +346,19 @@ export default function ModelsCard({
                 className="mx-auto max-w-xl py-16"
                 title={
                   modelSearch.trim()
-                    ? `Tidak ada model yang cocok dengan “${modelSearch.trim()}”`
+                    ? `No models match “${modelSearch.trim()}”`
                     : visibilityFilter === "hidden"
-                      ? "Tidak ada model tersembunyi"
-                      : "Tidak ada model yang tampil"
+                      ? "No hidden models"
+                      : "No visible models"
                 }
                 hint={
                   modelSearch.trim()
-                    ? "Coba kata kunci lain, atau bersihkan pencarian untuk melihat seluruh katalog."
-                    : "Ubah filter, atau bersihkan filter untuk melihat seluruh katalog provider ini."
+                    ? "Try another keyword, or clear the search to see the full catalog."
+                    : "Change the filter, or clear filters to see this provider's full catalog."
                 }
                 action={
                   <Button variant="ghost" onClick={resetFilters}>
-                    Tampilkan semua model
+                    Show all models
                   </Button>
                 }
               />
@@ -374,14 +374,14 @@ export default function ModelsCard({
 
       <ResponsiveDialog
         open={pendingDelete !== null}
-        title={`Hapus model custom "${pendingDelete ?? ""}"?`}
-        description="Model custom akan dihapus dari katalog. Tindakan ini tidak bisa dibatalkan."
+        title={`Delete custom model "${pendingDelete ?? ""}"?`}
+        description="The custom model will be deleted from the catalog. This action cannot be undone."
         onClose={() => setPendingDelete(null)}
         size="sm"
         footer={
           <>
             <Button variant="ghost" data-autofocus onClick={() => setPendingDelete(null)}>
-              Batal
+              Cancel
             </Button>
             <Button
               variant="dangerSolid"
@@ -391,7 +391,7 @@ export default function ModelsCard({
                 setPendingDelete(null);
               }}
             >
-              {removeModel.isPending ? "Memproses…" : "Hapus"}
+              {removeModel.isPending ? "Processing…" : "Delete"}
             </Button>
           </>
         }
@@ -406,8 +406,8 @@ export default function ModelsCard({
           tableState.resetFilters();
           toast.success(
             <>
-              Model custom <strong>{fullId}</strong> ditambahkan ke katalog
-              provider ini.
+              Custom model <strong>{fullId}</strong> added to this provider's
+              catalog.
             </>,
           );
         }}

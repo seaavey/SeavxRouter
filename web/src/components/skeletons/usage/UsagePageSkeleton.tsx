@@ -12,7 +12,7 @@ import UsageBreakdownSkeleton from "./UsageBreakdownSkeleton";
 export default function UsagePageSkeleton() {
   return (
     <div className="space-y-4" role="status" aria-busy="true">
-      <span className="sr-only">Memuat pemakaian…</span>
+      <span className="sr-only">Loading usage…</span>
 
       {/* Tren pemakaian: header judul/subjudul + tiga figure grafik. */}
       <CardSkeleton className="px-4 py-4">

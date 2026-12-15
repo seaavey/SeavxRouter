@@ -48,7 +48,7 @@ export function AccountRow({
   compact?: boolean;
 }) {
   const identity =
-    account.email || account.account_id || "Akun tanpa identitas";
+    account.email || account.account_id || "Unidentified account";
 
   return (
     <li className={compact ? "py-2.5" : ROW_CLS}>

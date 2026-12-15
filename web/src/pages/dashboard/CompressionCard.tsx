@@ -9,7 +9,7 @@ import {
 } from "@/components/ui";
 import CompressionCardSkeleton from "@/components/skeletons/dashboard/CompressionCardSkeleton";
 
-/** Kartu "Kompresi": tool result yang ditulis ulang sebelum ke backend. */
+/** "Compression" card: tool results rewritten before reaching the backend. */
 export default function CompressionCard({
   data,
   pending,
@@ -23,8 +23,8 @@ export default function CompressionCard({
 }) {
   return (
     <Card
-      title="Kompresi"
-      subtitle="Tool result yang ditulis ulang sebelum ke backend"
+      title="Compression"
+      subtitle="Tool results rewritten before reaching the backend"
     >
       {pending ? (
         <CompressionCardSkeleton />
@@ -36,30 +36,30 @@ export default function CompressionCard({
             <dt className="text-muted">Status</dt>
             <dd className="inline-flex items-center gap-1.5 text-ink">
               <StatusDot tone={data.enabled ? "success" : "neutral"} />
-              {data.enabled ? "Aktif" : "Nonaktif"}
+              {data.enabled ? "Enabled" : "Disabled"}
             </dd>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <dt className="text-muted">Permintaan terkompresi</dt>
+            <dt className="text-muted">Compressed requests</dt>
             <dd className="font-mono tabular-nums text-ink">
               <AnimatedNumber value={data.requests} />
             </dd>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <dt className="text-muted">Hemat</dt>
+            <dt className="text-muted">Saved</dt>
             <dd className="font-mono tabular-nums text-ink">
               {fmtBytes(data.bytes_saved)} · {fmtPercent(data.saved_percent)}
             </dd>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <dt className="text-muted">Token hemat (perkiraan)</dt>
+            <dt className="text-muted">Tokens saved (estimate)</dt>
             <dd className="font-mono tabular-nums text-ink">
               <AnimatedNumber value={data.estimated_tokens_saved} />
             </dd>
           </div>
         </dl>
       ) : (
-        <p className="py-2 text-[12px] text-muted">Tidak ada data kompresi.</p>
+        <p className="py-2 text-[12px] text-muted">No compression data.</p>
       )}
     </Card>
   );

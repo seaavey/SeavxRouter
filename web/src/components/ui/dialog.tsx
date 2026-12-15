@@ -310,7 +310,7 @@ export default function ResponsiveDialog({
     >
       <button
         type="button"
-        aria-label="Tutup dialog"
+        aria-label="Close dialog"
         tabIndex={-1}
         onClick={() => requestClose()}
         className={cn(
@@ -373,7 +373,7 @@ export default function ResponsiveDialog({
             <button
               type="button"
               onClick={() => requestClose()}
-              aria-label="Tutup"
+              aria-label="Close"
               className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
             >
               <X size={15} aria-hidden="true" />

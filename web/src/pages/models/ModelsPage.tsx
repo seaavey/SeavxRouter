@@ -33,12 +33,12 @@ import {
 } from "./modelsCatalog";
 import { DEFAULT_STATUS_FILTER, type ModelsStatusFilter } from "./modelsFilters";
 
-/** Order matters: the default ("Tampil") first, then the rest. */
+/** Order matters: the default ("Visible") first, then the rest. */
 const STATUS_OPTIONS: ReadonlyArray<{ value: ModelsStatusFilter; label: string }> =
   [
-    { value: DEFAULT_STATUS_FILTER, label: "Tampil" },
-    { value: "all", label: "Semua status" },
-    { value: "hidden", label: "Tersembunyi" },
+    { value: DEFAULT_STATUS_FILTER, label: "Visible" },
+    { value: "all", label: "All statuses" },
+    { value: "hidden", label: "Hidden" },
     { value: "custom", label: "Custom" },
   ];
 
@@ -139,17 +139,17 @@ export default function ModelsPage() {
       toast.success(
         m.hidden ? (
           <>
-            Model <strong>{m.id}</strong> ditampilkan kembali.
+            Model <strong>{m.id}</strong> shown again.
           </>
         ) : (
           <>
-            Model <strong>{m.id}</strong> disembunyikan.
+            Model <strong>{m.id}</strong> hidden.
           </>
         ),
       );
     },
     onError: (e) =>
-      toast.error(`Gagal mengubah visibilitas model: ${(e as Error).message}`),
+      toast.error(`Failed to change model visibility: ${(e as Error).message}`),
   });
   const pendingIds = useMemo(
     () =>
@@ -164,9 +164,9 @@ export default function ModelsPage() {
   const copyId = async (id: string) => {
     try {
       await navigator.clipboard.writeText(id);
-      toast.success("ID model disalin.");
+      toast.success("Model ID copied.");
     } catch {
-      toast.error("Gagal menyalin ID model.");
+      toast.error("Failed to copy model ID.");
     }
   };
 
@@ -179,16 +179,16 @@ export default function ModelsPage() {
     <div className="space-y-4 pb-20">
       <PageHeader
         title="Models"
-        description="Katalog semua provider: visibilitas dan model custom."
+        description="Catalog across all providers: visibility and custom models."
       />
 
-      {/* Kontrol utama satu baris: pencarian, dua filter, lalu aksi seleksi. */}
+      {/* Main controls in one row: search, two filters, then selection actions. */}
       <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
         <SearchInput
           value={q}
           onChange={(value) => updateFilters({ q: value })}
-          placeholder="Cari model…"
-          ariaLabel="Cari model"
+          placeholder="Search models…"
+          ariaLabel="Search models"
           className="w-full lg:w-64 [&_input]:h-8"
         />
         <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
@@ -197,13 +197,13 @@ export default function ModelsPage() {
             onValueChange={(value) => updateFilters({ provider: value })}
           >
             <SelectTrigger
-              aria-label="Filter provider"
+              aria-label="Provider filter"
               className="h-8 w-full sm:w-40"
             >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Semua provider</SelectItem>
+              <SelectItem value="all">All providers</SelectItem>
               {providers.map((p) => (
                 <SelectItem key={p} value={p}>
                   {p}
@@ -218,7 +218,7 @@ export default function ModelsPage() {
             }
           >
             <SelectTrigger
-              aria-label="Filter status"
+              aria-label="Status filter"
               className="h-8 w-full sm:w-40"
             >
               <SelectValue />
@@ -239,15 +239,15 @@ export default function ModelsPage() {
         <div className="flex items-center gap-3 text-[12px] text-muted lg:ml-auto">
           <label
             className="flex min-h-8 cursor-pointer items-center gap-2"
-            title="Centang model yang mau diubah, lalu pakai aksi di dock bawah"
+            title="Check the models you want to change, then use the actions in the dock below"
           >
             <Checkbox
-              aria-label="Pilih semua model yang tampil"
+              aria-label="Select all visible models"
               checked={allFilteredSelected}
               indeterminate={someFilteredSelected}
               onChange={toggleAllFiltered}
             />
-            <span className="tabular-nums">Pilih semua</span>
+            <span className="tabular-nums">Select all</span>
           </label>
           {hasFilters && (
             <Button
@@ -271,18 +271,18 @@ export default function ModelsPage() {
         </div>
       </div>
 
-      {/* Ringkasan angka katalog: angka yang dipindai, bukan kalimat. */}
+      {/* Catalog number summary: numbers to scan, not sentences. */}
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted tabular-nums">
         <span>
-          <span className="font-medium text-ink">{fmtNum(counts.all)}</span> model
-          {activeFilterCount > 0 && " cocok"}
+          <span className="font-medium text-ink">{fmtNum(counts.all)}</span> models
+          {activeFilterCount > 0 && " matching"}
         </span>
         <span className="text-border-strong" aria-hidden="true">
           ·
         </span>
         <span>
           <span className="font-medium text-ink">{fmtNum(counts.hidden)}</span>{" "}
-          tersembunyi
+          hidden
         </span>
         <span className="text-border-strong" aria-hidden="true">
           ·
@@ -293,14 +293,14 @@ export default function ModelsPage() {
         </span>
         {activeFilterCount > 0 && (
           <span className="text-faint">
-            ({activeFilterCount} filter aktif)
+            ({activeFilterCount} active filter{activeFilterCount === 1 ? "" : "s"})
           </span>
         )}
       </p>
 
-      {/* overflow-clip (bukan overflow-hidden) supaya sudut kartu tetap
-          terpotong rapi tanpa membuat scroll container: header grup di
-          dalamnya masih bisa sticky terhadap viewport. */}
+      {/* overflow-clip (not overflow-hidden) so the card corners stay
+          neatly clipped without creating a scroll container: group headers
+          inside can still stick to the viewport. */}
       <section className="overflow-clip rounded-xl border border-border bg-surface">
         {modelsQ.isPending ? (
           <ModelsCatalogSkeleton />
@@ -313,18 +313,18 @@ export default function ModelsPage() {
             <EmptyState
               title={
                 models.length === 0
-                  ? "Katalog kosong"
-                  : "Tidak ada model yang cocok"
+                  ? "Empty catalog"
+                  : "No matching models"
               }
               hint={
                 models.length === 0
-                  ? "Periksa provider di halaman Providers."
-                  : "Longgarkan pencarian/filter, atau lihat semua model termasuk yang tersembunyi."
+                  ? "Check the providers on the Providers page."
+                  : "Loosen the search/filters, or view all models including hidden ones."
               }
               action={
                 models.length > 0 ? (
                   // Without this, a catalog where everything got hidden is a
-                  // dead end under the default "Tampil" filter.
+                  // dead end under the default "Visible" filter.
                   <Button
                     variant="ghost"
                     size="sm"
@@ -336,7 +336,7 @@ export default function ModelsPage() {
                       })
                     }
                   >
-                    Tampilkan semua status
+                    Show all statuses
                   </Button>
                 ) : undefined
               }
@@ -375,8 +375,8 @@ export default function ModelsPage() {
 
       <ResponsiveDialog
         open={confirmHide}
-        title="Sembunyikan model terpilih?"
-        description="Model yang dipilih hilang dari katalog publik, tapi bisa ditampilkan lagi per model kapan saja. Model lain tidak ikut berubah."
+        title="Hide selected models?"
+        description="The selected models will disappear from the public catalog, but each can be shown again at any time. Other models are unaffected."
         onClose={() => setConfirmHide(false)}
         size="sm"
         footer={
@@ -386,7 +386,7 @@ export default function ModelsPage() {
               data-autofocus
               onClick={() => setConfirmHide(false)}
             >
-              Batal
+              Cancel
             </Button>
             <Button
               variant="dangerSolid"
@@ -399,17 +399,17 @@ export default function ModelsPage() {
               }
             >
               {bulk.isPending
-                ? "Memproses…"
-                : `Sembunyikan ${fmtNum(selectedVisible.length)} model`}
+                ? "Processing…"
+                : `Hide ${fmtNum(selectedVisible.length)} models`}
             </Button>
           </>
         }
       >
         <p className="text-[13px] text-muted">
           <strong className="text-ink">
-            {fmtNum(selectedVisible.length)} model
+            {fmtNum(selectedVisible.length)} models
           </strong>{" "}
-          akan disembunyikan dari katalog publik:
+          will be hidden from the public catalog:
         </p>
         <ul className="mt-2 space-y-1">
           {selectedVisible.slice(0, 10).map((m) => (
@@ -422,7 +422,7 @@ export default function ModelsPage() {
           ))}
           {selectedVisible.length > 10 && (
             <li className="text-[12.5px] text-faint">
-              +{fmtNum(selectedVisible.length - 10)} model lainnya
+              +{fmtNum(selectedVisible.length - 10)} more models
             </li>
           )}
         </ul>

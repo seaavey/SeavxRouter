@@ -93,7 +93,7 @@ export function buildProviderRows(
   ])
 
   return [...names]
-    .sort((a, b) => a.localeCompare(b))
+    .sort((a, b) => a.localeCompare(b, "en-US"))
     .map((name) => {
       const admin = adminProviders.find((p) => p.name === name)
       const q = byQuota.get(name)
@@ -268,11 +268,11 @@ export function sortedAccountsByUsage(accounts: AccountQuota[]): AccountQuota[] 
     if (rankDiff !== 0) return rankDiff
     const au = hottestUsed(a)
     const bu = hottestUsed(b)
-    if (au === undefined && bu === undefined) return identity(a).localeCompare(identity(b))
+    if (au === undefined && bu === undefined) return identity(a).localeCompare(identity(b), "en-US")
     if (au === undefined) return 1
     if (bu === undefined) return -1
     if (au !== bu) return au - bu
-    return identity(a).localeCompare(identity(b))
+    return identity(a).localeCompare(identity(b), "en-US")
   })
 }
 
@@ -300,7 +300,7 @@ export function providerModels<T extends ModelItemLike>(models: T[], provider: s
       const ap = a.id.startsWith(`${provider}/`) ? 1 : 0
       const bp = b.id.startsWith(`${provider}/`) ? 1 : 0
       if (ap !== bp) return ap - bp
-      return a.id.localeCompare(b.id)
+      return a.id.localeCompare(b.id, "en-US")
     })
 }
 

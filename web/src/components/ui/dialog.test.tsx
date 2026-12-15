@@ -28,12 +28,12 @@ describe('ResponsiveDialog drag-to-close', () => {
     const setPointerCapture = stubMobileLayout()
     const onClose = vi.fn()
     render(
-      <ResponsiveDialog open onClose={onClose} title="Judul">
-        Isi
+      <ResponsiveDialog open onClose={onClose} title="Title">
+        Content
       </ResponsiveDialog>,
     )
 
-    fireEvent.pointerDown(screen.getByLabelText('Tutup'), {
+    fireEvent.pointerDown(screen.getByLabelText('Close'), {
       pointerId: 7,
       clientY: 40,
     })
@@ -45,12 +45,12 @@ describe('ResponsiveDialog drag-to-close', () => {
     const setPointerCapture = stubMobileLayout()
     const onClose = vi.fn()
     render(
-      <ResponsiveDialog open onClose={onClose} title="Judul">
-        Isi
+      <ResponsiveDialog open onClose={onClose} title="Title">
+        Content
       </ResponsiveDialog>,
     )
 
-    fireEvent.pointerDown(screen.getByText('Judul'), {
+    fireEvent.pointerDown(screen.getByText('Title'), {
       pointerId: 7,
       clientY: 40,
     })
@@ -65,12 +65,12 @@ describe('ResponsiveDialog exit animation', () => {
     vi.useFakeTimers()
     const onClose = vi.fn()
     const { container } = render(
-      <ResponsiveDialog open onClose={onClose} title="Judul">
-        Isi
+      <ResponsiveDialog open onClose={onClose} title="Title">
+        Content
       </ResponsiveDialog>,
     )
 
-    fireEvent.click(screen.getByLabelText('Tutup'))
+    fireEvent.click(screen.getByLabelText('Close'))
 
     expect(onClose).not.toHaveBeenCalled()
     expect(container.querySelector('[role="dialog"]')).toBeTruthy()
@@ -88,14 +88,14 @@ describe('ResponsiveDialog exit animation', () => {
     const onClose = vi.fn()
     const onClosed = vi.fn()
     const { container, rerender } = render(
-      <ResponsiveDialog open onClose={onClose} onClosed={onClosed} title="Judul">
-        Isi
+      <ResponsiveDialog open onClose={onClose} onClosed={onClosed} title="Title">
+        Content
       </ResponsiveDialog>,
     )
 
     rerender(
-      <ResponsiveDialog open={false} onClose={onClose} onClosed={onClosed} title="Judul">
-        Isi
+      <ResponsiveDialog open={false} onClose={onClose} onClosed={onClosed} title="Title">
+        Content
       </ResponsiveDialog>,
     )
 
@@ -116,12 +116,12 @@ describe('ResponsiveDialog exit animation', () => {
     vi.useFakeTimers()
     const onClose = vi.fn()
     const { container } = render(
-      <ResponsiveDialog open onClose={onClose} title="Judul">
-        Isi
+      <ResponsiveDialog open onClose={onClose} title="Title">
+        Content
       </ResponsiveDialog>,
     )
     const panel = container.querySelector('[role="dialog"]') as HTMLElement
-    const header = screen.getByText('Judul')
+    const header = screen.getByText('Title')
 
     fireEvent.pointerDown(header, { pointerId: 7, clientY: 40 })
     fireEvent.pointerMove(header, { pointerId: 7, clientY: 200 })
@@ -149,12 +149,12 @@ describe('ResponsiveDialog exit animation', () => {
     )
     const onClose = vi.fn()
     render(
-      <ResponsiveDialog open onClose={onClose} title="Judul">
-        Isi
+      <ResponsiveDialog open onClose={onClose} title="Title">
+        Content
       </ResponsiveDialog>,
     )
 
-    fireEvent.click(screen.getByLabelText('Tutup'))
+    fireEvent.click(screen.getByLabelText('Close'))
 
     expect(onClose).toHaveBeenCalledTimes(1)
   })

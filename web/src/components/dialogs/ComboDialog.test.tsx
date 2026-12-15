@@ -30,7 +30,7 @@ function renderComboDialog() {
       </ThemeProvider>
     </QueryClientProvider>,
   )
-  fireEvent.click(screen.getByText('Pilih dari katalog'))
+  fireEvent.click(screen.getByText('Select from catalog'))
   return { onClose, onSaved }
 }
 
@@ -39,11 +39,11 @@ describe('ComboDialog catalog dialog', () => {
     renderComboDialog()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'codex/gpt-5' }))
-    fireEvent.click(screen.getByText('Tambah 1 model'))
+    fireEvent.click(screen.getByText('Add 1 model'))
 
     // The catalog plays its exit animation before reporting the confirm.
     await vi.waitFor(() => {
-      expect(screen.queryByText('Pilih model')).toBeNull()
+      expect(screen.queryByText('Select models')).toBeNull()
     })
     expect(screen.getByText('codex/gpt-5')).toBeTruthy()
   })
@@ -54,7 +54,7 @@ describe('ComboDialog catalog dialog', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
 
     await vi.waitFor(() => {
-      expect(screen.queryByText('Pilih model')).toBeNull()
+      expect(screen.queryByText('Select models')).toBeNull()
     })
     expect(screen.getByText('Edit combo coding')).toBeTruthy()
     expect(onClose).not.toHaveBeenCalled()

@@ -35,9 +35,9 @@ export function SidebarFooter({ version }: { version?: string }) {
         href={GITHUB_URL}
         target="_blank"
         rel="noopener noreferrer"
-        title="SeavxRouter di GitHub (buka tab baru)"
-        aria-label="SeavxRouter di GitHub (buka tab baru)"
-        className="rounded-sm hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+        title="SeavxRouter on GitHub (opens in a new tab)"
+        aria-label="SeavxRouter on GitHub (opens in a new tab)"
+        className="inline-flex min-h-11 items-center rounded-sm hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none lg:min-h-0"
       >
         SeavxRouter{" "}
         <span className="font-mono text-muted">

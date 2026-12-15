@@ -53,7 +53,7 @@ export default function SearchInput({
         <button
           type="button"
           onClick={() => onChange("")}
-          aria-label="Hapus pencarian"
+          aria-label="Clear search"
           className={cn(
             "flex h-7 w-7 items-center justify-center rounded-md text-faint transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none touch-manipulation motion-reduce:transition-none",
             "absolute top-1/2 right-1.5 -translate-y-1/2",

@@ -37,8 +37,8 @@ export default function AccountStatsStrip({
             value={fmtNum(stats.total)}
             hint={
               stats.ready === stats.total && stats.total > 0
-                ? "Semua siap"
-                : `${stats.ready} siap${stats.limited > 0 ? ` · ${stats.limited} limited` : ""}${stats.unusable > 0 ? ` · ${stats.unusable} tidak usable` : ""}`
+                ? "All ready"
+                : `${stats.ready} ready${stats.limited > 0 ? ` · ${stats.limited} limited` : ""}${stats.unusable > 0 ? ` · ${stats.unusable} unusable` : ""}`
             }
           />
           <AccountStatCell
@@ -46,14 +46,14 @@ export default function AccountStatsStrip({
             value={hottest !== undefined ? fmtPercent(hottest) : "—"}
             hint={
               hottest === undefined
-                ? "Tidak ada window kuota"
+                ? "No quota window"
                 : stats.hottestWindow
                   ? `window ${stats.hottestWindow}`
-                  : "Dari semua window"
+                  : "Across all windows"
             }
             title={
               stats.hottestWindow
-                ? `Window paling terpakai: ${stats.hottestWindow}`
+                ? `Most-used window: ${stats.hottestWindow}`
                 : undefined
             }
             tone={tone}
@@ -64,11 +64,11 @@ export default function AccountStatsStrip({
             hint={
               stats.earliestReset
                 ? fmtDate(stats.earliestReset)
-                : "Tidak ada data"
+                : "No data"
             }
             title={
               stats.earliestReset
-                ? `Window berikutnya reset ${fmtTime(stats.earliestReset)}`
+                ? `Next window resets ${fmtTime(stats.earliestReset)}`
                 : undefined
             }
           />

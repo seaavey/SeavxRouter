@@ -3,9 +3,9 @@ import { fmtNum } from "@/components/ui";
 import cn from "@/lib/cn";
 
 /**
- * Dock aksi massal visibilitas model. Tetap ter-mount sesaat setelah pilihan
- * kosong (lihat `dockMounted`/`dockExiting`) supaya animasi keluarnya sempat
- * berjalan; angka yang ditampilkan memakai snapshot terakhir selama animasi.
+ * Bulk model-visibility action dock. Stays mounted briefly after the selection
+ * empties (see `dockMounted`/`dockExiting`) so the exit animation can run;
+ * the numbers shown use the last snapshot during the animation.
  */
 export default function BulkVisibilityDock({
   mounted,
@@ -41,32 +41,32 @@ export default function BulkVisibilityDock({
       )}
     >
       <span className="px-1.5 font-medium whitespace-nowrap text-muted tabular-nums">
-        {fmtNum(count)} <span className="hidden sm:inline">model </span>terpilih
+        {fmtNum(count)} <span className="hidden sm:inline">models </span>selected
       </span>
       <button
         type="button"
         onClick={onHide}
         disabled={visibleCount === 0 || busy !== null}
-        aria-label={`Sembunyikan ${fmtNum(visibleCount)} model terpilih`}
-        title={`Sembunyikan (${fmtNum(visibleCount)})`}
+        aria-label={`Hide ${fmtNum(visibleCount)} selected models`}
+        title={`Hide (${fmtNum(visibleCount)})`}
         className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium whitespace-nowrap text-ink transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-40 max-sm:h-9"
       >
         <EyeOff size={12} aria-hidden="true" />
         <span className="hidden sm:inline">
-          Sembunyikan ({fmtNum(visibleCount)})
+          Hide ({fmtNum(visibleCount)})
         </span>
       </button>
       <button
         type="button"
         onClick={onShow}
         disabled={hiddenCount === 0 || busy !== null}
-        aria-label={`Tampilkan ${fmtNum(hiddenCount)} model terpilih`}
-        title={`Tampilkan (${fmtNum(hiddenCount)})`}
+        aria-label={`Show ${fmtNum(hiddenCount)} selected models`}
+        title={`Show (${fmtNum(hiddenCount)})`}
         className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-medium whitespace-nowrap text-accent transition-colors hover:bg-accent-soft focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-40 max-sm:h-9"
       >
         <Eye size={12} aria-hidden="true" />
         <span className="hidden sm:inline">
-          Tampilkan ({fmtNum(hiddenCount)})
+          Show ({fmtNum(hiddenCount)})
         </span>
       </button>
       <button
@@ -75,12 +75,12 @@ export default function BulkVisibilityDock({
         disabled={busy !== null}
         className="inline-flex h-7 items-center rounded-full px-2.5 text-faint transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-40 max-sm:h-9"
       >
-        Batal
+        Cancel
       </button>
       {busy && (
         <span className="inline-flex items-center gap-1.5 text-muted tabular-nums">
           <Loader2 size={12} aria-hidden="true" className="animate-spin" />
-          Memproses {fmtNum(busy.done)}/{fmtNum(busy.total)}…
+          Processing {fmtNum(busy.done)}/{fmtNum(busy.total)}…
         </span>
       )}
     </div>

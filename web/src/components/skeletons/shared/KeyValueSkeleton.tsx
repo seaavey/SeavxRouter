@@ -20,7 +20,7 @@ export default function KeyValueSkeleton({
       )}
       role="status"
     >
-      <span className="sr-only">Memuat…</span>
+      <span className="sr-only">Loading…</span>
       {Array.from({ length: rows }).map((_, i) => (
         <div key={i}>
           <Skeleton className="h-3 w-20" />

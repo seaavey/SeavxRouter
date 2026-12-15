@@ -37,12 +37,12 @@ import {
   type LogsSearch,
 } from "./logFilters";
 
-// Kolom Logs statis (tidak bergantung pada state halaman).
+// Static Logs columns (independent of page state).
 const columns = createLogColumns();
 
 export default function LogsPage() {
-  // Filter hidup di search params URL supaya bisa di-share dan tidak hilang
-  // saat refresh/back/forward.
+  // Filters live in the URL search params so they can be shared and do
+  // not vanish on refresh/back/forward.
   const search = useSearch({ strict: false }) as LogsSearch;
   const navigate = useNavigate();
 
@@ -70,11 +70,11 @@ export default function LogsPage() {
     [navigate, search],
   );
 
-  // Live-tail SSE: setiap request yang selesai langsung disisipkan ke baris
-  // tabel (lihat mergeLiveIntoRows), lalu filter aktif diterapkan di klien
-  // supaya isi live sama dengan tabel di bawahnya. Entri baru juga menyegarkan
-  // history, statistik, dan bucket (throttled 1,5 dtk, leading + trailing)
-  // tanpa menunggu refetchInterval.
+  // Live-tail SSE: every finished request is inserted straight into the
+  // table rows (see mergeLiveIntoRows), then the active filters are
+  // applied on the client so the live content matches the table below.
+  // New entries also refresh history, statistics, and buckets (throttled
+  // 1.5s, leading + trailing) without waiting for refetchInterval.
   const qc = useQueryClient();
   const live = useLiveLogs({
     limit: 50,
@@ -117,9 +117,10 @@ export default function LogsPage() {
     statusFilter !== "all" ||
     rangeFilter !== "all";
 
-  // History lengkap dari ledger stats server: satu halaman per query,
-  // difilter dan diurutkan di server. Setiap baris bisa dibuka detailnya;
-  // body request/response hanya dikirim server legacy yang masih menyimpannya.
+  // Full history from the server stats ledger: one page per query,
+  // filtered and sorted on the server. Every row can open its details;
+  // request/response bodies are only sent by legacy servers that still
+  // store them.
   const historyParams = useMemo<LogHistoryQueryParams>(() => {
     const sort = sorting[0];
     return {
@@ -146,7 +147,7 @@ export default function LogsPage() {
   const total = historyQ.data?.total ?? 0;
   const providers = historyQ.data?.providers ?? [];
 
-  // Chart tren mengagregasi seluruh history terfilter di server.
+  // The trend chart aggregates the whole filtered history on the server.
   const bucketsParams = useMemo<LogBucketsQueryParams>(
     () => ({
       provider: providerFilter !== "all" ? providerFilter : undefined,
@@ -161,7 +162,7 @@ export default function LogsPage() {
   const bucketsQ = useQuery(logBucketsQueryOptions(bucketsParams));
   const buckets = bucketsQ.data?.data ?? [];
 
-  // Statistik strip mengikuti provider + rentang aktif dari ledger server.
+  // The statistics strip follows the active provider + range from the server ledger.
   const statsParams = useMemo<LogStatsParams>(() => {
     const provider =
       providerFilter !== "all" ? providerFilter : undefined;
@@ -179,13 +180,13 @@ export default function LogsPage() {
   });
 
   const table = useReactTable({
-    // Live-tail SSE disisipkan langsung ke baris tabel (hanya saat diurutkan
-    // menurut waktu) supaya request baru muncul di tabel, bukan di panel
-    // terpisah. Id yang sudah ada tidak diduplikasi.
+    // Live-tail SSE is inserted straight into the table rows (only when
+    // sorted by time) so new requests appear in the table, not in a
+    // separate panel. Existing ids are not duplicated.
     data: mergeLiveIntoRows(rows, liveFiltered, sorting[0]),
     columns,
-    // Id kosong pada baris history lama (sebelum metadata dicatat) tidak
-    // boleh bentrok; gabungkan dengan indeks baris supaya unik per halaman.
+    // Empty ids on old history rows (before metadata was recorded) must
+    // not collide; combine with the row index so they are unique per page.
     getRowId: (row, index) => row.id || `row-${index}`,
     state: { sorting, pagination },
     onSortingChange: (updater) => {
@@ -227,9 +228,9 @@ export default function LogsPage() {
           ]),
         ],
       );
-      toast.success(`${entries.length} baris log diekspor ke CSV.`);
+      toast.success(`${entries.length} log rows exported to CSV.`);
     } catch (e) {
-      toast.error(`Gagal mengekspor log: ${(e as Error).message}`);
+      toast.error(`Failed to export logs: ${(e as Error).message}`);
     } finally {
       setExporting(false);
     }
@@ -239,11 +240,11 @@ export default function LogsPage() {
     <div className="space-y-4">
       <PageHeader
         title="Logs"
-        description="Seluruh riwayat request di ledger server. Klik baris untuk detail."
+        description="The full request history in the server ledger. Click a row for details."
         actions={
           <Button variant="ghost" onClick={() => void exportCsv()} disabled={exporting || total === 0}>
             <Download size={14} aria-hidden="true" />
-            {exporting ? "Mengekspor…" : "Export CSV"}
+            {exporting ? "Exporting…" : "Export CSV"}
           </Button>
         }
       />
@@ -289,18 +290,18 @@ export default function LogsPage() {
           <div className="p-4">
             {hasFilters ? (
               <EmptyState
-                title="Tidak ada log yang cocok dengan filter"
-                hint="Longgarkan atau reset filter provider/status/waktu untuk melihat entri lain."
+                title="No logs match the filters"
+                hint="Loosen or reset the provider/status/time filters to see other entries."
                 action={
                   <Button variant="ghost" size="sm" onClick={resetFilters}>
-                    Reset filter
+                    Reset filters
                   </Button>
                 }
               />
             ) : (
               <EmptyState
-                title="Belum ada log"
-                hint="Kirim request ke API, atau longgarkan filter provider/status/waktu."
+                title="No logs yet"
+                hint="Send a request to the API, or loosen the provider/status/time filters."
               />
             )}
           </div>

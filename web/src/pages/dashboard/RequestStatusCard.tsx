@@ -7,7 +7,7 @@ import {
 } from "@/components/ui";
 import RequestStatusCardSkeleton from "@/components/skeletons/dashboard/RequestStatusCardSkeleton";
 
-/** Kartu "Status request": distribusi 2xx/4xx/5xx pada rentang ini. */
+/** "Request status" card: 2xx/4xx/5xx distribution in this range. */
 export default function RequestStatusCard({
   stats,
   pending,
@@ -20,17 +20,17 @@ export default function RequestStatusCard({
   onRetry: () => void;
 }) {
   const statusBuckets = [
-    { label: "2xx sukses", count: stats?.successful ?? 0, tone: "bg-success" },
+    { label: "2xx success", count: stats?.successful ?? 0, tone: "bg-success" },
     { label: "4xx client", count: stats?.client_errors ?? 0, tone: "bg-warning" },
     { label: "5xx server", count: stats?.server_errors ?? 0, tone: "bg-danger" },
-    { label: "Lainnya", count: stats?.other ?? 0, tone: "bg-faint" },
+    { label: "Other", count: stats?.other ?? 0, tone: "bg-faint" },
   ];
   const statusMax = Math.max(1, ...statusBuckets.map((b) => b.count));
 
   return (
     <Card
-      title="Status request"
-      subtitle="Distribusi seluruh request pada rentang ini"
+      title="Request status"
+      subtitle="Distribution of all requests in this range"
     >
       {pending ? (
         <RequestStatusCardSkeleton />
@@ -38,7 +38,7 @@ export default function RequestStatusCard({
         <ErrorBox error={error} onRetry={onRetry} />
       ) : !stats || stats.requests === 0 ? (
         <p className="py-2 text-[12px] text-muted">
-          Belum ada request tercatat.
+          No requests recorded yet.
         </p>
       ) : (
         <div className="space-y-2">

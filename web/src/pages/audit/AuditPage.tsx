@@ -42,7 +42,7 @@ export default function AuditPage() {
     <div className="space-y-4">
       <PageHeader
         title="Audit"
-        description="Jejak perubahan yang dibuat dengan master key: key tenant, combo, model, provider, harga, dan kompresi."
+        description="Trail of changes made with the master key: tenant keys, combos, models, providers, pricing, and compression."
         actions={
           <div className="flex gap-2">
             <Button variant="ghost" onClick={exportCsv} disabled={entries.length === 0}>
@@ -51,13 +51,13 @@ export default function AuditPage() {
             </Button>
             <Button variant="ghost" onClick={refresh} disabled={refreshing}>
               <RefreshCw size={14} aria-hidden="true" className={refreshing ? "animate-spin" : undefined} />
-              {refreshing ? "Memuat ulang…" : "Muat ulang"}
+              {refreshing ? "Reloading…" : "Reload"}
             </Button>
           </div>
         }
       />
 
-      <Card title="Aktivitas admin" subtitle={`${entries.length} entri terbaru`} bodyClassName="!px-0 !py-0">
+      <Card title="Admin activity" subtitle={`${entries.length} latest entries`} bodyClassName="!px-0 !py-0">
         {auditQ.isPending || refreshSkeleton ? (
           <ListSkeleton rows={6} />
         ) : auditQ.isError ? (
@@ -67,8 +67,8 @@ export default function AuditPage() {
         ) : entries.length === 0 ? (
           <div className="px-4 py-3">
             <EmptyState
-              title="Belum ada aktivitas tercatat"
-              hint="Perubahan admin seperti membuat key atau combo akan tercatat di sini."
+              title="No activity recorded yet"
+              hint="Admin changes such as creating a key or a combo will be recorded here."
             />
           </div>
         ) : (
@@ -77,13 +77,17 @@ export default function AuditPage() {
               <li key={e.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5 text-[12.5px]">
                 <span className="text-faint tabular-nums">{fmtTime(e.ts)}</span>
                 <span className="font-mono font-medium">{e.action}</span>
-                {e.target && <span className="font-mono text-muted">{e.target}</span>}
+                {e.target && (
+                  <span className="min-w-0 font-mono break-all text-muted">
+                    {e.target}
+                  </span>
+                )}
                 {e.detail && (
                   <span className="max-w-full truncate text-muted" title={e.detail}>
                     {e.detail}
                   </span>
                 )}
-                <span className="ml-auto text-[11px] text-faint">{e.actor}</span>
+                <span className="ml-auto shrink-0 text-[11px] text-faint">{e.actor}</span>
               </li>
             ))}
           </ul>

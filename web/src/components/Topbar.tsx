@@ -51,7 +51,7 @@ export default function Topbar({
           onClick={onToggleMobileNav}
           aria-expanded={mobileNav}
           aria-controls="mobile-nav"
-          aria-label="Menu navigasi"
+          aria-label="Navigation menu"
         >
           <Menu size={16} aria-hidden="true" />
         </button>
@@ -59,8 +59,8 @@ export default function Topbar({
           className="hidden h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none lg:flex"
           onClick={onToggleSidebar}
           aria-expanded={sidebarOpen}
-          aria-label={sidebarOpen ? "Sembunyikan navigasi" : "Tampilkan navigasi"}
-          title={sidebarOpen ? "Sembunyikan navigasi" : "Tampilkan navigasi"}
+          aria-label={sidebarOpen ? "Hide navigation" : "Show navigation"}
+          title={sidebarOpen ? "Hide navigation" : "Show navigation"}
         >
           {sidebarOpen ? (
             <PanelLeftClose size={16} aria-hidden="true" />
@@ -109,8 +109,8 @@ export default function Topbar({
           <button
             onClick={onToggleTheme}
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-            title={isDark ? "Mode terang" : "Mode gelap"}
-            aria-label={isDark ? "Mode terang" : "Mode gelap"}
+            title={isDark ? "Light mode" : "Dark mode"}
+            aria-label={isDark ? "Light mode" : "Dark mode"}
           >
             {isDark ? (
               <Sun size={15} aria-hidden="true" />
@@ -124,15 +124,15 @@ export default function Topbar({
               className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[13px] font-medium text-ink transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
             >
               <LogOut size={14} aria-hidden="true" />
-              Keluar
+              Sign out
             </button>
           )}
         </div>
       </div>
       {connectionError && (
         <div className="border-t border-danger/25 bg-danger-soft px-4 py-1.5 text-[12px] text-danger sm:px-6">
-          Tidak dapat terhubung ke server — pastikan seavxrouter berjalan di
-          127.0.0.1:20128. Data di bawah mungkin kosong atau kedaluwarsa.
+          Couldn't connect to the server — make sure seavxrouter is running on
+          127.0.0.1:20128. The data below may be empty or out of date.
         </div>
       )}
     </header>

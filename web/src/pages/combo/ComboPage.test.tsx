@@ -41,14 +41,14 @@ describe('ComboPage feedback', () => {
         </QueryClientProvider>,
       )
 
-      fireEvent.click(await screen.findByLabelText('Buka combo coding'))
-      fireEvent.click(screen.getByLabelText('Turunkan prioritas a/one'))
-      fireEvent.click(screen.getByText('Simpan urutan'))
+      fireEvent.click(await screen.findByLabelText('Open combo coding'))
+      fireEvent.click(screen.getByLabelText('Lower priority of a/one'))
+      fireEvent.click(screen.getByText('Save order'))
 
       await vi.waitFor(() => {
         expect(
           document.querySelector('[data-sonner-toast]')?.textContent,
-        ).toContain('Urutan prioritas coding disimpan.')
+        ).toContain('Priority order for coding saved.')
       })
       expect(
         calls.some(

@@ -32,19 +32,19 @@ describe("providerRanges timezone mapping", () => {
     delete process.env.TZ;
   });
 
-  it("memetakan jam UTC ke jam lokal", () => {
+  it("maps UTC hours to local hours", () => {
     expect(utcHourToLocalKey("2026-12-10T05")).toBe("2026-12-10T12");
-    // 20:00 UTC = 03:00 WIB hari berikutnya.
+    // 20:00 UTC = 03:00 WIB the next day.
     expect(utcHourToLocalKey("2026-12-09T20")).toBe("2026-12-10T03");
   });
 
-  it("memetakan hari UTC ke hari lokal", () => {
+  it("maps UTC days to local days", () => {
     expect(utcDayToLocalKey("2026-12-09")).toBe("2026-12-09");
-    // Tengah malam UTC = 07:00 lokal, subuh UTC sudah masuk hari lokal sebelumnya.
+    // UTC midnight = 07:00 local; early UTC hours are still the previous local day.
     expect(utcDayToLocalKey("2026-12-10")).toBe("2026-12-10");
   });
 
-  it("menggambar 24 bucket jam dengan nilai per jam lokal", () => {
+  it("draws 24 hourly buckets with values per local hour", () => {
     const points = hourlyPoints(
       [row("2026-12-10T05", 10), row("2026-12-10T06", 5)],
       24,
@@ -59,7 +59,7 @@ describe("providerRanges timezone mapping", () => {
     expect(byKey.get("2026-12-10T11")).toBeNull();
   });
 
-  it("menggabungkan baris UTC yang jatuh di bucket lokal yang sama", () => {
+  it("merges UTC rows that land in the same local bucket", () => {
     const points = hourlyPoints(
       [row("2026-12-09T20", 3), row("2026-12-09T20", 4)],
       24,
@@ -69,7 +69,7 @@ describe("providerRanges timezone mapping", () => {
     expect(hit?.value).toBe(7);
   });
 
-  it("mengisi breakdown tooltip dan menjumlahkan semua field saat merge", () => {
+  it("fills the tooltip breakdown and sums every field on merge", () => {
     const a = {
       ...row("2026-12-10T05", 1, 10),
       prompt_tokens: 6,
@@ -101,7 +101,7 @@ describe("providerRanges timezone mapping", () => {
     ]);
   });
 
-  it("tidak memberi breakdown pada bucket kosong", () => {
+  it("gives no breakdown for an empty bucket", () => {
     const points = hourlyPoints(
       [row("2026-12-10T05", 1, 10)],
       24,
@@ -113,7 +113,7 @@ describe("providerRanges timezone mapping", () => {
     ).toBeUndefined();
   });
 
-  it("menggambar titik harian dengan key hari lokal", () => {
+  it("draws daily points keyed by local day", () => {
     const points = dailyPoints(
       [row("2026-12-09", 2), row("2026-12-10", 8)],
       7,

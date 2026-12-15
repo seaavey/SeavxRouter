@@ -10,7 +10,7 @@ import { X } from 'lucide-react'
 export default function ModelPicker({
   value,
   onChange,
-  placeholder = 'Ketik model, tekan Enter…',
+  placeholder = 'Type a model, press Enter…',
 }: {
   value: string[]
   onChange: (next: string[]) => void
@@ -41,7 +41,7 @@ export default function ModelPicker({
           <span className="truncate">{id}</span>
           <button
             type="button"
-            aria-label={`Hapus ${id}`}
+            aria-label={`Remove ${id}`}
             onClick={() => remove(id)}
             className="shrink-0 rounded p-0.5 text-faint transition-colors hover:bg-surface hover:text-ink"
           >
@@ -64,7 +64,7 @@ export default function ModelPicker({
           }
         }}
         placeholder={value.length === 0 ? placeholder : undefined}
-        aria-label="Tambah model"
+        aria-label="Add model"
         className="min-w-[120px] flex-1 bg-transparent px-1 py-0.5 text-[13px] text-ink outline-none placeholder:text-faint"
       />
     </div>

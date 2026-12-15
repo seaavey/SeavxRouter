@@ -33,13 +33,13 @@ export default function AdminPasswordRow({
   const mutation = useMutation({
     mutationFn: () => api.setAdminSettings({ admin_password: password }),
     onSuccess: () => {
-      toast.success("Admin password diperbarui. Sesi lama tetap berlaku sampai kedaluwarsa.");
+      toast.success("Admin password updated. Existing sessions stay valid until they expire.");
       setPassword("");
       setConfirm("");
       setOpen(false);
       void qc.invalidateQueries({ queryKey: qk.adminStatus });
     },
-    onError: (e) => toast.error(`Gagal menyimpan password: ${(e as ApiError).message}`),
+    onError: (e) => toast.error(`Failed to save password: ${(e as ApiError).message}`),
   });
 
   const mismatch = confirm !== "" && confirm !== password;
@@ -54,16 +54,16 @@ export default function AdminPasswordRow({
           <p className="text-[13px] font-medium text-ink">Admin password</p>
           {!pending && (
             <Badge tone={passwordSet ? "success" : "neutral"}>
-              {passwordSet ? "aktif" : "belum diset"}
+              {passwordSet ? "active" : "not set yet"}
             </Badge>
           )}
         </div>
         <p className="mt-0.5 text-[12px] leading-5 text-muted">
           {pending
-            ? "Memuat status server…"
+            ? "Loading server status…"
             : passwordSet
-              ? "Panel login dengan password ini. Hanya hash argon2id yang disimpan di seavx.db."
-              : "Belum ada password. Buat sekarang di sini."}
+              ? "The panel signs in with this password. Only the argon2id hash is stored in seavx.db."
+              : "No password yet. Create one here."}
         </p>
 
         {open ? (
@@ -76,20 +76,20 @@ export default function AdminPasswordRow({
           >
             <div>
               <Label htmlFor="admin-password-new" className="text-[12px]">
-                Password baru
+                New password
               </Label>
               <Input
                 id="admin-password-new"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="minimal 8 karakter"
+                placeholder="at least 8 characters"
                 autoComplete="new-password"
               />
             </div>
             <div>
               <Label htmlFor="admin-password-confirm" className="text-[12px]">
-                Ulangi password
+                Repeat password
               </Label>
               <Input
                 id="admin-password-confirm"
@@ -99,11 +99,11 @@ export default function AdminPasswordRow({
                 autoComplete="new-password"
               />
             </div>
-            {tooShort && <p className="text-[12px] text-danger">Minimal 8 karakter.</p>}
-            {mismatch && <p className="text-[12px] text-danger">Konfirmasi belum sama.</p>}
+            {tooShort && <p className="text-[12px] text-danger">At least 8 characters.</p>}
+            {mismatch && <p className="text-[12px] text-danger">The confirmation does not match yet.</p>}
             <div className="flex items-center gap-2">
               <Button type="submit" disabled={!canSubmit}>
-                {mutation.isPending ? "Menyimpan…" : "Simpan password"}
+                {mutation.isPending ? "Saving…" : "Save password"}
               </Button>
               <Button
                 type="button"
@@ -114,7 +114,7 @@ export default function AdminPasswordRow({
                   setConfirm("");
                 }}
               >
-                Batal
+                Cancel
               </Button>
             </div>
           </form>
@@ -125,7 +125,7 @@ export default function AdminPasswordRow({
               className="mt-2"
               onClick={() => setOpen(true)}
             >
-              {passwordSet ? "Ganti password" : "Buat password"}
+              {passwordSet ? "Change password" : "Create password"}
             </Button>
           )
         )}

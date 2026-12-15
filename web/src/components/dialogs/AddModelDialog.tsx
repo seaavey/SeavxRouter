@@ -44,11 +44,11 @@ export default function AddModelDialog({
   const bare = modelId.trim()
   const fullId = bare ? `${providerName}/${bare}` : ''
   const error = !bare
-    ? 'Model ID wajib diisi.'
+    ? 'Model ID is required.'
     : /\s/.test(bare)
-      ? 'Model ID tidak boleh mengandung spasi.'
+      ? 'Model ID must not contain spaces.'
       : bare.startsWith('/') || bare.endsWith('/')
-        ? 'Model ID tidak boleh diawali atau diakhiri "/".'
+        ? 'Model ID must not start or end with "/".'
         : undefined
 
   const submit = async (e: React.FormEvent) => {
@@ -64,7 +64,7 @@ export default function AddModelDialog({
       onAdded?.(res.id || fullId)
     } catch (err) {
       toast.error(
-        err instanceof ApiError ? err.message : 'Gagal menambahkan model custom.',
+        err instanceof ApiError ? err.message : 'Failed to add the custom model.',
       )
     } finally {
       setBusy(false)
@@ -80,29 +80,29 @@ export default function AddModelDialog({
     <ResponsiveDialog
       open={open}
       onClose={close}
-      title={resultId ? 'Model Custom Ditambahkan' : 'Tambah Model Custom'}
+      title={resultId ? 'Custom Model Added' : 'Add Custom Model'}
       description={
         resultId
-          ? 'Model langsung masuk katalog dan tabel Models, tanpa restart server.'
-          : `Daftarkan model untuk provider ${providerName} yang tidak tercantum di katalog upstream-nya.`
+          ? 'The model goes straight into the catalog and the Models table, with no server restart needed.'
+          : `Register a model for provider ${providerName} that isn't listed in its upstream catalog.`
       }
       size="md"
       footer={
         resultId ? (
           <Button onClick={close}>
-            Selesai
+            Done
           </Button>
         ) : (
           <>
             <Button variant="ghost" onClick={close} disabled={busy}>
-              Batal
+              Cancel
             </Button>
             <Button
               type="submit"
               form="add-model-form"
               disabled={busy}
             >
-              {busy ? 'Menambahkan…' : 'Tambah Model'}
+              {busy ? 'Adding…' : 'Add Model'}
             </Button>
           </>
         )
@@ -113,8 +113,8 @@ export default function AddModelDialog({
           <div className="rounded-lg border border-success/25 bg-success-soft px-3 py-2.5 text-[12.5px] text-success">
             <p className="font-medium break-all">{resultId}</p>
             <p className="mt-0.5 text-muted">
-              Tersimpan di registri custom-models server dan bisa disembunyikan seperti
-              model biasa dari tabel Models.
+              Saved in the server's custom-models registry; it can be hidden like
+              any other model from the Models table.
             </p>
           </div>
         </div>
@@ -137,7 +137,7 @@ export default function AddModelDialog({
               spellCheck={false}
               value={modelId}
               onChange={(e) => setModelId(e.target.value)}
-              placeholder="mis. gpt-4o-custom…"
+              placeholder="e.g. gpt-4o-custom…"
               aria-invalid={touched && !!error}
               aria-describedby={
                 touched && error ? `${modelIdFieldId}-err` : `${modelIdFieldId}-hint`
@@ -150,20 +150,20 @@ export default function AddModelDialog({
               </p>
             ) : (
               <p id={`${modelIdFieldId}-hint`} className="mt-1 text-[11.5px] text-faint">
-                ID bare persis seperti yang dikenal endpoint upstream. Boleh mengandung
-                "/" bila upstream memang memakai bentuk itu.
+                The bare ID exactly as the upstream endpoint knows it. It may contain
+                "/" if the upstream really uses that form.
               </p>
             )}
           </div>
 
           <div className="min-w-0">
-            <p className="mb-1 text-[12px] font-medium text-ink">Hasil</p>
+            <p className="mb-1 text-[12px] font-medium text-ink">Result</p>
             <p className="truncate rounded-lg border border-border bg-bg px-2.5 py-1.5 font-mono text-[12.5px] text-muted" title={fullId || undefined}>
               {fullId || `${providerName}/<model>`}
             </p>
             <p className="mt-1 text-[11.5px] text-faint">
-              Model ini tetap akan gagal kalau upstream menolaknya saat chat — pastikan
-              provider benar-benar melayani ID tersebut.
+              This model will still fail if the upstream rejects it during chat — make sure
+              the provider actually serves this ID.
             </p>
           </div>
         </form>

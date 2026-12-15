@@ -63,8 +63,8 @@ export default function ProviderDetailPage() {
   const logs = useProviderLogs(name, hasUsageHistory);
   const { logsQ, statsQ } = logs;
 
-  // Skeleton baru tampil setelah 120ms; data dari cache lokal biasanya sudah
-  // ada sebelum itu, jadi pengguna tidak melihat kedipan placeholder.
+  // The skeleton only shows after 120ms; local-cache data usually arrives
+  // before that, so the user sees no placeholder flash.
   const skeletonVisible = useDelayedFlag(120);
 
   const accounts = useMemo(
@@ -83,10 +83,10 @@ export default function ProviderDetailPage() {
     detailUsageQ.isFetching ||
     detailBucketsQ.isFetching ||
     allTimeQ.isFetching;
-  // Muat ulang manual langsung menampilkan kerangka (tanpa delay), lalu
-  // dipertahankan minimal 300ms supaya tidak berkedip saat refetch selesai
-  // cepat. Refetch latar seperti ganti rentang atau fokus jendela tidak
-  // memakai kerangka, data lama tetap tampil.
+  // Manual reload shows the skeleton immediately (no delay) and keeps it
+  // for at least 300ms so it does not flash when the refetch finishes fast.
+  // Background refetches like range changes or window focus use no
+  // skeleton; the old data stays visible.
   const [reloading, setReloading] = useState(false);
   const refreshSkeleton = usePresence(reloading, { delayMs: 0, minMs: 300 });
   const refresh = () => {
@@ -109,11 +109,11 @@ export default function ProviderDetailPage() {
   // --- loading / error / not-found -----------------------------------------
 
   if ((adminQ.isPending || quotaQ.isPending) && !provider) {
-    // Tahan kerangka beberapa saat: bila data datang sangat cepat (cache lokal),
-    // skeleton yang berkedip 1 frame terasa lebih buruk daripada tanpa skeleton.
+    // Hold the skeleton briefly: if data arrives very fast (local cache),
+    // a 1-frame skeleton flash feels worse than no skeleton.
     if (skeletonVisible) return <ProviderDetailSkeleton />;
-    // Sebelum ambang tercapai cukup beri ruang kosong setinggi header supaya
-    // halaman tidak kosong total.
+    // Before the threshold, just leave header-height empty space so the
+    // page is not completely blank.
     return <div className="h-4" aria-hidden="true" />;
   }
 
@@ -131,14 +131,14 @@ export default function ProviderDetailPage() {
       <div className="space-y-4">
         <BackLink />
         <EmptyState
-          title="Provider tidak ditemukan"
-          hint="Provider ini tidak dilaporkan oleh server. Periksa kembali nama provider di konfigurasi."
+          title="Provider not found"
+          hint="This provider is not reported by the server. Double-check the provider name in the configuration."
           action={
             <Link
               to="/providers"
               className="text-[13px] font-medium text-accent hover:underline"
             >
-              Kembali ke Providers
+              Back to Providers
             </Link>
           }
         />
@@ -162,13 +162,13 @@ export default function ProviderDetailPage() {
     />
   );
 
-  // Muat ulang manual: tampilkan kerangka halaman lagi di bawah toolbar asli,
-  // supaya tombol muat ulang tetap terlihat (dan tetap bisa dinavigasi).
+  // Manual reload: show the page skeleton again below the real toolbar,
+  // so the reload button stays visible (and navigable).
   if (refreshSkeleton) {
     return (
       <div className="space-y-5">
         {toolbar}
-        <ProviderDetailSkeleton toolbar={false} label="Memuat ulang provider…" />
+        <ProviderDetailSkeleton toolbar={false} label="Reloading provider…" />
       </div>
     );
   }
@@ -183,7 +183,7 @@ export default function ProviderDetailPage() {
       label: "Total requests",
       value: usage.activeRow?.requests,
       format: (n) => fmtNum(n),
-      hint: usage.switching ? "Memuat rentang ini…" : usage.emptyHint,
+      hint: usage.switching ? "Loading this range…" : usage.emptyHint,
       state: usage.usageState,
     },
     {
@@ -191,7 +191,7 @@ export default function ProviderDetailPage() {
       value: usage.activeRow?.total_tokens,
       format: (n) => fmtCompact(n),
       hint: usage.switching
-        ? "Memuat rentang ini…"
+        ? "Loading this range…"
         : usage.activeRow
           ? `${fmtCompact(usage.activeRow.prompt_tokens)} input · ${fmtCompact(
               usage.activeRow.completion_tokens,
@@ -204,7 +204,7 @@ export default function ProviderDetailPage() {
       value: usage.activeRow?.cost_usd,
       format: (n) => fmtUsd(n),
       hint: usage.switching
-        ? "Memuat rentang ini…"
+        ? "Loading this range…"
         : usage.activeRow
           ? `≈ ${fmtCostLocal(usage.activeRow.cost_usd)}`
           : usage.emptyHint,
@@ -216,16 +216,16 @@ export default function ProviderDetailPage() {
       format: (n) => fmtNum(n),
       hint:
         provider.modelsError || (modelsQ.isError && modelCount === undefined)
-          ? "Katalog gagal dimuat"
+          ? "Catalog failed to load"
           : modelsPending
-            ? "Memuat katalog…"
+            ? "Loading catalog…"
             : models.length > 0
-              ? `${fmtNum(publicModels.length)} tampil${
+              ? `${fmtNum(publicModels.length)} visible${
                   hiddenModelCount > 0
-                    ? ` · ${fmtNum(hiddenModelCount)} tersembunyi`
+                    ? ` · ${fmtNum(hiddenModelCount)} hidden`
                     : ""
                 }`
-              : "Katalog belum dimuat",
+              : "Catalog not loaded yet",
       state: provider.modelsError
         ? "unavailable"
         : modelsPending
@@ -283,12 +283,12 @@ export default function ProviderDetailPage() {
         emptyLogHint={logs.emptyLogHint}
       />
 
-      {/* D. Account health: strip ringkasan + tabel akun (satu baris per
-          akun, detail lengkap di baris expand), selebar halaman supaya
-          identitas dan bar kuota punya ruang penuh. Bidang konfigurasi
-          (nama, base URL, model default) tidak ditampilkan lagi di sini:
-          nama sudah ada di header, model default bertanda di tabel Models,
-          dan tidak ada satu pun nilainya yang bisa diubah dari panel. */}
+      {/* D. Account health: summary strip + account table (one row per
+          account, full detail in the expand row), full page width so
+          identity and quota bars get full room. Configuration fields
+          (name, base URL, default model) no longer show here: the name
+          is already in the header, the default model is marked in the
+          Models table, and none of their values can be changed here. */}
       <Card title="Account health" bodyClassName="!px-0 !py-0">
         {(quotaQ.isPending || accounts.length > 0) && (
           <AccountStatsStrip stats={stats} pending={quotaQ.isPending} />
@@ -296,9 +296,9 @@ export default function ProviderDetailPage() {
         <AccountTable accounts={accounts} pending={quotaQ.isPending} />
       </Card>
 
-      {/* E. Models: tabel katalog gabungan (publik + admin) dengan aksi
-          salin dan sembunyikan/tampilkan per baris. `key` me-remount kartu
-          saat provider berganti supaya filter dan pilihan baris mulai bersih. */}
+      {/* E. Models: combined catalog table (public + admin) with per-row
+          copy and hide/show actions. `key` remounts the card when the
+          provider changes so filters and row selection start clean. */}
       <ModelsCard
         key={provider.name}
         providerName={provider.name}

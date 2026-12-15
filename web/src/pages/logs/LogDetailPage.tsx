@@ -21,9 +21,9 @@ import StatusExplanation from "./StatusExplanation";
 import type { LogsSearch } from "./logFilters";
 
 /**
- * Detail satu request. Metadata selalu tampil; body request hanya muncul
- * bila server menyimpannya (server legacy). Body response tidak pernah
- * dirender, ukurannya cukup terbaca dari Response bytes.
+ * Detail of one request. Metadata always shows; the request body only
+ * appears when the server stores it (legacy servers). The response body
+ * is never rendered; its size reads fine from Response bytes.
  */
 export default function LogDetailPage() {
   const { id } = useParams({ from: "/logs/$id" });
@@ -60,25 +60,25 @@ export default function LogDetailPage() {
         <LogDetailSkeleton />
       ) : errorStatus === 404 ? (
         <EmptyState
-          title="Log tidak ditemukan"
-          hint="Log dengan ID ini tidak ditemukan di server. Mungkin sudah di luar retensi, atau ID-nya salah."
+          title="Log not found"
+          hint="No log with this ID was found on the server. It may be outside the retention window, or the ID may be wrong."
           action={
             <Link
               to="/logs"
               search={search}
               className="text-[13px] font-medium text-accent hover:underline"
             >
-              Kembali ke Logs
+              Back to Logs
             </Link>
           }
         />
       ) : errorStatus === 410 ? (
         <div className="rounded-lg border border-border bg-surface px-3 py-2.5 text-[13px]">
-          <p className="font-medium text-ink">Detail tidak tersedia</p>
+          <p className="font-medium text-ink">Details unavailable</p>
           <p className="mt-1 text-muted">
-            Body request ini sudah tidak disimpan lagi karena berada di luar
-            retensi 1000 request terbaru. Metadata baris ini tetap tersedia di
-            daftar history.
+            This request body is no longer stored because it is outside
+            the retention window of the latest 1000 requests. This row's
+            metadata is still available in the history list.
           </p>
         </div>
       ) : detailQ.isError ? (
@@ -101,7 +101,7 @@ function LogDetailContent({ detail }: { detail: LogEntry }) {
   const { toast } = useSonner();
   const copyId = () => {
     void navigator.clipboard?.writeText(detail.id);
-    toast.success("Request ID disalin.");
+    toast.success("Request ID copied.");
   };
   const requestPresent = hasPayload(detail.request);
   const responsePresent = hasPayload(detail.response);
@@ -113,7 +113,7 @@ function LogDetailContent({ detail }: { detail: LogEntry }) {
           <button
             type="button"
             onClick={copyId}
-            title="Salin request ID"
+            title="Copy request ID"
             className="max-w-full truncate rounded-md font-mono text-[15px] font-semibold text-ink hover:text-accent focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
           >
             {detail.id}
@@ -145,9 +145,9 @@ function LogDetailContent({ detail }: { detail: LogEntry }) {
         <h2 className="text-[12px] font-medium text-ink">Request</h2>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[12px] sm:grid-cols-3">
           <Meta label="Provider" value={detail.provider} mono providerLink />
-          <Meta label="Akun" value={detail.account} mono />
+          <Meta label="Account" value={detail.account} mono />
           <Meta label="User" value={detail.user} />
-          <Meta label="Stream" value={detail.stream ? "Ya" : "Tidak"} />
+          <Meta label="Stream" value={detail.stream ? "Yes" : "No"} />
           <Meta label="IP" value={detail.ip} mono />
           <Meta label="User agent" value={detail.user_agent} />
         </dl>
@@ -163,7 +163,7 @@ function LogDetailContent({ detail }: { detail: LogEntry }) {
             value={detail.ttft_ms ? fmtDuration(detail.ttft_ms) : undefined}
             mono
           />
-          <Meta label="Token total" value={fmtNum(detail.usage?.total_tokens)} mono />
+          <Meta label="Total tokens" value={fmtNum(detail.usage?.total_tokens)} mono />
           <Meta label="Prompt" value={fmtNum(detail.usage?.prompt_tokens)} mono />
           <Meta label="Completion" value={fmtNum(detail.usage?.completion_tokens)} mono />
           <Meta label="Cached" value={fmtNum(detail.usage?.cached_tokens)} mono />
@@ -183,8 +183,8 @@ function LogDetailContent({ detail }: { detail: LogEntry }) {
       ) : (
         <p className="border-t border-border pt-4 text-[12px] text-muted">
           {responsePresent
-            ? "Response body tidak ditampilkan; ukurannya ada di Response bytes."
-            : "Body request/response tidak disimpan di mode ini; hanya ukuran byte yang tercatat."}
+            ? "The response body is not shown; its size is under Response bytes."
+            : "Request/response bodies are not stored in this mode; only the byte sizes are recorded."}
         </p>
       )}
     </div>

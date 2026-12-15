@@ -43,8 +43,8 @@ describe("LogsChart", () => {
     ];
     const { container } = render(<LogsChart buckets={buckets} />);
 
-    expect(screen.getByText(/Tren request/)).toBeTruthy();
-    // Tiga segmen status pada bucket pertama + satu pada bucket kedua.
+    expect(screen.getByText(/Request trend/)).toBeTruthy();
+    // Three status segments in the first bucket + one in the second.
     expect(container.querySelectorAll("rect")).toHaveLength(4);
     expect(container.querySelector("polyline")).toBeTruthy();
     expect(container.querySelector("svg")?.getAttribute("viewBox")).toBe(
@@ -86,7 +86,7 @@ describe("LogsChart", () => {
     ];
     render(<LogsChart buckets={buckets} />);
     fireEvent.click(screen.getByRole("button", { name: "Error rate" }));
-    // Sumbu kanan kini menampilkan error rate maksimum (2/3 ≈ 67%).
+    // The right axis now shows the maximum error rate (2/3 ≈ 67%).
     expect(screen.getByText("67%")).toBeTruthy();
   });
 
@@ -111,11 +111,11 @@ describe("LogsChart", () => {
     } as DOMRect);
 
     fireEvent.mouseMove(svg, { clientX: 360 });
-    expect(screen.getByText(/7 Des 2026/)).toBeTruthy();
+    expect(screen.getByText(/Dec 7, 2026/)).toBeTruthy();
   });
 
   it("shows an empty note when there are no buckets", () => {
     render(<LogsChart buckets={[]} />);
-    expect(screen.getByText(/Tidak ada data/)).toBeTruthy();
+    expect(screen.getByText(/No data/)).toBeTruthy();
   });
 });

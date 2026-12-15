@@ -28,27 +28,27 @@ export default function QuickstartCard({ status }: { status: AdminStatus | undef
 
   const snippets: Record<SnippetKind, string> = {
     openai: `curl -s ${origin}/v1/chat/completions \\
-  -H "Authorization: Bearer <master-at-atau-key-tenant>" \\
+  -H "Authorization: Bearer <master-or-tenant-key>" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${model}",
-    "messages": [{"role": "user", "content": "Halo"}]
+    "messages": [{"role": "user", "content": "Hello"}]
   }'`,
     anthropic: `curl -s ${origin}/v1/messages \\
-  -H "x-api-key: <master-at-atau-key-tenant>" \\
+  -H "x-api-key: <master-or-tenant-key>" \\
   -H "anthropic-version: 2023-06-01" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${model}",
     "max_tokens": 256,
-    "messages": [{"role": "user", "content": "Halo"}]
+    "messages": [{"role": "user", "content": "Hello"}]
   }'`,
     responses: `curl -s ${origin}/v1/responses \\
-  -H "Authorization: Bearer <master-at-atau-key-tenant>" \\
+  -H "Authorization: Bearer <master-or-tenant-key>" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${model}",
-    "input": "Halo"
+    "input": "Hello"
   }'`,
   };
 
@@ -57,9 +57,9 @@ export default function QuickstartCard({ status }: { status: AdminStatus | undef
       await navigator.clipboard.writeText(snippets[kind]);
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
-      toast.success("Snippet disalin.");
+      toast.success("Snippet copied.");
     } catch {
-      toast.error("Gagal menyalin snippet.");
+      toast.error("Failed to copy snippet.");
     }
   };
 
@@ -68,7 +68,7 @@ export default function QuickstartCard({ status }: { status: AdminStatus | undef
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <div className="flex items-center gap-3">
           <p className="text-[13px] font-semibold text-ink">Quickstart API</p>
-          <div className="flex items-center gap-0.5" role="tablist" aria-label="Format API">
+          <div className="flex items-center gap-0.5" role="tablist" aria-label="API format">
             {TABS.map((tab) => (
               <button
                 key={tab.value}
@@ -98,7 +98,7 @@ export default function QuickstartCard({ status }: { status: AdminStatus | undef
           ) : (
             <Copy size={13} aria-hidden="true" />
           )}
-          {copied ? "Tersalin" : "Salin"}
+          {copied ? "Copied" : "Copy"}
         </button>
       </div>
 
@@ -112,8 +112,8 @@ export default function QuickstartCard({ status }: { status: AdminStatus | undef
       </div>
 
       <p className="border-t border-border px-4 py-2.5 text-[12px] text-muted">
-        Client lain (OpenCode, Codex, Claude Code) cukup diarahkan ke base URL
-        yang sama dengan formatnya masing-masing.
+        Other clients (OpenCode, Codex, Claude Code) just need to point at
+        the same base URL in their own format.
       </p>
     </div>
   );

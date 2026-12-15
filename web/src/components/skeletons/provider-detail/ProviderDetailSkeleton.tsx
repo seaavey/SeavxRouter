@@ -25,7 +25,7 @@ const EMPTY_STATS: AccountStats = {
  */
 export default function ProviderDetailSkeleton({
   toolbar = true,
-  label = "Memuat provider…",
+  label = "Loading provider…",
 }: {
   toolbar?: boolean;
   label?: string;
@@ -83,7 +83,7 @@ export default function ProviderDetailSkeleton({
       {/* C. Usage & analytics. */}
       <Card
         title="Usage & analytics"
-        subtitle="Memuat pemakaian…"
+        subtitle="Loading usage…"
         actions={<Skeleton className="h-7 w-44 rounded-md" />}
       >
         {/* Dua grafik berdampingan, masing-masing tinggi 228px (plot 200px +
@@ -119,7 +119,7 @@ export default function ProviderDetailSkeleton({
       {/* E. Models. */}
       <Card
         title="Models"
-        subtitle="Memuat katalog…"
+        subtitle="Loading catalog…"
         actions={<Skeleton className="h-4 w-20" />}
         bodyClassName="!px-0 !py-0"
       >
@@ -135,7 +135,7 @@ export default function ProviderDetailSkeleton({
       {/* F. Recent requests: enam kolom seperti tabel asli (waktu, model,
           status, latency, token, ID). Kolom sekunder disembunyikan di layar
           sempit persis seperti tabelnya. */}
-      <Card title="Recent requests" subtitle="Memuat log…" bodyClassName="!px-0 !py-0">
+      <Card title="Recent requests" subtitle="Loading logs…" bodyClassName="!px-0 !py-0">
         <TableRowsSkeleton
           rows={5}
           cols={[

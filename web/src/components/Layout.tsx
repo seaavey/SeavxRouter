@@ -106,10 +106,10 @@ export default function Layout({ connectionError }: { connectionError: boolean }
           className="fixed inset-0 z-20 lg:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label="Navigasi"
+          aria-label="Navigation"
         >
           <button
-            aria-label="Tutup navigasi"
+            aria-label="Close navigation"
             className="absolute inset-0 bg-black/40"
             onClick={closeMobileNav}
           />
@@ -124,7 +124,7 @@ export default function Layout({ connectionError }: { connectionError: boolean }
               <button
                 onClick={closeMobileNav}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-                aria-label="Tutup navigasi"
+                aria-label="Close navigation"
               >
                 <X size={15} aria-hidden="true" />
               </button>

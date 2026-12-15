@@ -57,7 +57,7 @@ export default function ProviderLoginDialog({
       }
     },
     onError: (err) => {
-      setFailure(errorMessage(err, "Login tidak bisa dimulai. Coba lagi."));
+      setFailure(errorMessage(err, "Failed to start sign-in. Try again."));
       setPhase("failed");
     },
   });
@@ -121,7 +121,7 @@ export default function ProviderLoginDialog({
   const retry = () => setRound((r) => r + 1);
   const displayName = provider ? formatProviderName(provider) : "";
   const expiresAt = attempt
-    ? new Date(attempt.expires_at).toLocaleTimeString("id-ID", {
+    ? new Date(attempt.expires_at).toLocaleTimeString("en-US", {
         hour: "2-digit",
         minute: "2-digit",
       })
@@ -137,10 +137,10 @@ export default function ProviderLoginDialog({
               onClick={() => cancel.mutate()}
               disabled={cancel.isPending}
             >
-              {cancel.isPending ? "Membatalkan…" : "Batalkan login"}
+              {cancel.isPending ? "Canceling…" : "Cancel sign-in"}
             </Button>
             <Button variant="ghost" onClick={onClose}>
-              Tutup
+              Close
             </Button>
           </>
         );
@@ -149,18 +149,18 @@ export default function ProviderLoginDialog({
         return (
           <>
             <Button variant="ghost" onClick={onClose}>
-              Tutup
+              Close
             </Button>
-            <Button onClick={retry}>Coba lagi</Button>
+            <Button onClick={retry}>Try again</Button>
           </>
         );
       case "complete":
       case "cancelled":
-        return <Button onClick={onClose}>Selesai</Button>;
+        return <Button onClick={onClose}>Done</Button>;
       default:
         return (
           <Button variant="ghost" onClick={onClose}>
-            Tutup
+            Close
           </Button>
         );
     }
@@ -171,7 +171,7 @@ export default function ProviderLoginDialog({
       open={provider !== null}
       onClose={onClose}
       title={`Sign in ${displayName}`}
-      description="Login lewat browser untuk menghubungkan akun provider ini ke router."
+      description="Sign in through your browser to connect this provider account to the router."
       size="sm"
       footer={footer}
     >
@@ -179,7 +179,7 @@ export default function ProviderLoginDialog({
         {phase === "starting" && (
           <p className="flex items-center gap-2" role="status">
             <Loader2 size={14} aria-hidden="true" className="animate-spin shrink-0" />
-            Menyiapkan halaman login…
+            Preparing the sign-in page…
           </p>
         )}
 
@@ -192,8 +192,8 @@ export default function ProviderLoginDialog({
                 className="animate-spin mt-0.5 shrink-0"
               />
               <span className="min-w-0">
-                Menunggu login selesai di tab browser. Percobaan ini
-                kedaluwarsa pukul {expiresAt}.
+                Waiting for sign-in to finish in the browser tab. This attempt
+                expires at {expiresAt}.
               </span>
             </p>
             <a
@@ -203,16 +203,16 @@ export default function ProviderLoginDialog({
               className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none sm:min-h-8"
             >
               <ExternalLink size={13} aria-hidden="true" />
-              Buka halaman login
+              Open sign-in page
             </a>
             <p className="text-[12px]">
-              Menutup dialog ini tidak membatalkan login — server tetap
-              menunggu sampai selesai atau kedaluwarsa. Pakai "Batalkan
-              login" untuk menghentikannya sekarang.
+              Closing this dialog doesn't cancel sign-in — the server keeps
+              waiting until it finishes or expires. Use "Cancel sign-in" to
+              stop it now.
             </p>
             {status.isError && (
               <p className="text-[12px] text-warning" role="status">
-                Status login belum bisa dicek; mencoba lagi…
+                Couldn't check sign-in status yet; retrying…
               </p>
             )}
           </>
@@ -223,37 +223,37 @@ export default function ProviderLoginDialog({
             <p className="flex items-start gap-2 text-success" role="status">
               <CheckCircle2 size={15} aria-hidden="true" className="mt-0.5 shrink-0" />
               <span className="min-w-0">
-                Login selesai. Akun{" "}
+                Sign-in complete. Account{" "}
                 <span className="font-medium break-all text-ink" title={result.account}>
                   {result.account}
                 </span>{" "}
-                tersimpan.
+                saved.
               </span>
             </p>
             <p>
               {result.restart_required
-                ? "Provider baru aktif sesudah server di-restart."
-                : "Provider langsung aktif tanpa restart."}
+                ? "The provider becomes active after the server restarts."
+                : "The provider is active right away, with no restart needed."}
             </p>
           </div>
         )}
 
         {phase === "expired" && (
           <p role="alert">
-            Percobaan login kedaluwarsa sebelum selesai. Coba lagi untuk
-            membuka halaman login baru.
+            The sign-in attempt expired before it finished. Try again to open
+            a new sign-in page.
           </p>
         )}
 
         {phase === "failed" && (
           <div className="space-y-1" role="alert">
-            <p className="text-danger">Login gagal.</p>
+            <p className="text-danger">Sign-in failed.</p>
             {failure && <p className="text-[12px] break-words">{failure}</p>}
           </div>
         )}
 
         {phase === "cancelled" && (
-          <p role="status">Login dibatalkan. Tidak ada akun yang disimpan.</p>
+          <p role="status">Sign-in canceled. No account was saved.</p>
         )}
       </div>
     </ResponsiveDialog>

@@ -84,11 +84,11 @@ export function costSharePercent(
   return Math.min(100, Math.max(0, (nonNegative(costUsd) / total) * 100));
 }
 
-const oneDecimalPercent = new Intl.NumberFormat("id-ID", {
+const oneDecimalPercent = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 1,
 });
 
-/** Percent with at most one decimal ("42,7%", "0,4%", "100%"). */
+/** Percent with at most one decimal ("42.7%", "0.4%", "100%"). */
 export function fmtPercent1(value: number): string {
   if (!Number.isFinite(value)) return "—";
   return `${oneDecimalPercent.format(value)}%`;
