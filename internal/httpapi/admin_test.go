@@ -113,13 +113,16 @@ func TestAdminProviders(t *testing.T) {
 		Data   []struct {
 			Name         string `json:"name"`
 			Type         string `json:"type"`
+			AuthType     string `json:"auth_type"`
 			Accounts     []any  `json:"accounts"`
 			DefaultModel string `json:"default_model"`
 			Models       int    `json:"models"`
 		} `json:"data"`
 	}
 	decodeBody(t, rec, &resp)
-	if resp.Object != "admin_providers" || len(resp.Data) != 1 {
+	// The configured custom provider plus every built-in, which must
+	// be listed even with no accounts so a fresh router shows them.
+	if resp.Object != "admin_providers" || len(resp.Data) != 1+len(builtinProviders) {
 		t.Fatalf("providers = %+v", resp)
 	}
 	p := resp.Data[0]
@@ -128,6 +131,21 @@ func TestAdminProviders(t *testing.T) {
 	}
 	if p.Accounts == nil {
 		t.Fatalf("accounts must be an empty array, not null")
+	}
+	for _, want := range builtinProviders {
+		found := false
+		for _, got := range resp.Data {
+			if got.Name != want.name {
+				continue
+			}
+			found = true
+			if got.Type != "builtin" || got.AuthType != want.authType || got.Accounts == nil || len(got.Accounts) != 0 {
+				t.Fatalf("builtin %s = %+v", want.name, got)
+			}
+		}
+		if !found {
+			t.Fatalf("builtin %s missing from %+v", want.name, resp.Data)
+		}
 	}
 	if rec := doRequest(h, "GET", "/v1/admin/providers", "", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no auth providers = %d", rec.Code)

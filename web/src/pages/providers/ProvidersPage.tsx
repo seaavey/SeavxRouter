@@ -79,7 +79,7 @@ export default function ProvidersPage() {
     );
 
     const authCounts = { all: bySearch.length, oauth: 0, api_key: 0, unknown: 0 };
-    for (const r of bySearchAndAuth) authCounts[r.authType]++;
+    for (const r of bySearch) authCounts[r.authType]++;
 
     const health = {
       operational: 0,

@@ -187,9 +187,31 @@ func (s *Server) adminModelCount(ctx context.Context) (int, string) {
 	return len(models), ""
 }
 
+// builtinProviders lists every provider the backend ships with and how it
+// signs in. They are always listed in the admin panel, even on a fresh
+// router with no accounts yet, so the operator can see what can be
+// connected. Custom providers only appear once the operator adds one.
+var builtinProviders = []struct {
+	name     string
+	authType string
+}{
+	{"antigravity", "oauth"},
+	{"codex", "oauth"},
+	{"codebuddy", "oauth"},
+	{"qoder", "oauth"},
+	{"kiro", "oauth"},
+	{"verboo", "oauth"},
+	{"nvidia", "api_key"},
+	{"ccode", "api_key"},
+	{"groq", "api_key"},
+	{"cloudflare", "api_key"},
+	{"opencode", "api_key"},
+}
+
 type adminProvider struct {
 	Name         string              `json:"name"`
 	Type         string              `json:"type"`
+	AuthType     string              `json:"auth_type,omitempty"`
 	Accounts     []auth.AccountQuota `json:"accounts"`
 	DefaultModel string              `json:"default_model,omitempty"`
 	Models       int                 `json:"models"`
@@ -268,6 +290,30 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 		}(i, e)
 	}
 	wg.Wait()
+
+	// A fresh router has no engines yet (main only builds one per provider
+	// with accounts), so without this the panel would show nothing at all.
+	// List every OAuth built-in that is not configured yet as an empty
+	// entry waiting for its first login.
+	seen := make(map[string]bool, len(out))
+	for i := range out {
+		seen[out[i].Name] = true
+		for _, b := range builtinProviders {
+			if out[i].Name == b.name {
+				out[i].AuthType = b.authType
+			}
+		}
+	}
+	for _, b := range builtinProviders {
+		if !seen[b.name] {
+			out = append(out, adminProvider{
+				Name:     b.name,
+				Type:     "builtin",
+				AuthType: b.authType,
+				Accounts: []auth.AccountQuota{},
+			})
+		}
+	}
 
 	writeJSON(w, map[string]any{
 		"object": "admin_providers",
