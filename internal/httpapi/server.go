@@ -189,8 +189,8 @@ func WithPricingFile(path string) ServerOption {
 	return func(s *Server) { s.pricingFile = path }
 }
 
-// WithWebUI mounts the admin SPA under /admin/ from the given directory.
-// Empty disables /admin/ entirely; serve the frontend separately instead.
+// WithWebUI overrides the embedded admin SPA with an on-disk build from
+// the given directory. Empty serves the panel embedded in the binary.
 func WithWebUI(dir string) ServerOption {
 	return func(s *Server) { s.webuiDir = dir }
 }
@@ -328,14 +328,12 @@ func (s *Server) Handler() http.Handler {
 		http.Redirect(w, r, "/admin/", http.StatusFound)
 	})
 	// The admin SPA lives only under /admin/ (its router uses basepath
-	// /admin). Only mount it when a webui dir is configured via -webui-dir.
-	if s.webuiDir != "" {
-		mux.Handle("GET /admin/", webui.Handler(s.webuiDir))
-		// Browsers request /favicon.ico at the origin root implicitly, and
-		// the root manifest resolves its icon srcs against the root, so the
-		// SPA's icons are also served there (and only those).
-		mux.Handle("GET /{icon}", webui.IconHandler(s.webuiDir))
-	}
+	// /admin). It is embedded in the binary; -webui-dir overrides it.
+	mux.Handle("GET /admin/", webui.Handler(s.webuiDir))
+	// Browsers request /favicon.ico at the origin root implicitly, and
+	// the root manifest resolves its icon srcs against the root, so the
+	// SPA's icons are also served there (and only those).
+	mux.Handle("GET /{icon}", webui.IconHandler(s.webuiDir))
 	mux.HandleFunc("POST /v1/chat/completions", s.auth(s.limits(s.logged("chat", s.wire.HandleChat))))
 	mux.HandleFunc("POST /v1/messages", s.auth(s.limits(s.logged("messages", s.wire.HandleAnthropicMessages))))
 	mux.HandleFunc("POST /v1/responses", s.auth(s.limits(s.logged("responses", s.wire.HandleResponses))))

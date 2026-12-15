@@ -170,11 +170,11 @@ func TestFaviconMissingIs404NotIndex(t *testing.T) {
 	}
 }
 
-func TestFaviconEmptyDirReturns404(t *testing.T) {
+func TestFaviconEmbeddedDirServesIcon(t *testing.T) {
 	rec := httptest.NewRecorder()
 	IconHandler("").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 from embedded panel", rec.Code)
 	}
 }
 
@@ -191,5 +191,15 @@ func TestMissingIndexReturns404(t *testing.T) {
 	rec := request(t, dir, "/admin/", nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404 when index.html missing", rec.Code)
+	}
+}
+
+func TestEmbeddedPanelServedWithoutDir(t *testing.T) {
+	rec := request(t, "", "/admin/", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("embedded panel status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "<") {
+		t.Fatal("embedded panel body is not HTML")
 	}
 }

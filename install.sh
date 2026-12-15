@@ -177,4 +177,4 @@ case ":$PATH:" in
 	;;
 esac
 
-printf '\nnext:\n  %s login antigravity\n  %s -listen 127.0.0.1:20128\n' "$bin" "$bin"
+printf '\nnext:\n  %s\n  open http://127.0.0.1:20128/admin/ and create the admin password\n  (first-run setup is loopback-only; the router starts even with\n  no provider account configured yet)\n' "$bin"

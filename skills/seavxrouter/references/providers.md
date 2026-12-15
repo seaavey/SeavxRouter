@@ -1,47 +1,43 @@
 # Providers
 
-All provider names below are valid values for `seavxrouter login <provider>`
-and prefixes for model IDs in `internal/multi`.
+All provider names below are prefixes for model IDs in `internal/multi`.
+There is no login CLI: the router starts with no provider account configured,
+you create the admin password in the embedded panel at
+`http://127.0.0.1:20128/admin/` (first-run setup is loopback-only), and
+provider accounts are managed from the panel. Existing credentials from older
+installs (`~/.seavx/auth.jsonc`) are imported into `seavx.db` on first boot.
 
-| Provider | Credential | Login | Auto-refresh |
-| --- | --- | --- | --- |
-| `antigravity` | Google OAuth access + refresh token | `seavxrouter login antigravity` (browser) | Yes |
-| `codex` | OpenAI OAuth access + refresh token | `seavxrouter login codex` (browser) | Yes |
-| `codebuddy` | Bearer token | `seavxrouter login codebuddy` | No |
-| `qoder` | Bearer token | `seavxrouter login qoder [region]` | No |
-| `kiro` | AWS device-code tokens | `seavxrouter login kiro [region]` | Yes |
-| `verboo` | API key (`vbk_...`) | `seavxrouter login verboo` | No |
-| `nvidia` | API key (`nvapi-...`) | `seavxrouter login nvidia` | No |
-| `groq` | API key (`gsk_...`) | `seavxrouter login groq` | No |
-| `cloudflare` | API token + account ID | `seavxrouter login cloudflare` | No |
-| `ccode` | API key (`sk-...`) | `seavxrouter login ccode` | No |
-| `opencode` | None (local server) | `seavxrouter login opencode` | No |
+| Provider | Credential | Auto-refresh |
+| --- | --- | --- |
+| `antigravity` | Google OAuth access + refresh token | Yes |
+| `codex` | OpenAI OAuth access + refresh token | Yes |
+| `codebuddy` | Bearer token | No |
+| `qoder` | Bearer token | No |
+| `kiro` | AWS device-code tokens | Yes |
+| `verboo` | API key (`vbk_...`) | No |
+| `nvidia` | API key (`nvapi-...`) | No |
+| `groq` | API key (`gsk_...`) | No |
+| `cloudflare` | API token + account ID | No |
+| `ccode` | API key (`sk-...`) | No |
+| `opencode` | None (local server) | No |
 
-Browser logins open automatically. API-key logins prompt on the terminal unless
-the matching environment variable is set (see
-`references/configuration.md`). Storing several entries for one provider adds
-them to that provider's round-robin rotation.
+Storing several entries for one provider adds them to that provider's
+round-robin rotation.
 
 ## Custom providers
 
-Any OpenAI-compatible endpoint can be registered without code changes:
+Any OpenAI-compatible endpoint can be registered without code changes from
+the admin panel's Providers page (Add Custom Provider: name, base URL, API
+key), or with `POST /v1/admin/providers`.
 
-```bash
-seavxrouter provider add runcrate \
-  -base-url https://api.runcrate.ai/v1 -api-key "$RUNCATE_API_KEY"
-```
-
-`add` validates the name, requires an `http(s)` base URL, and probes the key
+Adding validates the name, requires an `http(s)` base URL, and probes the key
 with both `GET /models` (non-empty catalog required) and a tiny
 `chat/completions` request against up to three chat-capable models — some
 providers serve `/models` publicly, so the catalog alone cannot prove the key.
-An empty catalog or a 401/403 aborts the command; a 402/429 quota response
-still stores the key, with a `warning:` printed. Pass `-model ID` to pin the
-smoke test to a model the plan can use when the catalog's first chat models
-are paid. The entry lands in
-`auth.jsonc` with `base_url`, and models are exposed as `runcrate/<model>`. Use
-`seavxrouter provider list` and `seavxrouter provider remove <name>` to manage
-them.
+An empty catalog or a 401/403 aborts; a 402/429 quota response still stores
+the key, with a warning. The entry is stored with its `base_url` (in
+`seavx.db`, or `auth.jsonc` in legacy mode), and models are exposed as
+`<name>/<model>`. Remove providers from the same panel page.
 
 Several keys for one custom provider rotate like any other provider, but all
 keys must share the same base URL. A running server reconciles custom engines

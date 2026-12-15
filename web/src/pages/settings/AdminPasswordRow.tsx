@@ -63,7 +63,7 @@ export default function AdminPasswordRow({
             ? "Memuat status server…"
             : passwordSet
               ? "Panel login dengan password ini. Hanya hash argon2id yang disimpan di seavx.db."
-              : "Belum ada password. Buat sekarang, atau lewat `seavxrouter admin set-password`."}
+              : "Belum ada password. Buat sekarang di sini."}
         </p>
 
         {open ? (

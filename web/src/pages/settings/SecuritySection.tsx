@@ -89,7 +89,7 @@ export default function SecuritySection({
               : passwordSet === true
                 ? "Panel memakai admin password (hash argon2id di seavx.db). Master API key tetap diterima."
                 : authEnabled === true
-                  ? "Server berjalan dengan master API key. Set admin password (`seavxrouter admin set-password`) untuk login tanpa membawa key."
+                  ? "Server berjalan dengan master API key. Buat admin password di bawah untuk login tanpa membawa key."
                   : "Belum ada admin password maupun master key. Siapa pun yang menjangkau server ini dapat membuka panel."}
           </p>
         </div>

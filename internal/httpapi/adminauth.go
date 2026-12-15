@@ -249,8 +249,8 @@ type loginAttempt struct {
 
 const (
 	loginWindow      = 5 * time.Minute
-	loginMaxFailures = 10
-	loginBlock       = time.Minute
+	loginMaxFailures = 5
+	loginBlock       = 5 * time.Minute
 )
 
 func newLoginLimiter() *loginLimiter {
@@ -360,7 +360,7 @@ func (s *Server) handleAdminSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.setupAllowed(r) {
-		writeError(w, &apiError{http.StatusForbidden, "admin password setup is only allowed from a loopback listener; run: seavxrouter admin set-password", "invalid_request_error", "admin_setup_not_allowed"})
+		writeError(w, &apiError{http.StatusForbidden, "admin password setup is only allowed from a loopback listener; open the panel from localhost", "invalid_request_error", "admin_setup_not_allowed"})
 		return
 	}
 	var req struct {

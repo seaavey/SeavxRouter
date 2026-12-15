@@ -42,8 +42,13 @@ together with the source change. Plain `go build ./...` keeps working without
 Bun because the built output is already in the tree.
 
 The project intentionally has no dotenv loader and no build-time code
-generation. Configuration is done with CLI flags; credentials live in
-`~/.seavx/auth.jsonc` and are created with `seavxrouter login`.
+generation. Server configuration is done with flags (`seavxrouter -h`); there
+are no CLI subcommands. Run the binary and open the embedded admin panel at
+`http://127.0.0.1:20128/admin/` — on first run it asks you to create the admin
+password (setup is loopback-only), and provider accounts, combos, and tenant
+keys are managed in the panel. The router starts even with no provider
+account configured yet. State lives in `~/.seavx/seavx.db` (with
+`~/.seavx/auth.jsonc` imported from older installs).
 
 ## Before you open a pull request
 

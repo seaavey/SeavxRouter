@@ -48,6 +48,14 @@ func (d *DB) SetSetting(key, value string) error {
 	return nil
 }
 
+// DeleteSetting removes one setting row. A missing row is not an error.
+func (d *DB) DeleteSetting(key string) error {
+	if _, err := d.write.Exec(`DELETE FROM app_secrets WHERE key = ?`, key); err != nil {
+		return fmt.Errorf("deleting setting %q: %w", key, err)
+	}
+	return nil
+}
+
 // RequireKeys reports whether tenant key management still needs a master key.
 // A missing row means the safe default: required.
 func (d *DB) RequireKeys() (bool, error) {

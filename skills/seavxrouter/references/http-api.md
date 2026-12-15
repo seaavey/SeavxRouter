@@ -7,9 +7,10 @@ With `-api-key` set, two credential kinds are accepted:
 
 - **Master key** — the exact `-api-key` value. Full access, including operator
   routes (`/v1/usage`, `/v1/logging*`, `/v1/quota`, `/v1/compression`) and key
-  management (`/v1/keys*`). The TUI and dashboard use it.
-- **Tenant key** — a `sk-svr-...` key minted through `/v1/keys` or
-  `seavxrouter key create`. Allowed on `/v1/models*` and the three inference
+  management (`/v1/keys*`). It is the API credential; the admin panel at
+  `/admin/` logs in with its own admin password instead.
+- **Tenant key** — a `sk-svr-...` key minted through `/v1/keys` or the
+  panel's API Keys page. Allowed on `/v1/models*` and the three inference
   endpoints only; operator routes return `403 admin_key_required`.
 
 Tenant keys carry an optional monthly USD budget and an optional monthly total
@@ -109,8 +110,8 @@ curl -s -X POST http://127.0.0.1:20128/v1/keys \
 # {"id":1,"name":"acme","prefix":"sk-svr-1a2b3c4d","budget_usd":50,"limit_token":2000000,"key":"sk-svr-..."}
 ```
 
-The plaintext `key` is returned once; only its SHA-256 hash is stored. Manage
-keys without curl through `seavxrouter key create|list|revoke`.
+The plaintext `key` is returned once; only its SHA-256 hash is stored. Keys
+can also be managed without curl in the admin panel's API Keys page.
 
 - `budget_usd` is a monthly USD cap reset on the 1st at 00:00 UTC; `0` means
   unlimited. Spend is summed from the usage ledger for user `key:<name>`, so

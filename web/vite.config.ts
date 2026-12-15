@@ -24,7 +24,7 @@ export default defineConfig({
   build: {
     // Output keluar dari paket Go. Copy/symlink hasilnya ke ~/.seavx/webui
     // (atau mana saja), lalu jalankan server dengan -webui-dir <dir>.
-    outDir: fileURLToPath(new URL('../dist', import.meta.url)),
+    outDir: fileURLToPath(new URL('../internal/webui/web/dist', import.meta.url)),
     emptyOutDir: true,
     rollupOptions: {
       output: {

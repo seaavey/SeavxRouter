@@ -216,5 +216,7 @@ if (-not $NoPath) {
 
 Write-Host ''
 Write-Host 'next (open a new terminal if seavxrouter is not found):'
-Write-Host "  $Bin login antigravity"
-Write-Host "  $Bin -listen 127.0.0.1:20128"
+Write-Host "  $Bin"
+Write-Host '  open http://127.0.0.1:20128/admin/ and create the admin password'
+Write-Host '  (first-run setup is loopback-only; the router starts even with'
+Write-Host '  no provider account configured yet)'

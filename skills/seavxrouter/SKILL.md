@@ -1,14 +1,16 @@
 ---
 name: seavxrouter
-description: Operate, debug, and extend SeavxRouter, a single-binary Go AI gateway exposing upstream providers behind OpenAI Chat Completions, Anthropic Messages, and OpenAI Responses APIs. Use when logging in providers, running or checking the server, changing routing or retries, adding a provider adapter, or working with auth.jsonc, hidden-models.txt, usage.db, pricing, compression, and the /v1 HTTP endpoints.
+description: Operate, debug, and extend SeavxRouter, a single-binary Go AI gateway exposing upstream providers behind OpenAI Chat Completions, Anthropic Messages, and OpenAI Responses APIs. Use when running the server, using the embedded admin panel, adding provider accounts, changing routing or retries, adding a provider adapter, or working with seavx.db, auth.jsonc, hidden-models.txt, pricing, compression, and the /v1 HTTP endpoints.
 ---
 
 # SeavxRouter
 
 ## Overview
 
-SeavxRouter is a Go 1.27 module (`seavxrouter`). `main.go` holds the CLI and
-provider wiring; everything else is under `internal/`:
+SeavxRouter is a Go 1.27 module (`seavxrouter`). There are no CLI
+subcommands: `main.go` parses flags, wires providers, and runs the router;
+the admin panel is embedded in the binary and served at `/admin/`. Everything
+else is under `internal/`:
 
 - `backend/` — shared chat types (`BackendAPI`, `ChatRequest`, `ChatDelta`,
   `Usage`), error classification, prompts.
@@ -21,7 +23,7 @@ provider wiring; everything else is under `internal/`:
 - `httpapi/` — handlers, usage SQLite ledger, request logs, pricing,
   hidden-model wrapper.
 - `providers/<name>/` — one adapter per upstream.
-- `dashboard/` — TUI; `compress/` — tool-output compression.
+- `webui/` — embedded admin panel; `compress/` — tool-output compression.
 
 Single upstream request path: HTTP handler → `completions` translation →
 `multi.Chat` → provider engine → upstream; streaming deltas travel back through
@@ -43,8 +45,8 @@ the same chain.
   `multi` skips the 300ms same-provider retry and rotates or falls back at once.
 - `hiddenBackend` (httpapi) wraps `BackendAPI`. Optional interfaces it must keep
   working (`Provider`, `Quota()`) need explicit forwarding methods.
-- Provider engines implement `backend.BackendAPI`; `seavxrouter check` also
-  needs `Check(ctx) []backend.AccountCheck`. Every engine's successful `Chat`
+- Provider engines implement `backend.BackendAPI`, including
+  `Check(ctx) []backend.AccountCheck` for account health. Every engine's successful `Chat`
   must set `ChatResult.Account = a.Label()` (`auth.Auth.Label()` returns the
   email, else account ID, else `key:<hash>`), or request logs lose account
   attribution for that provider.
@@ -77,29 +79,33 @@ systemctl --user restart seavxrouter   # or your own supervisor
 curl -s http://127.0.0.1:20128/healthz
 ```
 
-`./seavxrouter check [provider...]` validates credentials and lists per-account
-models; `./seavxrouter tui -once` prints one usage snapshot.
+`./seavxrouter` runs the router (default `127.0.0.1:20128`) and starts even
+with no provider account configured. Open `http://127.0.0.1:20128/admin/`:
+on first run the panel asks you to create the admin password (setup is
+loopback-only), after that you log in with that password and manage
+providers, combos, and tenant keys there. The master key (`-api-key` /
+`-api-key-file`) remains the API credential, separate from the panel
+password. Forgot the password: create an empty `reset-admin-password` file
+next to `seavx.db` (default `~/.seavx/`) and restart; the panel returns to
+first-run setup.
 
 ### Run as a background service
 
-`seavxrouter service install [server flags...]` writes
-`~/.config/systemd/user/seavxrouter.service` for the current binary, embeds the
-flags after `install` (with systemd-safe quoting) plus `WorkingDirectory`, then
-runs `systemctl --user daemon-reload`, `enable`, and `restart` (so reinstalling
-applies a new binary or flags to an already-active unit). The unit uses
-`Restart=on-failure`, `RestartSec=2`, and `WantedBy=default.target`. Manage it
-with `service start|stop|restart|status`, follow logs with `service logs`, and
-remove it with `service uninstall`; all of it is Linux/systemd-only. The unit is
-mode `0600` because it may contain `-api-key`. `loginctl enable-linger $USER`
-keeps a user service alive after logout. Installing starts the unit immediately,
-so stop a manually started server on the same port first.
+There is no service subcommand; use your own supervisor. On Linux, write a
+systemd user unit at `~/.config/systemd/user/seavxrouter.service` whose
+`ExecStart` runs the binary with its flags (prefer `-api-key-file` so the
+master key stays out of argv and the unit; mode `0600` if the unit holds a
+secret), with `Restart=on-failure`, `RestartSec=2`, and
+`WantedBy=default.target`, then `systemctl --user daemon-reload` and
+`enable --now`. `loginctl enable-linger $USER` keeps a user service alive
+after logout. Stop a manually started server on the same port first. See
+`references/cli.md` for a unit template.
 
 ### Add or change a provider adapter
 
 1. Implement `NewXEngine(store, auths)` with `Default`, `Models`, `HasModel`,
-   `Chat`, `Complete`, `Stream`, `Check`, and `Login`.
-2. Wire the provider in `main.go`: `providerNames`, `providerAccounts.list` and
-   `count`, `groupAuths`, `newChecker`, and the server startup block.
+   `Chat`, `Complete`, `Stream`, and `Check`.
+2. Wire the provider in `main.go` and the server startup block.
 3. Use `auth.NewAccountCache(store, "<provider>")` so accounts added while the
    server runs are picked up without a restart.
 4. Map upstream statuses to `quota:` / `unauthorized:` wrapped errors so account
@@ -109,16 +115,16 @@ so stop a manually started server on the same port first.
 
 ### Add a custom OpenAI-compatible provider
 
-`seavxrouter provider add <name> -base-url URL -api-key KEY` registers any
-OpenAI-compatible `/v1` endpoint without code changes. Validation is mandatory:
-the name must be lowercase `a-z0-9_-`, the base URL must be `http(s)`, and the
-key must pass both a non-empty `/models` catalog and a tiny `chat/completions`
-smoke test before anything is stored — a public catalog alone proves nothing.
-A 401/403 aborts; a quota rejection (402/429) still stores the key with a
-`warning:` line. `-model ID` pins the smoke test to one model when the catalog's
-first chat models are outside a free plan. Entries land in `auth.jsonc` with
-`base_url`; models are exposed as `<name>/<model>`. Manage them with
-`provider list` and `provider remove <name>`.
+The admin panel's Providers page (Add Custom Provider), or
+`POST /v1/admin/providers`, registers any OpenAI-compatible `/v1` endpoint
+without code changes. Validation is mandatory: the name must be lowercase
+`a-z0-9_-`, the base URL must be `http(s)`, and the key must pass both a
+non-empty `/models` catalog and a tiny `chat/completions` smoke test before
+anything is stored — a public catalog alone proves nothing. A 401/403 aborts;
+a quota rejection (402/429) still stores the key with a warning. Entries are
+stored with `base_url` (in `seavx.db`, or `auth.jsonc` in legacy mode);
+models are exposed as `<name>/<model>`. Remove them from the same panel
+page.
 
 A running server reconciles custom providers with the account store, so adding
 or removing one applies without a restart (unified `seavx.db` mode and legacy
@@ -127,20 +133,16 @@ the same base URL and is picked up live by `AccountCache`.
 
 ### Add a model combo
 
-A combo is an ordered cross-provider fallback list exposed as `combo/<name>`.
-The file lives next to `auth.jsonc` and is re-read on change:
-
-```bash
-./seavxrouter combo add fast -models groq/openai/gpt-oss-120b,antigravity/gemini-3.8-flash
-./seavxrouter combo list
-```
+A combo is an ordered cross-provider fallback list exposed as `combo/<name>`,
+managed on the admin panel's Combo page. The underlying file lives next to
+`auth.jsonc` and is re-read on change; for example `fast` over
+`groq/openai/gpt-oss-120b,antigravity/gemini-3.8-flash`.
 
 Request `"model": "combo/fast"`. Members are full IDs (bare IDs also resolve);
 nested `combo/` members are rejected. Quota, auth, and transient failures before
 the first delta move to the next member; a non-retryable error or a partially
 streamed answer ends the request. Usage and request logs attribute the member
-and provider account that answered. `-combos path` relocates the file for the
-server and the CLI.
+and provider account that answered. `-combos path` relocates the file.
 
 ### Debug a failing or slow request
 
@@ -158,9 +160,10 @@ server and the CLI.
 
 ## Resources
 
-- `references/providers.md` — provider table, login flows, credential types,
+- `references/providers.md` — provider table, credential types,
   adapter-specific behavior.
-- `references/cli.md` — commands, server and TUI flags, TUI keys, install.
+- `references/cli.md` — running the router, admin panel setup/reset, server
+  flags, background service, install. (Filename kept from the removed CLI.)
 - `references/http-api.md` — endpoints, request examples, routing, attribution.
 - `references/configuration.md` — `auth.jsonc`, environment variables, local
   state files, hidden models, usage, pricing, compression, security.

@@ -126,7 +126,7 @@ export default function LockScreen({
               {needsSetup
                 ? setupAllowed
                   ? "Belum ada admin password. Buat sekarang — hanya hash argon2id yang disimpan di server."
-                  : "Belum ada admin password. Setup dari browser hanya bisa lewat listener loopback; jalankan `seavxrouter admin set-password` di mesin server."
+                  : "Belum ada admin password. Setup hanya bisa dari listener loopback; buka panel ini dari mesin server (127.0.0.1) untuk membuat password."
                 : "Masukkan admin password untuk membuka panel."}
             </p>
             {(needsSetup ? setupAllowed : info.data?.password_supported) && (
@@ -163,11 +163,6 @@ export default function LockScreen({
             )}
             {mismatch && (
               <p className="mt-1 text-[12px] text-danger">Konfirmasi belum sama.</p>
-            )}
-            {needsSetup && !setupAllowed && (
-              <p className="mt-3 rounded-lg bg-surface-2 px-3 py-2 font-mono text-[12px] text-muted">
-                seavxrouter admin set-password
-              </p>
             )}
             {errorText && <ErrorNote text={errorText} />}
             <SubmitButton

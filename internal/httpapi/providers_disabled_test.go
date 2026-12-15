@@ -66,10 +66,23 @@ func TestAdminSetProviderDisabled(t *testing.T) {
 		} `json:"data"`
 	}
 	decodeBody(t, rec, &providersResp)
-	if len(providersResp.Data) != 1 {
+	// Built-in providers are always listed too; find the custom one.
+	var p struct {
+		Name         string `json:"name"`
+		Models       int    `json:"models"`
+		ModelsError  string `json:"models_error"`
+		DefaultModel string `json:"default_model"`
+		Accounts     []any  `json:"accounts"`
+		Disabled     bool   `json:"disabled"`
+	}
+	for _, entry := range providersResp.Data {
+		if entry.Name == "runcrate" {
+			p = entry
+		}
+	}
+	if p.Name == "" {
 		t.Fatalf("providers = %+v", providersResp.Data)
 	}
-	p := providersResp.Data[0]
 	if !p.Disabled || p.Models != 0 || p.ModelsError != "" || p.DefaultModel != "m" || p.Accounts == nil {
 		t.Fatalf("disabled provider entry = %+v", p)
 	}
@@ -147,8 +160,10 @@ func TestAdminDeleteProviderForgetsDisabledState(t *testing.T) {
 		} `json:"data"`
 	}
 	decodeBody(t, rec, &resp)
-	if len(resp.Data) != 1 || resp.Data[0].Disabled {
-		t.Fatalf("providers after delete = %+v, want runcrate enabled again", resp.Data)
+	for _, entry := range resp.Data {
+		if entry.Name == "runcrate" && entry.Disabled {
+			t.Fatalf("providers after delete = %+v, want runcrate enabled again", resp.Data)
+		}
 	}
 }
 

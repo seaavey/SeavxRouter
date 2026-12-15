@@ -455,7 +455,7 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 		switch name {
 		case "codex":
 			if m.Codex == nil {
-				return nil, "", "", fmt.Errorf("codex provider not configured; run: seavxrouter login codex")
+				return nil, "", "", fmt.Errorf("codex provider not configured; add an account in the admin panel")
 			}
 			if !m.Codex.HasModel(ctx, normalizeModel(id)) {
 				return nil, "", "", fmt.Errorf("codex provider cannot resolve model %q", id)
@@ -463,7 +463,7 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			return m.Codex, normalizeModel(id), name, nil
 		case "antigravity":
 			if m.Antigravity == nil {
-				return nil, "", "", fmt.Errorf("antigravity provider not configured; run: seavxrouter login")
+				return nil, "", "", fmt.Errorf("antigravity provider not configured; add an account in the admin panel")
 			}
 			if !m.Antigravity.HasModel(ctx, normalizeModel(id)) {
 				return nil, "", "", fmt.Errorf("antigravity provider cannot resolve model %q", id)
@@ -471,7 +471,7 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			return m.Antigravity, normalizeModel(id), name, nil
 		case "codebuddy":
 			if m.CodeBuddy == nil {
-				return nil, "", "", fmt.Errorf("codebuddy provider not configured; run: seavxrouter login codebuddy")
+				return nil, "", "", fmt.Errorf("codebuddy provider not configured; add an account in the admin panel")
 			}
 			if !m.CodeBuddy.HasModel(ctx, codebuddy.ModelID(id)) {
 				return nil, "", "", fmt.Errorf("codebuddy provider cannot resolve model %q", id)
@@ -479,7 +479,7 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			return m.CodeBuddy, codebuddy.ModelID(id), name, nil
 		case "qoder":
 			if m.Qoder == nil {
-				return nil, "", "", fmt.Errorf("qoder provider not configured; run: seavxrouter login qoder")
+				return nil, "", "", fmt.Errorf("qoder provider not configured; add an account in the admin panel")
 			}
 			if !m.Qoder.HasModel(ctx, id) {
 				return nil, "", "", fmt.Errorf("qoder provider cannot resolve model %q", id)
@@ -487,7 +487,7 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			return m.Qoder, id, name, nil
 		case "kiro":
 			if m.Kiro == nil {
-				return nil, "", "", fmt.Errorf("kiro provider not configured; run: seavxrouter login kiro")
+				return nil, "", "", fmt.Errorf("kiro provider not configured; add an account in the admin panel")
 			}
 			if !m.Kiro.HasModel(ctx, kiro.ModelID(id)) {
 				return nil, "", "", fmt.Errorf("kiro provider cannot resolve model %q", id)
@@ -495,7 +495,7 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			return m.Kiro, kiro.ModelID(id), name, nil
 		case "verboo":
 			if m.Verboo == nil {
-				return nil, "", "", fmt.Errorf("verboo provider not configured; run: seavxrouter login verboo")
+				return nil, "", "", fmt.Errorf("verboo provider not configured; add an account in the admin panel")
 			}
 			if !m.Verboo.HasModel(ctx, id) {
 				return nil, "", "", fmt.Errorf("verboo provider cannot resolve model %q", id)
@@ -503,12 +503,12 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			return m.Verboo, id, name, nil
 		case "nvidia":
 			if m.NVIDIA == nil {
-				return nil, "", "", fmt.Errorf("nvidia provider not configured; run: seavxrouter login nvidia")
+				return nil, "", "", fmt.Errorf("nvidia provider not configured; add an account in the admin panel")
 			}
 			return m.NVIDIA, id, name, nil
 		case "groq":
 			if m.Groq == nil {
-				return nil, "", "", fmt.Errorf("groq provider not configured; run: seavxrouter login groq")
+				return nil, "", "", fmt.Errorf("groq provider not configured; add an account in the admin panel")
 			}
 			if !m.Groq.HasModel(ctx, id) {
 				return nil, "", "", fmt.Errorf("groq provider cannot resolve model %q", id)
@@ -516,7 +516,7 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			return m.Groq, id, name, nil
 		case "cloudflare", "cf":
 			if m.Cloudflare == nil {
-				return nil, "", "", fmt.Errorf("cloudflare provider not configured; run: seavxrouter login cloudflare")
+				return nil, "", "", fmt.Errorf("cloudflare provider not configured; add an account in the admin panel")
 			}
 			if !m.Cloudflare.HasModel(ctx, id) {
 				return nil, "", "", fmt.Errorf("cloudflare provider cannot resolve model %q", id)
@@ -524,7 +524,7 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			return m.Cloudflare, id, "cloudflare", nil
 		case "ccode":
 			if m.CCode == nil {
-				return nil, "", "", fmt.Errorf("ccode provider not configured; run: seavxrouter login ccode")
+				return nil, "", "", fmt.Errorf("ccode provider not configured; add an account in the admin panel")
 			}
 			if !m.CCode.HasModel(ctx, id) {
 				return nil, "", "", fmt.Errorf("ccode provider cannot resolve model %q", id)
@@ -532,7 +532,7 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			return m.CCode, id, name, nil
 		case "opencode":
 			if m.OpenCode == nil {
-				return nil, "", "", fmt.Errorf("opencode provider not configured; run: seavxrouter login opencode")
+				return nil, "", "", fmt.Errorf("opencode provider not configured; add an account in the admin panel")
 			}
 			if !m.OpenCode.HasModel(ctx, id) {
 				return nil, "", "", fmt.Errorf("opencode provider cannot resolve model %q", id)

@@ -1,11 +1,12 @@
-// Package webui serves the SeavxRouter admin SPA from an on-disk directory.
-// Build the frontend with Vite (web/vite.config.ts) and point the server at
-// the output directory, e.g. -webui-dir ~/.seavx/webui. The SPA is NOT
-// embedded in the Go binary.
+// Package webui serves the SeavxRouter admin SPA. The built panel is
+// embedded in the binary (web/dist, rebuilt by `make web`), so a fresh
+// install serves /admin/ with no extra files. Passing -webui-dir overrides
+// the embedded copy with an on-disk build.
 package webui
 
 import (
 	"bytes"
+	"embed"
 	"hash/fnv"
 	"io/fs"
 	"net/http"
@@ -15,6 +16,22 @@ import (
 	"strings"
 	"time"
 )
+
+//go:embed all:web/dist
+var embeddedDist embed.FS
+
+// panelFS returns the filesystem the panel is served from: the override
+// directory when set, otherwise the embedded build.
+func panelFS(dir string) fs.FS {
+	if dir != "" {
+		return os.DirFS(dir)
+	}
+	fsys, err := fs.Sub(embeddedDist, "web/dist")
+	if err != nil {
+		return embeddedDist
+	}
+	return fsys
+}
 
 const (
 	// assetsPrefix holds Vite's content-hashed output (index-<hash>.js/.css).
@@ -45,15 +62,10 @@ var rootIcons = map[string]bool{
 	"site.webmanifest": true,
 }
 
-// Handler serves the admin panel under /admin/ from dir.
-// When dir is empty every request under /admin/ answers 404.
+// Handler serves the admin panel under /admin/. An empty dir serves the
+// embedded build; a non-empty dir overrides it with an on-disk build.
 func Handler(dir string) http.Handler {
-	if dir == "" {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "admin panel not configured", http.StatusNotFound)
-		})
-	}
-	fsys := os.DirFS(dir)
+	fsys := panelFS(dir)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.TrimPrefix(r.URL.Path, "/admin")
 		rel = strings.TrimPrefix(rel, "/")
@@ -77,12 +89,7 @@ func Handler(dir string) http.Handler {
 // are exposed; anything else is a 404 (never the SPA HTML), and a missing
 // file is a 404 too, so a broken icon stays visible.
 func IconHandler(dir string) http.Handler {
-	if dir == "" {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.NotFound(w, r)
-		})
-	}
-	fsys := os.DirFS(dir)
+	fsys := panelFS(dir)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/")
 		if !rootIcons[name] {

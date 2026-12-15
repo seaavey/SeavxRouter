@@ -216,7 +216,7 @@ func (e *Engine) tokenLocked(ctx context.Context, a *auth.Auth) (string, error) 
 		return a.AccessToken, nil
 	}
 	if a.RefreshToken == "" {
-		return "", fmt.Errorf("kiro account has no refresh_token; run: seavxrouter login kiro")
+		return "", fmt.Errorf("kiro account has no refresh_token; add an account in the admin panel")
 	}
 	if err := e.refreshAccount(ctx, a); err != nil {
 		return "", err

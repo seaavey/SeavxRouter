@@ -13,18 +13,18 @@
 - **When picking this up:**
   1. Generate a master key and store it at `~/.seavx/master-key` (mode
      `0600`, never commit it).
-  2. Add `-api-key <key>` to the systemd user unit `ExecStart` (or reinstall
-     the service with `seavxrouter service install` using the flag).
-  3. `systemctl --user restart seavxrouter`, then enter the same key on the
-     panel lock screen.
+  2. Add `-api-key <key>` (or `-api-key-file <path>`) to the systemd user
+     unit `ExecStart`.
+  3. `systemctl --user restart seavxrouter`, then log in to the panel with
+     the admin password (the master key stays an API credential).
   4. Verify `GET /v1/keys` with the master key returns 200 and creating a
      tenant key works end to end.
 - **Do not** relax `requireKeysAdmin` to allow key management without a
   master key — except through the explicit opt-in below.
 - **`require_keys` setting (implemented).** `app_secrets.require_keys` in
   `seavx.db` holds the opt-out, default `true`:
-  - `seavxrouter key require-keys off` then restart → `/v1/keys` works
-    without `-api-key`.
+  - Turning `require_keys` off in the panel's Settings (or
+    `POST /v1/admin/settings`) → `/v1/keys` works without `-api-key`.
   - Guardrail: the opt-out is honored only when `-listen` is loopback
     (`IsLoopbackAddr`). A public listener logs an error and stays locked,
     and the request gate re-checks, so a stale setting cannot open the
@@ -58,15 +58,16 @@
     here via `persistPricingOverride`.
   - models.dev cache (`~/.seavx/cache/models.json`) — a cache, could stay
     a file or move with the rest.
-  - `server.url` — ephemeral runtime discovery file for the TUI; probably
-    stays a file (it is not durable state).
+  - `server.url` — ephemeral runtime discovery file left over from the
+    removed TUI; probably stays a file (it is not durable state).
 - **Decisions to make before implementing:**
   - One shared state DB vs one DB per domain (credentials, config,
     pricing), and where it lives relative to `~/.seavx/`.
   - Startup migration from existing files: idempotent, backs up (or keeps)
     the originals, and never loses credentials on failure.
-  - CLI parity: `login`, `provider add/remove`, `combo add`, and `check`
-    must read/write the same store as the running server.
+  - Panel/API parity: provider, combo, and key management in the admin
+    panel and the `/v1/admin/*` + `/v1/keys` endpoints must read/write the
+    same store as the running server (there is no CLI anymore).
   - Rollback story for users downgrading to a file-based build.
   - Suggested order: combos + hidden models + custom models first (no
     secrets), then pricing overrides, then credentials last.
