@@ -112,7 +112,9 @@ describe("Provider detail delete", () => {
       );
       const dialog = await screen.findByRole("dialog");
       expect(dialog.textContent).toContain('Delete provider "Codex"?');
-      expect(dialog.textContent).toContain("not available in the panel yet");
+      expect(dialog.textContent).toContain(
+        "Accounts can be added again from this page where sign-in is supported",
+      );
       // Deleting applies immediately, so the dialog must not ask for a
       // restart.
       expect(dialog.textContent).not.toContain("restart");

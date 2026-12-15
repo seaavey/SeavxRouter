@@ -1,4 +1,5 @@
-import { Link } from "@tanstack/react-router";
+import type { KeyboardEvent, MouseEvent } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { Row, Table } from "@tanstack/react-table";
 import { ChevronRight } from "lucide-react";
 import AccountList from "@/components/AccountList";
@@ -63,10 +64,35 @@ function ProviderRows({ row, isOpen }: { row: Row<ProviderRow>; isOpen: boolean 
   const provider = row.original;
   const accounts = accountsForRow(provider);
   const region = useCollapsible(isOpen);
+  const navigate = useNavigate();
+  const openDetail = () =>
+    void navigate({ to: "/providers/$name", params: { name: provider.name } });
+  // The whole row opens the detail page (where accounts are added); the
+  // expand chevron and Details link keep their own behavior.
+  const onRowClick = (event: MouseEvent<HTMLTableRowElement>) => {
+    if (
+      (event.target as HTMLElement).closest(
+        "a, button, input, select, textarea, [role='checkbox'], [role='switch']",
+      )
+    ) {
+      return;
+    }
+    openDetail();
+  };
+  const onRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>) => {
+    if (event.key !== "Enter" || event.target !== event.currentTarget) return;
+    event.preventDefault();
+    openDetail();
+  };
   return (
     <>
       <DataTableRow
         row={row}
+        tabIndex={0}
+        aria-label={`Open ${provider.name} details`}
+        onClick={onRowClick}
+        onKeyDown={onRowKeyDown}
+        className="cursor-pointer border-b border-border last:border-0 hover:bg-surface-2/40 focus-visible:bg-surface-2/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         cellClassName={(id) =>
           `px-2.5 py-2 align-middle sm:px-3 ${CELL_HIDDEN[id] ?? ""}`
         }
