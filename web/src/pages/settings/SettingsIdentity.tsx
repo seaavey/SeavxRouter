@@ -75,7 +75,7 @@ export function readinessItems(
         ? "Ada token akun kedaluwarsa"
         : "Ada akun yang tidak bisa dipakai",
       detail: expired
-        ? "Login ulang provider terkait dari terminal: seavxrouter login <provider>."
+        ? "Login ulang provider terkait belum tersedia di panel; akun itu perlu diperbarui di luar panel."
         : "Periksa status akun di halaman provider terkait.",
       to: "/providers",
     });

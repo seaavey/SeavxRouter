@@ -138,6 +138,19 @@ func TestAdminSetupAndLogin(t *testing.T) {
 		t.Fatalf("remote setup = %d %s", rec.Code, rec.Body.String())
 	}
 
+	// A tunnel/proxy also arrives from loopback; forwarding headers must
+	// disqualify the claim, or anyone opening the public panel could take it.
+	for _, header := range []string{"Cf-Connecting-Ip", "X-Forwarded-For", "Forwarded", "X-Real-Ip"} {
+		req := httptest.NewRequest("POST", "/v1/admin/setup", strings.NewReader(`{"password":"admin-password-1"}`))
+		req.RemoteAddr = loopbackRemote
+		req.Header.Set(header, "203.0.113.9")
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !containsCode(rec.Body.String(), "admin_setup_not_allowed") {
+			t.Fatalf("proxied setup via %s = %d %s", header, rec.Code, rec.Body.String())
+		}
+	}
+
 	rec = doRequestFrom(h, "POST", "/v1/admin/setup", "", `{"password":"admin-password-1"}`, loopbackRemote)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("setup = %d %s", rec.Code, rec.Body.String())

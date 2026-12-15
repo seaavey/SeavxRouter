@@ -324,9 +324,22 @@ func (s *Server) adminLoginRequired() bool {
 }
 
 // setupAllowed guards the first-run password setup: only an operator who is
-// already on the same machine may claim the admin account.
+// already on the same machine may claim the admin account. A reverse proxy
+// or tunnel (cloudflared included) also arrives from loopback, so any
+// forwarding header disqualifies the request: the public panel behind a
+// tunnel must never be claimable before the operator sets a password.
+// Operators in that position log in with the master key and set the
+// password from Settings instead.
 func (s *Server) setupAllowed(r *http.Request) bool {
-	return IsLoopbackAddr(s.listenAddr) && remoteIsLoopback(r)
+	if !IsLoopbackAddr(s.listenAddr) || !remoteIsLoopback(r) {
+		return false
+	}
+	for _, header := range []string{"Cf-Connecting-Ip", "X-Forwarded-For", "Forwarded", "X-Real-Ip"} {
+		if r.Header.Get(header) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 type adminSessionCtxKey struct{}

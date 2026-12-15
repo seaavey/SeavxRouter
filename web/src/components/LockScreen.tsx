@@ -13,7 +13,8 @@ import { Input, Label } from "@/components/ui";
  *
  * It asks the server (GET /v1/admin/auth, unauthenticated) what state we are
  * in: no password yet -> first-run setup form (only when the request comes
- * from the loopback listener, otherwise it explains the CLI path); password
+ * directly from the loopback listener, otherwise it explains the
+ * master-key path); password
  * set -> login form. The legacy master API key stays available behind a
  * toggle so existing deployments can still get in.
  */
@@ -126,7 +127,7 @@ export default function LockScreen({
               {needsSetup
                 ? setupAllowed
                   ? "Belum ada admin password. Buat sekarang — hanya hash argon2id yang disimpan di server."
-                  : "Belum ada admin password. Setup hanya bisa dari listener loopback; buka panel ini dari mesin server (127.0.0.1) untuk membuat password."
+                  : "Belum ada admin password. Setup langsung hanya bisa dari mesin server (127.0.0.1) tanpa proxy/tunnel. Dari sini, masuk pakai master API key lalu buat password di halaman Settings."
                 : "Masukkan admin password untuk membuka panel."}
             </p>
             {(needsSetup ? setupAllowed : info.data?.password_supported) && (

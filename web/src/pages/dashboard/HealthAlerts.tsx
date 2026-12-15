@@ -59,7 +59,7 @@ export function deriveHealthAlerts(input: {
             id: `expired-${provider.provider}-${label}`,
             tone: "danger",
             title: `Token ${label} (${provider.provider}) sudah kedaluwarsa`,
-            detail: `Login ulang dari terminal: seavxrouter login ${provider.provider}`,
+            detail: "Login ulang provider ini belum tersedia di panel; akun perlu diperbarui di luar panel.",
             to: "/providers",
           });
         } else if (!Number.isNaN(ms) && ms <= 7 * DAY_MS) {

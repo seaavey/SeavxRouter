@@ -97,8 +97,8 @@ function MenuItem({
  * away); enabling applies immediately.
  *
  * Deleting drops every stored account for the provider, built-in or custom;
- * a built-in provider comes back with `seavxrouter login`, a custom one must
- * be added again. The server reads stored accounts per request, so the
+ * a built-in provider cannot be logged in again from the panel yet, a
+ * custom one must be added again. The server reads stored accounts per request, so the
  * provider leaves routing and the model catalog immediately — no restart.
  */
 export function ProviderToolbar({
@@ -333,7 +333,7 @@ export function ProviderToolbar({
         description={
           isCustom
             ? "Semua API key dan base URL provider custom ini dihapus. Provider langsung keluar dari routing dan katalog model, dan bisa ditambahkan lagi kapan saja."
-            : "Semua akun login provider bawaan ini dihapus. Provider langsung keluar dari routing dan katalog model, dan bisa dipulihkan dengan `seavxrouter login`."
+            : "Semua akun login provider bawaan ini dihapus. Provider langsung keluar dari routing dan katalog model. Login ulang provider bawaan belum tersedia di panel, jadi pemulihannya belum bisa dari sini."
         }
         onClose={() => setConfirmDelete(false)}
         size="sm"

@@ -112,7 +112,7 @@ describe("Provider detail delete", () => {
       );
       const dialog = await screen.findByRole("dialog");
       expect(dialog.textContent).toContain('Hapus provider "Codex"?');
-      expect(dialog.textContent).toContain("seavxrouter login");
+      expect(dialog.textContent).toContain("belum tersedia di panel");
       // Deleting applies immediately, so the dialog must not ask for a
       // restart.
       expect(dialog.textContent).not.toContain("restart");

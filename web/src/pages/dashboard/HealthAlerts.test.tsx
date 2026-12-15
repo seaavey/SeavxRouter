@@ -41,7 +41,7 @@ describe("deriveHealthAlerts", () => {
       "expiring-codex-b@example.com",
     ]);
     expect(alerts[0].tone).toBe("danger");
-    expect(alerts[0].detail).toContain("seavxrouter login codex");
+    expect(alerts[0].detail).toContain("belum tersedia di panel");
   });
 
   it("memperingatkan akun limited dan kuota window yang hampir habis", () => {

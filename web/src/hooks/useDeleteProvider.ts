@@ -7,8 +7,8 @@ import useSonner from "@/hooks/useSonner";
 /**
  * Hapus seluruh kredensial satu provider via
  * DELETE /v1/admin/providers/{name}. Berlaku untuk provider bawaan maupun
- * custom: akun tersimpan dibuang, sedangkan provider bawaan bisa dipulihkan
- * lewat `seavxrouter login`.
+ * custom: akun tersimpan dibuang; login ulang provider bawaan belum
+ * tersedia di panel.
  *
  * Berlaku seketika: server membaca akun tersimpan per request, jadi provider
  * langsung keluar dari routing dan katalog model tanpa restart.

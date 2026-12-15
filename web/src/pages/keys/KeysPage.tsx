@@ -179,9 +179,8 @@ export default function KeysPage() {
         <div className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[12.5px] text-danger">
           Key management terbuka tanpa master key (<span className="font-mono">require_keys = false</span>).
           Siapa pun yang bisa menjangkau alamat loopback server ini dapat
-          membuat dan me-revoke tenant key. Aktifkan lagi dengan{" "}
-          <span className="font-mono">seavxrouter key require-keys on</span>{" "}
-          lalu restart server.
+          membuat dan me-revoke tenant key. Aktifkan lagi dari halaman
+          Settings panel ini, tanpa restart.
         </div>
       )}
 
@@ -222,9 +221,8 @@ export default function KeysPage() {
                 bisa dibuat atau direvoke dengan aman. Jalankan ulang server
                 dengan <span className="font-mono">-api-key &lt;kunci&gt;</span>{" "}
                 lalu masukkan kunci yang sama di layar kunci panel. Untuk
-                deployment lokal, matikan pengamannya dengan{" "}
-                <span className="font-mono">seavxrouter key require-keys off</span>{" "}
-                lalu restart server.
+                deployment lokal, matikan pengamannya dari halaman Settings
+                panel ini, tanpa restart.
               </>
             ) : (
               <>
