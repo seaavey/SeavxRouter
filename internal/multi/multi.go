@@ -13,6 +13,7 @@ import (
 	"seavxrouter/internal/backend"
 	"seavxrouter/internal/providers/codebuddy"
 	"seavxrouter/internal/providers/kiro"
+	"seavxrouter/internal/providers/workbuddy"
 )
 
 // MultiBackend routes requests across providers. backend.Model IDs may carry an
@@ -23,14 +24,19 @@ type MultiBackend struct {
 	Antigravity backend.BackendAPI
 	Codex       backend.BackendAPI
 	CodeBuddy   backend.BackendAPI
-	Qoder       backend.BackendAPI
-	Kiro        backend.BackendAPI
-	Verboo      backend.BackendAPI
-	NVIDIA      backend.BackendAPI
-	Groq        backend.BackendAPI
-	Cloudflare  backend.BackendAPI
-	CCode       backend.BackendAPI
-	OpenCode    backend.BackendAPI
+	// WorkBuddy may be registered live after panel sign-in (see
+	// SetWorkBuddy); all reads go through workBuddy() so activation
+	// never races routing. Boot wiring may also assign it directly
+	// before serving starts.
+	WorkBuddy  backend.BackendAPI
+	Qoder      backend.BackendAPI
+	Kiro       backend.BackendAPI
+	Verboo     backend.BackendAPI
+	NVIDIA     backend.BackendAPI
+	Groq       backend.BackendAPI
+	Cloudflare backend.BackendAPI
+	CCode      backend.BackendAPI
+	OpenCode   backend.BackendAPI
 	// Custom holds user-defined providers keyed by their model prefix.
 	// Boot wiring may fill it directly before serving starts; providers added
 	// later go through RegisterCustomProvider so routing can read it safely.
@@ -64,6 +70,27 @@ type MultiBackend struct {
 	// it. It is never held while calling CustomSync, which registers through
 	// RegisterCustomProvider and would otherwise deadlock.
 	customMu sync.RWMutex
+	// builtinMu guards WorkBuddy, the one built-in engine that can be
+	// registered or replaced while requests are routing (panel login
+	// activation). Other built-ins are boot-only and stay unsynchronized.
+	builtinMu sync.RWMutex
+}
+
+// SetWorkBuddy registers or replaces the WorkBuddy engine while the
+// router is serving, e.g. when panel sign-in stores the first account.
+// In-flight requests keep the engine they already resolved. A nil
+// backend unregisters the provider.
+func (m *MultiBackend) SetWorkBuddy(b backend.BackendAPI) {
+	m.builtinMu.Lock()
+	defer m.builtinMu.Unlock()
+	m.WorkBuddy = b
+}
+
+// workBuddy reads the current WorkBuddy engine under the builtin lock.
+func (m *MultiBackend) workBuddy() backend.BackendAPI {
+	m.builtinMu.RLock()
+	defer m.builtinMu.RUnlock()
+	return m.WorkBuddy
 }
 
 // comboMembers returns the ordered models of a combo/<name> ID.
@@ -233,6 +260,8 @@ func (m *MultiBackend) providerBackendFor(name string) (backend.BackendAPI, stri
 		return m.Codex, name
 	case "codebuddy":
 		return m.CodeBuddy, name
+	case "workbuddy":
+		return m.workBuddy(), name
 	case "qoder":
 		return m.Qoder, name
 	case "kiro":
@@ -262,6 +291,8 @@ func normalizeCustomBare(provider, bare string) string {
 	switch provider {
 	case "codebuddy":
 		return codebuddy.ModelID(bare)
+	case "workbuddy":
+		return workbuddy.ModelID(bare)
 	case "kiro":
 		return kiro.ModelID(bare)
 	case "codex", "antigravity":
@@ -312,6 +343,7 @@ func (m *MultiBackend) Providers() []ProviderEntry {
 	add("antigravity", m.Antigravity, false)
 	add("codex", m.Codex, false)
 	add("codebuddy", m.CodeBuddy, false)
+	add("workbuddy", m.workBuddy(), false)
 	add("qoder", m.Qoder, false)
 	add("kiro", m.Kiro, false)
 	add("verboo", m.Verboo, false)
@@ -367,6 +399,9 @@ func (m *MultiBackend) Default() string {
 	}
 	if m.CodeBuddy != nil && m.providerConfigured("codebuddy") {
 		return m.CodeBuddy.Default()
+	}
+	if wb := m.workBuddy(); wb != nil && m.providerConfigured("workbuddy") {
+		return wb.Default()
 	}
 	if m.Qoder != nil && m.providerConfigured("qoder") {
 		return m.Qoder.Default()
@@ -477,6 +512,15 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 				return nil, "", "", fmt.Errorf("codebuddy provider cannot resolve model %q", id)
 			}
 			return m.CodeBuddy, codebuddy.ModelID(id), name, nil
+		case "workbuddy":
+			wb := m.workBuddy()
+			if wb == nil {
+				return nil, "", "", fmt.Errorf("workbuddy provider not configured; add an account in the admin panel")
+			}
+			if !wb.HasModel(ctx, workbuddy.ModelID(id)) {
+				return nil, "", "", fmt.Errorf("workbuddy provider cannot resolve model %q", id)
+			}
+			return wb, workbuddy.ModelID(id), name, nil
 		case "qoder":
 			if m.Qoder == nil {
 				return nil, "", "", fmt.Errorf("qoder provider not configured; add an account in the admin panel")
@@ -574,6 +618,12 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 	}
 	if m.CodeBuddy != nil && m.providerConfigured("codebuddy") {
 		return m.CodeBuddy, model, "codebuddy", nil
+	}
+	// Bare IDs both buddy providers serve stay on CodeBuddy (existing
+	// behavior); WorkBuddy is next, and workbuddy/<model> is the
+	// unambiguous path.
+	if wb := m.workBuddy(); wb != nil && m.providerConfigured("workbuddy") {
+		return wb, model, "workbuddy", nil
 	}
 	if m.Qoder != nil && m.providerConfigured("qoder") {
 		return m.Qoder, model, "qoder", nil
@@ -722,6 +772,8 @@ func normalizeDefault(provider, model string) string {
 		return normalizeModel(model)
 	case "codebuddy":
 		return codebuddy.ModelID(model)
+	case "workbuddy":
+		return workbuddy.ModelID(model)
 	case "kiro":
 		return kiro.ModelID(model)
 	}
@@ -768,6 +820,7 @@ func (m *MultiBackend) providerLists() []providerList {
 	add("antigravity", m.Antigravity)
 	add("codex", m.Codex)
 	add("codebuddy", m.CodeBuddy)
+	add("workbuddy", m.workBuddy())
 	add("qoder", m.Qoder)
 	add("kiro", m.Kiro)
 	add("verboo", m.Verboo)
@@ -1131,7 +1184,7 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 		switch name {
 		case "cloudflare", "opencode":
 			return name
-		case "codex", "antigravity", "codebuddy", "qoder", "kiro", "verboo", "nvidia", "groq", "ccode":
+		case "codex", "antigravity", "codebuddy", "workbuddy", "qoder", "kiro", "verboo", "nvidia", "groq", "ccode":
 			return name
 		}
 		if _, ok := m.custom(name); ok {
@@ -1159,6 +1212,9 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 	}
 	if m.CodeBuddy != nil && m.providerConfigured("codebuddy") {
 		return "codebuddy"
+	}
+	if m.workBuddy() != nil && m.providerConfigured("workbuddy") {
+		return "workbuddy"
 	}
 	if m.Qoder != nil && m.providerConfigured("qoder") {
 		return "qoder"
@@ -1202,7 +1258,7 @@ type quotaReporter interface {
 // consumers (such as dashboard alerts) can go quiet about them.
 func (m *MultiBackend) Quota() []auth.ProviderQuota {
 	out := []auth.ProviderQuota{}
-	for _, b := range []backend.BackendAPI{m.Antigravity, m.Codex, m.CodeBuddy, m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.CCode, m.OpenCode} {
+	for _, b := range []backend.BackendAPI{m.Antigravity, m.Codex, m.CodeBuddy, m.workBuddy(), m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.CCode, m.OpenCode} {
 		if b == nil {
 			continue
 		}

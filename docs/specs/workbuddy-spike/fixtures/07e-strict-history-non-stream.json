@@ -1,0 +1,93 @@
+{
+  "fixture": "strict-history-e",
+  "capture_mode": "live",
+  "captured_at": "2026-12-15T14:07:26.416758+00:00",
+  "base_url": "https://www.workbuddy.ai",
+  "header_profile": "full",
+  "model": "deepseek-v4.1-flash",
+  "status": "captured",
+  "notes": [
+    "one variable changed vs the other strict-history variants; see README"
+  ],
+  "requests": [
+    {
+      "label": "strict-history-e",
+      "method": "POST",
+      "path": "/v2/chat/completions",
+      "request_headers": {
+        "Accept": "text/event-stream",
+        "User-Agent": "WorkBuddy/5.5.4 WorkBuddy AI/5.5.4 CLI/2.137.1",
+        "Authorization": "Bearer <redacted-token>",
+        "Content-Type": "application/json",
+        "X-Conversation-ID": "<redacted-conversation-id>",
+        "X-Conversation-Request-ID": "<redacted-request-id>",
+        "X-Conversation-Message-ID": "<redacted-message-id>",
+        "X-Request-ID": "<redacted-request-id>",
+        "X-Agent-Intent": "craft",
+        "X-IDE-Type": "CLI",
+        "X-IDE-Name": "CLI",
+        "X-IDE-Version": "spike",
+        "X-Domain": "www.workbuddy.ai",
+        "X-Product": "SaaS",
+        "X-User-Id": "<redacted-account-id>"
+      },
+      "request_body": {
+        "model": "deepseek-v4.1-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a helpful assistant."
+          },
+          {
+            "role": "user",
+            "content": "Reply with exactly: spike ok"
+          }
+        ],
+        "stream": false,
+        "temperature": 0,
+        "max_tokens": 512
+      },
+      "response": {
+        "status": 400,
+        "elapsed_ms": 893,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8",
+          "Set-Cookie": "<redacted-cookie>",
+          "Traceid": "<redacted-trace-id>",
+          "X-Request-Id": "<redacted-request-id>",
+          "X-User-Id": "<redacted-account-id>",
+          "Server": "APISIX/3.9.1",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Length": "684",
+          "Connection": "close",
+          "Date": "Tue, 15 Dec 2026 14:07:26 GMT",
+          "EO-LOG-UUID": "6625931467292100421",
+          "EO-Cache-Status": "MISS"
+        },
+        "body": {
+          "kind": "json",
+          "json": {
+            "code": 11101,
+            "msg": "Non-stream chat request is currently not supported",
+            "requestId": "<redacted-request-id>",
+            "displayMsg": {
+              "en": "Invalid request. Please retry",
+              "zh": "请求内容不合法，请重试",
+              "zh-hant": "請求內容不合法，請重試"
+            },
+            "displayTips": {
+              "en": "The server rejected the request, possibly because required information is missing. Please retry; if it keeps failing, submit feedback.",
+              "zh": "服务端检查请求没通过，可能缺少必要信息。请重试，一直失败请提交反馈。",
+              "zh-hant": "服務端檢查請求未通過，可能缺少必要資訊。請重試，持續失敗請提交回饋。"
+            },
+            "actions": [
+              "RETRY",
+              "SUBMIT_FEEDBACK"
+            ]
+          }
+        },
+        "business_code": 11101
+      }
+    }
+  ]
+}

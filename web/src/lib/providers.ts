@@ -32,6 +32,8 @@ export interface ProviderRow {
   /** Operator toggle, kept separate from health: a disabled provider can
    * still be operationally healthy, it is simply out of rotation. */
   disabled: boolean
+  /** Server menyatakan provider ini bisa login dari panel (Sign in). */
+  loginSupported: boolean
 }
 
 /**
@@ -52,7 +54,7 @@ export const AUTH_LABEL: Record<ProviderAuthType, string> = {
  * akun OAuth tidak membawa email (kiro memakai token perangkat), sehingga data
  * akun saja tidak cukup untuk membedakannya dari provider API key.
  */
-const OAUTH_PROVIDERS = new Set(['antigravity', 'codex', 'codebuddy', 'qoder', 'kiro', 'verboo'])
+const OAUTH_PROVIDERS = new Set(['antigravity', 'codex', 'codebuddy', 'workbuddy', 'qoder', 'kiro', 'verboo'])
 
 /**
  * Tentukan cara autentikasi. Field `auth_type` dari server dipakai bila ada;
@@ -126,6 +128,7 @@ export function buildProviderRows(
         baseUrl: admin?.base_url,
         health,
         disabled: admin?.disabled === true || q?.disabled === true,
+        loginSupported: admin?.login_supported === true,
       }
     })
 }

@@ -41,6 +41,9 @@ func (p ImagePart) DataURL() string {
 
 // ChatMessage is one turn in a structured conversation. ToolCalls is set on
 // assistant turns that invoke tools; ToolCallID/Name are set on tool results.
+// Reasoning carries prior-turn reasoning the client replayed (OpenAI
+// reasoning_content, Anthropic thinking blocks); only providers whose
+// gateway demands it back forward it, the rest ignore it.
 type ChatMessage struct {
 	Role       string      `json:"role"`
 	Content    string      `json:"content"`
@@ -48,6 +51,7 @@ type ChatMessage struct {
 	Name       string      `json:"name,omitempty"`
 	ToolCallID string      `json:"tool_call_id,omitempty"`
 	ToolCalls  []ToolCall  `json:"tool_calls,omitempty"`
+	Reasoning  string      `json:"reasoning_content,omitempty"`
 }
 
 // HasImages reports whether any message carries image content.

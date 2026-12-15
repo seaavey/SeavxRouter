@@ -246,7 +246,7 @@ func sameAccount(a, b *Auth) bool {
 	}
 	// Custom providers and the bearer-token providers below have no refresh
 	// token; their API key identifies the account.
-	if a.BaseURL != "" || b.BaseURL != "" || a.Provider == "codebuddy" || a.Provider == "qoder" || a.Provider == "verboo" {
+	if a.BaseURL != "" || b.BaseURL != "" || a.Provider == "codebuddy" || a.Provider == "workbuddy" || a.Provider == "qoder" || a.Provider == "verboo" {
 		return a.AccessToken != "" && a.AccessToken == b.AccessToken
 	}
 	return a.RefreshToken == b.RefreshToken

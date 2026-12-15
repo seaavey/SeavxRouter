@@ -1,0 +1,130 @@
+{
+  "capture_mode": "live",
+  "generated_at": "2026-12-15T14:07:26.417656+00:00",
+  "base_url": "https://www.workbuddy.ai",
+  "header_profile": "full",
+  "model": "deepseek-v4.1-flash",
+  "entitlement_model": null,
+  "captures": [
+    {
+      "fixture": "catalog",
+      "file": null,
+      "status": "failed",
+      "http_statuses": [],
+      "business_codes": [],
+      "notes": [
+        "IncompleteRead: IncompleteRead(26425 bytes read)"
+      ]
+    },
+    {
+      "fixture": "chat-text",
+      "file": "03-chat-text.json",
+      "status": "captured",
+      "http_statuses": [
+        200
+      ],
+      "business_codes": [
+        null
+      ],
+      "notes": []
+    },
+    {
+      "fixture": "strict-history-a",
+      "file": "07a-strict-history-text.json",
+      "status": "captured",
+      "http_statuses": [
+        200
+      ],
+      "business_codes": [
+        null
+      ],
+      "notes": [
+        "one variable changed vs the other strict-history variants; see README"
+      ]
+    },
+    {
+      "fixture": "strict-history-b",
+      "file": "07b-strict-history-tool-round-trip.json",
+      "status": "captured",
+      "http_statuses": [
+        200
+      ],
+      "business_codes": [
+        null
+      ],
+      "notes": [
+        "one variable changed vs the other strict-history variants; see README"
+      ]
+    },
+    {
+      "fixture": "strict-history-c",
+      "file": "07c-strict-history-reasoning-omitted.json",
+      "status": "captured",
+      "http_statuses": [
+        200
+      ],
+      "business_codes": [
+        null
+      ],
+      "notes": [
+        "one variable changed vs the other strict-history variants; see README"
+      ]
+    },
+    {
+      "fixture": "strict-history-d-reasoning-content",
+      "file": "07d1-strict-history-reasoning-content.json",
+      "status": "captured",
+      "http_statuses": [
+        200
+      ],
+      "business_codes": [
+        null
+      ],
+      "notes": [
+        "one variable changed vs the other strict-history variants; see README"
+      ]
+    },
+    {
+      "fixture": "strict-history-d-reasoning",
+      "file": "07d2-strict-history-reasoning.json",
+      "status": "captured",
+      "http_statuses": [
+        200
+      ],
+      "business_codes": [
+        null
+      ],
+      "notes": [
+        "one variable changed vs the other strict-history variants; see README"
+      ]
+    },
+    {
+      "fixture": "strict-history-d-thinking",
+      "file": "07d3-strict-history-thinking.json",
+      "status": "captured",
+      "http_statuses": [
+        200
+      ],
+      "business_codes": [
+        null
+      ],
+      "notes": [
+        "one variable changed vs the other strict-history variants; see README"
+      ]
+    },
+    {
+      "fixture": "strict-history-e",
+      "file": "07e-strict-history-non-stream.json",
+      "status": "captured",
+      "http_statuses": [
+        400
+      ],
+      "business_codes": [
+        11101
+      ],
+      "notes": [
+        "one variable changed vs the other strict-history variants; see README"
+      ]
+    }
+  ]
+}

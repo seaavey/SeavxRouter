@@ -30,6 +30,7 @@ import (
 	"seavxrouter/internal/providers/qoder"
 	"seavxrouter/internal/providers/upstream"
 	"seavxrouter/internal/providers/verboo"
+	"seavxrouter/internal/providers/workbuddy"
 	"seavxrouter/internal/version"
 )
 
@@ -198,6 +199,18 @@ func main() {
 		}
 		multi.CodeBuddy = engine
 	}
+	if len(accounts.workbuddy) > 0 {
+		engine, err := workbuddy.NewWorkBuddyEngine(accountStore, accounts.workbuddy)
+		if err != nil {
+			slog.Error("cannot start workbuddy", "err", err)
+			os.Exit(1)
+		}
+		engine.DefaultModel = *defaultModel
+		if engine.DefaultModel == "" {
+			engine.DefaultModel = engine.Default()
+		}
+		multi.SetWorkBuddy(engine)
+	}
 	if len(accounts.qoder) > 0 {
 		engine, err := qoder.NewQoderEngine(accountStore, accounts.qoder)
 		if err != nil {
@@ -306,7 +319,7 @@ func main() {
 		defer engine.Close()
 		multi.OpenCode = engine
 	}
-	slog.Info("providers ready", "antigravity", len(accounts.antigravity), "codex", len(accounts.codex), "codebuddy", len(accounts.codebuddy), "qoder", len(accounts.qoder), "kiro", len(accounts.kiro), "verboo", len(accounts.verboo), "nvidia", len(accounts.nvidia), "groq", len(accounts.groq), "cloudflare", len(accounts.cloudflare), "ccode", len(accounts.ccode), "opencode", len(accounts.opencode), "custom", len(accounts.custom))
+	slog.Info("providers ready", "antigravity", len(accounts.antigravity), "codex", len(accounts.codex), "codebuddy", len(accounts.codebuddy), "workbuddy", len(accounts.workbuddy), "qoder", len(accounts.qoder), "kiro", len(accounts.kiro), "verboo", len(accounts.verboo), "nvidia", len(accounts.nvidia), "groq", len(accounts.groq), "cloudflare", len(accounts.cloudflare), "ccode", len(accounts.ccode), "opencode", len(accounts.opencode), "custom", len(accounts.custom))
 	if names := multi.Combos.Names(); len(names) > 0 {
 		slog.Info("model combos loaded", "file", combosPath, "combos", len(names))
 	}
@@ -409,6 +422,19 @@ func main() {
 		httpapi.WithAuthFile(*authFile),
 		httpapi.WithPricingFile(*pricingFile),
 		httpapi.WithProviderSync(providerSync),
+		// Panel OAuth sign-in: WorkBuddy is the first (and only v1)
+		// provider wired into the generic login framework. OnComplete
+		// reconciles the serving engine live, so the first sign-in
+		// works without a restart; if activation fails the framework
+		// reports restart_required honestly.
+		httpapi.WithLoginProviders(map[string]httpapi.LoginRegistration{
+			"workbuddy": {
+				Provider: workbuddy.NewSignInEngine(accountStore),
+				OnComplete: func(_ context.Context, _ string, _ *auth.Auth) error {
+					return activateWorkBuddy(multi, accountStore, *defaultModel)
+				},
+			},
+		}),
 	}
 	if unified {
 		// The admin panel logs in with a password whose argon2id hash lives in
@@ -541,6 +567,36 @@ func main() {
 	slog.Info("stopped")
 }
 
+// activateWorkBuddy builds the serving WorkBuddy engine from the
+// accounts currently in the store and registers it live. It is the
+// login framework's OnComplete hook: returning an error makes the
+// panel report restart_required instead of implying live activation.
+// The engine hot-reloads accounts from the store, so an account stored
+// by a concurrent sign-in is picked up even if this snapshot predates it.
+func activateWorkBuddy(m *multi.MultiBackend, store auth.AuthStore, defaultModel string) error {
+	auths, err := store.Load()
+	if err != nil {
+		return err
+	}
+	var accounts []*auth.Auth
+	for _, a := range auths {
+		if a.Provider == "workbuddy" {
+			accounts = append(accounts, a)
+		}
+	}
+	engine, err := workbuddy.NewWorkBuddyEngine(store, accounts)
+	if err != nil {
+		return err
+	}
+	engine.DefaultModel = defaultModel
+	if engine.DefaultModel == "" {
+		engine.DefaultModel = engine.Default()
+	}
+	m.SetWorkBuddy(engine)
+	slog.Info("workbuddy engine activated", "accounts", len(accounts))
+	return nil
+}
+
 func warmModels(name string, engine backend.BackendAPI, parent context.Context) func() {
 	return func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), backend.DefaultFetchTimeout)
@@ -564,6 +620,7 @@ type providerAccounts struct {
 	antigravity []*auth.Auth
 	codex       []*auth.Auth
 	codebuddy   []*auth.Auth
+	workbuddy   []*auth.Auth
 	qoder       []*auth.Auth
 	kiro        []*auth.Auth
 	verboo      []*auth.Auth
@@ -587,6 +644,8 @@ func groupAuths(auths []*auth.Auth) providerAccounts {
 			accounts.codex = append(accounts.codex, a)
 		case "codebuddy":
 			accounts.codebuddy = append(accounts.codebuddy, a)
+		case "workbuddy":
+			accounts.workbuddy = append(accounts.workbuddy, a)
 		case "qoder":
 			accounts.qoder = append(accounts.qoder, a)
 		case "kiro":

@@ -1,0 +1,119 @@
+{
+  "fixture": "strict-history-b",
+  "capture_mode": "dry-run-synthetic",
+  "captured_at": "2026-12-15T13:28:05.722620+00:00",
+  "base_url": "https://www.workbuddy.ai",
+  "header_profile": "full",
+  "model": "deepseek-v4.1-flash",
+  "status": "captured",
+  "notes": [
+    "one variable changed vs the other strict-history variants; see README"
+  ],
+  "requests": [
+    {
+      "label": "strict-history-b",
+      "method": "POST",
+      "path": "/v2/chat/completions",
+      "request_headers": {
+        "Accept": "text/event-stream",
+        "User-Agent": "seavxrouter-workbuddy-spike/1.0",
+        "Authorization": "Bearer <redacted-token>",
+        "Content-Type": "application/json",
+        "X-Conversation-ID": "<redacted-conversation-id>",
+        "X-Conversation-Request-ID": "<redacted-request-id>",
+        "X-Conversation-Message-ID": "<redacted-message-id>",
+        "X-Request-ID": "<redacted-request-id>",
+        "X-Agent-Intent": "craft",
+        "X-IDE-Type": "CLI",
+        "X-IDE-Name": "CLI",
+        "X-IDE-Version": "spike",
+        "X-Domain": "www.workbuddy.ai",
+        "X-Product": "SaaS",
+        "X-User-Id": "<redacted-account-id>"
+      },
+      "request_body": {
+        "model": "deepseek-v4.1-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a helpful assistant."
+          },
+          {
+            "role": "user",
+            "content": "What is the weather in Jakarta?"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "<redacted-tool-call-id>",
+                "type": "function",
+                "function": {
+                  "name": "get_weather",
+                  "arguments": "{\"city\": \"Jakarta\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "<redacted-tool-call-id>",
+            "content": "{\"city\": \"Jakarta\", \"condition\": \"sunny\", \"temp_c\": 31}"
+          },
+          {
+            "role": "assistant",
+            "content": "Jakarta is sunny, 31C."
+          },
+          {
+            "role": "user",
+            "content": "Should I bring an umbrella there?"
+          }
+        ],
+        "stream": true,
+        "temperature": 0,
+        "max_tokens": 512,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "Get the current weather for a city",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          }
+        ],
+        "tool_choice": "auto"
+      },
+      "response": {
+        "status": 400,
+        "elapsed_ms": 1,
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Request-ID": "<redacted-request-id>",
+          "Set-Cookie": "<redacted-cookie>"
+        },
+        "body": {
+          "kind": "json",
+          "json": {
+            "code": 99948,
+            "msg": "synthetic strict-history rejection",
+            "conversationId": "<redacted-conversation-id>",
+            "messageId": "<redacted-message-id>"
+          }
+        },
+        "business_code": 99948
+      }
+    }
+  ]
+}

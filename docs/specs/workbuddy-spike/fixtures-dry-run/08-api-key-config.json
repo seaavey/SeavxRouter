@@ -1,0 +1,79 @@
+{
+  "fixture": "api-key",
+  "capture_mode": "dry-run-synthetic",
+  "captured_at": "2026-12-15T13:28:05.726318+00:00",
+  "base_url": "https://www.workbuddy.ai",
+  "header_profile": "full",
+  "model": "deepseek-v4.1-flash",
+  "status": "captured",
+  "notes": [
+    "profile key prefix class: ck_ (key itself redacted)",
+    "light touch only: catalog read, nothing built on this"
+  ],
+  "requests": [
+    {
+      "label": "api-key-config",
+      "method": "GET",
+      "path": "/v3/config",
+      "request_headers": {
+        "Accept": "application/json",
+        "User-Agent": "seavxrouter-workbuddy-spike/1.0",
+        "Authorization": "Bearer <redacted-token>",
+        "X-API-Key": "<redacted-api-key>",
+        "X-User-Id": "anonymous_<redacted-suffix>",
+        "X-Domain": "www.workbuddy.ai",
+        "X-Product": "SaaS"
+      },
+      "request_body": null,
+      "response": {
+        "status": 200,
+        "elapsed_ms": 1,
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Request-ID": "<redacted-request-id>",
+          "Set-Cookie": "<redacted-cookie>"
+        },
+        "body": {
+          "kind": "json",
+          "json": {
+            "code": 0,
+            "data": {
+              "agents": [
+                {
+                  "name": "cli",
+                  "models": [
+                    "deepseek-v4.1-flash",
+                    "deepseek-v4.1-flash-sg",
+                    "synthetic-paid-model"
+                  ]
+                }
+              ],
+              "models": [
+                {
+                  "id": "deepseek-v4.1-flash",
+                  "name": "DeepSeek V4.1 Flash",
+                  "disabled": false
+                },
+                {
+                  "id": "synthetic-image-model",
+                  "name": "Synthetic Image",
+                  "disabled": false,
+                  "capabilities": [
+                    "image"
+                  ]
+                }
+              ],
+              "owner": {
+                "email": "<redacted-email>",
+                "accountId": "<redacted-account-id>",
+                "userId": "anonymous_<redacted-suffix>"
+              },
+              "requestId": "<redacted-request-id>"
+            }
+          }
+        },
+        "business_code": 0
+      }
+    }
+  ]
+}

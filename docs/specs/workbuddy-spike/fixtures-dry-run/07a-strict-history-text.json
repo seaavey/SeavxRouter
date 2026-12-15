@@ -1,0 +1,111 @@
+{
+  "fixture": "strict-history-a",
+  "capture_mode": "dry-run-synthetic",
+  "captured_at": "2026-12-15T13:28:05.721909+00:00",
+  "base_url": "https://www.workbuddy.ai",
+  "header_profile": "full",
+  "model": "deepseek-v4.1-flash",
+  "status": "captured",
+  "notes": [
+    "one variable changed vs the other strict-history variants; see README"
+  ],
+  "requests": [
+    {
+      "label": "strict-history-a",
+      "method": "POST",
+      "path": "/v2/chat/completions",
+      "request_headers": {
+        "Accept": "text/event-stream",
+        "User-Agent": "seavxrouter-workbuddy-spike/1.0",
+        "Authorization": "Bearer <redacted-token>",
+        "Content-Type": "application/json",
+        "X-Conversation-ID": "<redacted-conversation-id>",
+        "X-Conversation-Request-ID": "<redacted-request-id>",
+        "X-Conversation-Message-ID": "<redacted-message-id>",
+        "X-Request-ID": "<redacted-request-id>",
+        "X-Agent-Intent": "craft",
+        "X-IDE-Type": "CLI",
+        "X-IDE-Name": "CLI",
+        "X-IDE-Version": "spike",
+        "X-Domain": "www.workbuddy.ai",
+        "X-Product": "SaaS",
+        "X-User-Id": "<redacted-account-id>"
+      },
+      "request_body": {
+        "model": "deepseek-v4.1-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a helpful assistant."
+          },
+          {
+            "role": "user",
+            "content": "My favorite color is teal. Remember it."
+          },
+          {
+            "role": "assistant",
+            "content": "Noted: teal."
+          },
+          {
+            "role": "user",
+            "content": "What is my favorite color?"
+          }
+        ],
+        "stream": true,
+        "temperature": 0,
+        "max_tokens": 512
+      },
+      "response": {
+        "status": 200,
+        "elapsed_ms": 1,
+        "headers": {
+          "Content-Type": "text/event-stream",
+          "X-Conversation-ID": "<redacted-conversation-id>",
+          "X-Request-ID": "<redacted-request-id>"
+        },
+        "body": {
+          "kind": "sse",
+          "frames": [
+            {
+              "id": "<redacted-chat-id>",
+              "conversation_id": "<redacted-conversation-id>",
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "reasoning_content": "synthetic reasoning",
+                    "content": "synthetic "
+                  }
+                }
+              ]
+            },
+            {
+              "id": "<redacted-chat-id>",
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "content": "answer"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 5,
+                "prompt_tokens_details": {
+                  "cached_tokens": 2
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 3
+                }
+              }
+            }
+          ],
+          "done": true
+        },
+        "business_code": null
+      }
+    }
+  ]
+}

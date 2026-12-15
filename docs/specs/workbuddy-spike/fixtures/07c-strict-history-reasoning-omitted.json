@@ -1,0 +1,346 @@
+{
+  "fixture": "strict-history-c",
+  "capture_mode": "live",
+  "captured_at": "2026-12-15T14:07:26.409949+00:00",
+  "base_url": "https://www.workbuddy.ai",
+  "header_profile": "full",
+  "model": "deepseek-v4.1-flash",
+  "status": "captured",
+  "notes": [
+    "one variable changed vs the other strict-history variants; see README"
+  ],
+  "requests": [
+    {
+      "label": "strict-history-c",
+      "method": "POST",
+      "path": "/v2/chat/completions",
+      "request_headers": {
+        "Accept": "text/event-stream",
+        "User-Agent": "WorkBuddy/5.5.4 WorkBuddy AI/5.5.4 CLI/2.137.1",
+        "Authorization": "Bearer <redacted-token>",
+        "Content-Type": "application/json",
+        "X-Conversation-ID": "<redacted-conversation-id>",
+        "X-Conversation-Request-ID": "<redacted-request-id>",
+        "X-Conversation-Message-ID": "<redacted-message-id>",
+        "X-Request-ID": "<redacted-request-id>",
+        "X-Agent-Intent": "craft",
+        "X-IDE-Type": "CLI",
+        "X-IDE-Name": "CLI",
+        "X-IDE-Version": "spike",
+        "X-Domain": "www.workbuddy.ai",
+        "X-Product": "SaaS",
+        "X-User-Id": "<redacted-account-id>"
+      },
+      "request_body": {
+        "model": "deepseek-v4.1-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a helpful assistant."
+          },
+          {
+            "role": "user",
+            "content": "What is 17 + 25? Think step by step."
+          },
+          {
+            "role": "assistant",
+            "content": "17 + 25 = 42."
+          },
+          {
+            "role": "user",
+            "content": "Now add 8 to that result."
+          }
+        ],
+        "stream": true,
+        "temperature": 0,
+        "max_tokens": 512
+      },
+      "response": {
+        "status": 200,
+        "elapsed_ms": 1482,
+        "headers": {
+          "Content-Type": "text/event-stream",
+          "Set-Cookie": "<redacted-cookie>",
+          "Traceid": "<redacted-trace-id>",
+          "X-Request-Id": "<redacted-request-id>",
+          "X-User-Id": "<redacted-account-id>",
+          "Server": "APISIX/3.9.1",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "no-cache",
+          "Transfer-Encoding": "chunked",
+          "Connection": "close",
+          "Date": "Tue, 15 Dec 2026 14:07:20 GMT",
+          "EO-LOG-UUID": "4698467742476526269",
+          "EO-Cache-Status": "MISS"
+        },
+        "body": {
+          "kind": "sse",
+          "frames": [
+            {
+              "id": "<redacted-message-id>",
+              "model": "deepseek-v4.1-flash",
+              "object": "chat.completion.chunk",
+              "created": 1797343640,
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "",
+                    "function_call": null,
+                    "refusal": "",
+                    "tool_calls": [],
+                    "extra_fields": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": ""
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "<redacted-message-id>",
+              "model": "deepseek-v4.1-flash",
+              "object": "chat.completion.chunk",
+              "created": 1797343640,
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "content": "42",
+                    "reasoning_content": "",
+                    "function_call": null,
+                    "refusal": "",
+                    "tool_calls": [],
+                    "extra_fields": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": ""
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "<redacted-message-id>",
+              "model": "deepseek-v4.1-flash",
+              "object": "chat.completion.chunk",
+              "created": 1797343640,
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "content": " +",
+                    "reasoning_content": "",
+                    "function_call": null,
+                    "refusal": "",
+                    "tool_calls": [],
+                    "extra_fields": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": ""
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "<redacted-message-id>",
+              "model": "deepseek-v4.1-flash",
+              "object": "chat.completion.chunk",
+              "created": 1797343640,
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "content": " ",
+                    "reasoning_content": "",
+                    "function_call": null,
+                    "refusal": "",
+                    "tool_calls": [],
+                    "extra_fields": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": ""
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "<redacted-message-id>",
+              "model": "deepseek-v4.1-flash",
+              "object": "chat.completion.chunk",
+              "created": 1797343640,
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "content": "8",
+                    "reasoning_content": "",
+                    "function_call": null,
+                    "refusal": "",
+                    "tool_calls": [],
+                    "extra_fields": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": ""
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "<redacted-message-id>",
+              "model": "deepseek-v4.1-flash",
+              "object": "chat.completion.chunk",
+              "created": 1797343640,
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "content": " =",
+                    "reasoning_content": "",
+                    "function_call": null,
+                    "refusal": "",
+                    "tool_calls": [],
+                    "extra_fields": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": ""
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "<redacted-message-id>",
+              "model": "deepseek-v4.1-flash",
+              "object": "chat.completion.chunk",
+              "created": 1797343640,
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "content": " ",
+                    "reasoning_content": "",
+                    "function_call": null,
+                    "refusal": "",
+                    "tool_calls": [],
+                    "extra_fields": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": ""
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "<redacted-message-id>",
+              "model": "deepseek-v4.1-flash",
+              "object": "chat.completion.chunk",
+              "created": 1797343640,
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "content": "50",
+                    "reasoning_content": "",
+                    "function_call": null,
+                    "refusal": "",
+                    "tool_calls": [],
+                    "extra_fields": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": ""
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "<redacted-message-id>",
+              "model": "deepseek-v4.1-flash",
+              "object": "chat.completion.chunk",
+              "created": 1797343640,
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "content": ".",
+                    "reasoning_content": "",
+                    "function_call": null,
+                    "refusal": "",
+                    "tool_calls": [],
+                    "extra_fields": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": ""
+                }
+              ],
+              "usage": null
+            },
+            {
+              "id": "<redacted-message-id>",
+              "model": "deepseek-v4.1-flash",
+              "object": "chat.completion.chunk",
+              "created": 1797343640,
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "",
+                    "function_call": {
+                      "name": "",
+                      "arguments": ""
+                    },
+                    "refusal": "",
+                    "tool_calls": [],
+                    "extra_fields": null
+                  },
+                  "logprobs": null,
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 44,
+                "completion_tokens": 8,
+                "total_tokens": 52,
+                "completion_tokens_details": {
+                  "accepted_prediction_tokens": 0,
+                  "audio_tokens": 0,
+                  "reasoning_tokens": 0,
+                  "rejected_prediction_tokens": 0,
+                  "cached_tokens": 0
+                },
+                "prompt_tokens_details": {
+                  "accepted_prediction_tokens": 0,
+                  "audio_tokens": 0,
+                  "reasoning_tokens": 0,
+                  "rejected_prediction_tokens": 0,
+                  "cached_tokens": 0
+                },
+                "prompt_cache_hit_tokens": 0,
+                "prompt_cache_miss_tokens": 44,
+                "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "prompt_cache_write_tokens": 0,
+                "completion_thinking_tokens": 0,
+                "credit": 0,
+                "cached_tokens": 0,
+                "quota": {
+                  "model": "deepseek-v4.1-flash",
+                  "percent": 0,
+                  "reset_at": "1797430018",
+                  "shared_models": []
+                }
+              }
+            }
+          ],
+          "done": true,
+          "other_lines": [
+            ": heartbeat"
+          ]
+        },
+        "business_code": null
+      }
+    }
+  ]
+}

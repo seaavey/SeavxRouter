@@ -188,3 +188,19 @@ func TestRemoveProvider(t *testing.T) {
 		t.Fatalf("remove missing = %d, %v", removed, err)
 	}
 }
+
+// WorkBuddy accounts are bearer-keyed like CodeBuddy: distinct tokens
+// with empty refresh tokens must never merge into one account.
+func TestSameAccountWorkBuddyBearer(t *testing.T) {
+	a := &Auth{Provider: "workbuddy", AccessToken: "tok-a"}
+	b := &Auth{Provider: "workbuddy", AccessToken: "tok-b"}
+	if SameAccount(a, b) {
+		t.Fatal("distinct workbuddy tokens merged on empty refresh token")
+	}
+	if !SameAccount(a, &Auth{Provider: "workbuddy", AccessToken: "tok-a"}) {
+		t.Fatal("same workbuddy token not recognized as same account")
+	}
+	if SameAccount(a, &Auth{Provider: "codebuddy", AccessToken: "tok-a"}) {
+		t.Fatal("workbuddy and codebuddy accounts merged")
+	}
+}
