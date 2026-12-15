@@ -246,13 +246,19 @@ func (s *Server) handleAdminProviderLoginStart(w http.ResponseWriter, r *http.Re
 	if ttl <= 0 || ttl > loginAttemptMaxTTL {
 		ttl = loginAttemptMaxTTL
 	}
+	// Snapshot the start-response fields before the attempt is
+	// published and the poller starts: restartRequired is mutable
+	// (completion rewrites it under the lock), so reading it off att
+	// after the goroutine spawn would race that write.
+	expiresAt := s.login.now().Add(ttl)
+	restartRequired := reg.OnComplete == nil
 	att := &providerLoginAttempt{
 		id:              id,
 		provider:        name,
 		state:           state,
-		expiresAt:       s.login.now().Add(ttl),
+		expiresAt:       expiresAt,
 		status:          "pending",
-		restartRequired: reg.OnComplete == nil,
+		restartRequired: restartRequired,
 	}
 	pollCtx, pollCancel := context.WithTimeout(context.Background(), ttl)
 	att.cancel = pollCancel
@@ -271,9 +277,9 @@ func (s *Server) handleAdminProviderLoginStart(w http.ResponseWriter, r *http.Re
 		"provider":         name,
 		"attempt_id":       id,
 		"auth_url":         authURL,
-		"expires_at":       att.expiresAt.UTC().Format(time.RFC3339),
+		"expires_at":       expiresAt.UTC().Format(time.RFC3339),
 		"status":           "pending",
-		"restart_required": att.restartRequired,
+		"restart_required": restartRequired,
 	})
 }
 
