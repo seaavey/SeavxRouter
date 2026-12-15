@@ -18,6 +18,9 @@ const ALIASES: Record<string, string> = {
   'codebuddy-cn': 'codebuddy-intl',
   'codebuddy-int': 'codebuddy-intl',
   codebuddy: 'codebuddy-intl',
+  // No WorkBuddy logo asset yet: reuse the CodeBuddy international
+  // icon until one is added to public/providers.
+  workbuddy: 'codebuddy-intl',
   'antigravity-ai': 'antigravity',
   'opencode-zen': 'opencode',
 }

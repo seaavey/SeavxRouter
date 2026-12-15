@@ -170,6 +170,12 @@ type chatRequest struct {
 		Name       string           `json:"name"`
 		ToolCallID string           `json:"tool_call_id"`
 		ToolCalls  []openAIToolCall `json:"tool_calls"`
+		// Prior-turn reasoning replayed by the client. Some gateways
+		// reject history without it; keep it so those providers can
+		// pass it back. reasoning is the alternate spelling some
+		// clients use.
+		ReasoningContent string `json:"reasoning_content"`
+		Reasoning        string `json:"reasoning"`
 	} `json:"messages"`
 	Tools           []openAITool `json:"tools"`
 	ToolChoice      any          `json:"tool_choice"`
@@ -206,7 +212,10 @@ func buildChatRequest(req chatRequest, model string) (*backend.ChatRequest, erro
 		if err != nil {
 			return nil, err
 		}
-		cm := backend.ChatMessage{Role: m.Role, Content: text, Images: images, Name: m.Name, ToolCallID: m.ToolCallID}
+		cm := backend.ChatMessage{Role: m.Role, Content: text, Images: images, Name: m.Name, ToolCallID: m.ToolCallID, Reasoning: m.ReasoningContent}
+		if cm.Reasoning == "" {
+			cm.Reasoning = m.Reasoning
+		}
 		for _, tc := range m.ToolCalls {
 			cm.ToolCalls = append(cm.ToolCalls, backend.ToolCall{ID: tc.ID, Type: tc.Type, Name: tc.Function.Name, Arguments: tc.Function.Arguments})
 			toolNames[tc.ID] = tc.Function.Name

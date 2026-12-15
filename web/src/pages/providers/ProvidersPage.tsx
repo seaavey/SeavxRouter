@@ -14,7 +14,7 @@ import { adminProvidersQueryOptions, quotaQueryOptions } from "@/lib/queries";
 import { buildProviderRows } from "@/lib/providers";
 import useDelayedFlag from "@/hooks/useDelayedFlag";
 import useDelayedBusy from "@/hooks/useDelayedBusy";
-import { AddProviderDialog } from "@/components/dialogs";
+import { AddProviderDialog, ProviderLoginDialog } from "@/components/dialogs";
 import {
   ProvidersStatusHeader,
   type AuthFilter,
@@ -47,6 +47,7 @@ export default function ProvidersPage() {
   });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [addOpen, setAddOpen] = useState(false);
+  const [loginProvider, setLoginProvider] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -119,7 +120,12 @@ export default function ProvidersPage() {
     setPagination((p) => ({ ...p, pageIndex: 0 }));
   };
 
-  const columns = useProviderColumns({ expanded, onToggleExpanded: toggleExpanded });
+  const onSignIn = useCallback((name: string) => setLoginProvider(name), []);
+  const columns = useProviderColumns({
+    expanded,
+    onToggleExpanded: toggleExpanded,
+    onSignIn,
+  });
 
   const table = useReactTable({
     data: filtered,
@@ -273,6 +279,10 @@ export default function ProvidersPage() {
         )}
       </div>
 
+      <ProviderLoginDialog
+        provider={loginProvider}
+        onClose={() => setLoginProvider(null)}
+      />
       <AddProviderDialog
         open={addOpen}
         onClose={() => setAddOpen(false)}

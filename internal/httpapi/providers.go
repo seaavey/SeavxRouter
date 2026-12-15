@@ -30,8 +30,9 @@ var reservedCustomNames = map[string]bool{
 // builtinProviderNames lists the providers that already exist as built-ins, so
 // a custom provider cannot shadow them. Mirrors main.go isBuiltinProvider.
 var builtinProviderNames = map[string]bool{
-	"antigravity": true, "codex": true, "codebuddy": true, "qoder": true,
-	"kiro": true, "verboo": true, "nvidia": true, "groq": true,
+	"antigravity": true, "codex": true, "codebuddy": true, "workbuddy": true,
+	"qoder": true,
+	"kiro":  true, "verboo": true, "nvidia": true, "groq": true,
 	"cloudflare": true, "ccode": true, "opencode": true,
 }
 

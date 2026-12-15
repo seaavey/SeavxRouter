@@ -48,6 +48,10 @@ func TestPricingStripsProviderPrefixAndDots(t *testing.T) {
 	if got := p.Cost("kiro/claude-sonnet-4.5", u); !approx(got, 18) {
 		t.Errorf("dotted cost = %v, want 18", got)
 	}
+	// workbuddy/ strips like codebuddy/ so usage prices the bare ID.
+	if got, want := p.Cost("workbuddy/gpt-5", u), p.Cost("gpt-5", u); !approx(got, want) || got == 0 {
+		t.Errorf("workbuddy prefixed cost = %v, want bare cost %v", got, want)
+	}
 }
 
 const sampleModelsDevCatalog = `{

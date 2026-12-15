@@ -235,7 +235,30 @@ export interface AdminProvider {
   default_model?: string
   /** True while the operator has this provider disabled (out of rotation). */
   disabled?: boolean
+  /** True bila provider terhubung ke framework login panel (tombol Sign in). */
+  login_supported?: boolean
   [k: string]: unknown
+}
+/** Balasan POST /v1/admin/providers/{name}/login; auth_url hanya muncul di sini. */
+export interface ProviderLoginStart {
+  provider: string
+  attempt_id: string
+  auth_url: string
+  expires_at: string
+  status: 'pending'
+  restart_required: boolean
+}
+/** Balasan GET/DELETE /v1/admin/providers/{name}/login/{attempt_id}. */
+export interface ProviderLoginStatus {
+  provider: string
+  attempt_id: string
+  status: 'pending' | 'complete' | 'expired' | 'failed' | 'cancelled'
+  expires_at?: string
+  /** Label akun tersimpan, hanya saat complete; tidak pernah kredensial. */
+  account?: string
+  /** Alasan gagal yang sudah disanitasi server, hanya saat failed. */
+  reason?: string
+  restart_required: boolean
 }
 export interface AdminModel {
   id: string

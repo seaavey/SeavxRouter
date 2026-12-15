@@ -13,6 +13,8 @@ describe('providerIcon', () => {
   it('menangani alias nama provider bawaan', () => {
     expect(providerIcon('cloudflare')).toMatch(/providers\/cloudflare-ai\.png$/)
     expect(providerIcon('codebuddy')).toMatch(/providers\/codebuddy-intl\.png$/)
+    // WorkBuddy reuses the CodeBuddy intl icon until it has its own asset.
+    expect(providerIcon('workbuddy')).toMatch(/providers\/codebuddy-intl\.png$/)
     expect(providerIcon('opencode-zen')).toMatch(/providers\/opencode\.png$/)
   })
 

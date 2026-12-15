@@ -1,9 +1,9 @@
 import { useMemo, useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper } from "@tanstack/react-table";
-import { Blocks, ChevronDown, ChevronRight } from "lucide-react";
+import { Blocks, ChevronDown, ChevronRight, LogIn } from "lucide-react";
 import ProviderAvatar from "@/components/ProviderAvatar";
-import { Badge, StatusDot, fmtNum } from "@/components/ui";
+import { Badge, Button, StatusDot, fmtNum } from "@/components/ui";
 import {
   AUTH_LABEL,
   HEALTH_LABEL,
@@ -49,9 +49,12 @@ function HealthBadge({ health }: { health: ProviderHealth }) {
 export function useProviderColumns({
   expanded,
   onToggleExpanded,
+  onSignIn,
 }: {
   expanded: Set<string>;
   onToggleExpanded: (name: string) => void;
+  /** Buka dialog login panel; hanya ditawarkan bila server mendukung. */
+  onSignIn?: (name: string) => void;
 }) {
   // Column definitions must stay stable: TanStack's flexRender uses the
   // cell function as a component type, so recreating it on every toggle
@@ -147,7 +150,19 @@ export function useProviderColumns({
           const row = info.row.original;
           const isOpen = expandedRef.current.has(row.name);
           return (
-            <div className="flex items-center justify-end gap-1">
+            <div className="flex flex-wrap items-center justify-end gap-1">
+              {row.loginSupported && onSignIn && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="min-h-9 sm:min-h-7"
+                  onClick={() => onSignIn(row.name)}
+                  aria-label={`Sign in ${row.name}`}
+                >
+                  <LogIn size={12} aria-hidden="true" />
+                  Sign in
+                </Button>
+              )}
               <button
                 onClick={() => onToggleExpanded(row.name)}
                 aria-expanded={isOpen}
@@ -180,7 +195,7 @@ export function useProviderColumns({
         },
       }),
     ],
-    [onToggleExpanded],
+    [onToggleExpanded, onSignIn],
   );
 }
 

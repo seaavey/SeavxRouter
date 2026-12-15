@@ -38,6 +38,7 @@ type anthropicRequest struct {
 type anthropicBlock struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text"`
+	Thinking  string          `json:"thinking"`
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
@@ -143,10 +144,15 @@ func anthropicToMessages(msgs []anthropicMessage) ([]backend.ChatMessage, error)
 		if m.Role == "assistant" {
 			cm := backend.ChatMessage{Role: "assistant"}
 			var text strings.Builder
+			var thinking strings.Builder
 			for _, bl := range blocks {
 				switch bl.Type {
 				case "text":
 					text.WriteString(bl.Text)
+				case "thinking":
+					// Keep prior-turn reasoning: some gateways reject
+					// replayed history without it.
+					thinking.WriteString(bl.Thinking)
 				case "tool_use":
 					args := "{}"
 					if len(bl.Input) > 0 {
@@ -157,6 +163,7 @@ func anthropicToMessages(msgs []anthropicMessage) ([]backend.ChatMessage, error)
 				}
 			}
 			cm.Content = text.String()
+			cm.Reasoning = thinking.String()
 			out = append(out, cm)
 			continue
 		}

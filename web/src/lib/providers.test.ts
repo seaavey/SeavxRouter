@@ -37,6 +37,10 @@ describe('providerAuthType', () => {
     expect(providerAuthType({ name: 'x', auth_type: 'api_key' }, true)).toBe('api_key')
   })
 
+  it('workbuddy tanpa auth_type dari server tetap OAuth', () => {
+    expect(providerAuthType({ name: 'workbuddy', accounts: [] }, false)).toBe('oauth')
+  })
+
   it('provider custom selalu API key', () => {
     expect(providerAuthType({ name: 'x', accounts: [{ email: 'a@b.c' }] }, true)).toBe('api_key')
   })
@@ -96,6 +100,19 @@ describe('buildProviderRows disabled', () => {
   it('defaults to enabled when neither source reports the flag', () => {
     const [row] = buildProviderRows([{ name: 'codex', type: 'builtin' }])
     expect(row.disabled).toBe(false)
+  })
+})
+
+describe('buildProviderRows loginSupported', () => {
+  it('hanya true bila server menyatakan login_supported', () => {
+    const rows = buildProviderRows([
+      { name: 'workbuddy', type: 'builtin', auth_type: 'oauth', login_supported: true },
+      { name: 'codebuddy', type: 'builtin', auth_type: 'oauth' },
+    ])
+    const byName = Object.fromEntries(rows.map((r) => [r.name, r.loginSupported]))
+    expect(byName).toEqual({ workbuddy: true, codebuddy: false })
+    // Nol akun tetap tampil supaya tombol Sign in bisa ditawarkan.
+    expect(rows.find((r) => r.name === 'workbuddy')?.accountCount).toBe(0)
   })
 })
 

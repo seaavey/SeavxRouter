@@ -96,6 +96,7 @@ func TestAdminCreateProviderValidatesInput(t *testing.T) {
 	}{
 		{"bad name", `{"name":"Bad Name!","base_url":"https://x.test/v1","api_key":"k"}`},
 		{"builtin name", `{"name":"groq","base_url":"https://x.test/v1","api_key":"k"}`},
+		{"workbuddy shadow", `{"name":"workbuddy","base_url":"https://x.test/v1","api_key":"k"}`},
 		{"bad url", `{"name":"ok","base_url":"ftp://x.test","api_key":"k"}`},
 		{"missing key", `{"name":"ok","base_url":"https://x.test/v1","api_key":""}`},
 		{"bad type", `{"name":"ok","base_url":"https://x.test/v1","api_key":"k","type":"weird"}`},

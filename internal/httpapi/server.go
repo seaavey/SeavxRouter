@@ -68,6 +68,9 @@ type Server struct {
 	// providerSync activates providers added while the server runs; nil keeps
 	// the old restart-required behavior for POST /v1/admin/providers.
 	providerSync *ProviderSync
+	// login is the panel OAuth login framework: registered built-in
+	// providers, live sign-in attempts, and their server-side pollers.
+	login *providerLoginManager
 	// Runtime paths/values reported by GET /v1/admin/status. Empty means
 	// unknown (tests and older wiring); the panel renders "—".
 	defaultModel string
@@ -196,7 +199,7 @@ func WithWebUI(dir string) ServerOption {
 }
 
 func NewServer(b backend.BackendAPI, apiKey string, usage *UsageStore, opts ...ServerOption) *Server {
-	s := &Server{backend: b, apiKey: apiKey, usage: usage, logs: newLogBroker(), compressor: compress.NewDefault(), startedAt: time.Now(), favicons: newFaviconProxy(), requireKeys: true, sessions: newSessionStore(adminSessionTTL), loginLimiter: newLoginLimiter()}
+	s := &Server{backend: b, apiKey: apiKey, usage: usage, login: newProviderLoginManager(), logs: newLogBroker(), compressor: compress.NewDefault(), startedAt: time.Now(), favicons: newFaviconProxy(), requireKeys: true, sessions: newSessionStore(adminSessionTTL), loginLimiter: newLoginLimiter()}
 	s.pricing.Store(DefaultPricing())
 	for _, opt := range opts {
 		opt(s)
@@ -314,6 +317,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/admin/combos/{name}", s.auth(s.requireMaster(s.handleAdminDeleteCombo)))
 	mux.HandleFunc("GET /v1/admin/audit", s.auth(s.requireMaster(s.handleAdminAudit)))
 	mux.HandleFunc("DELETE /v1/admin/providers/{name}", s.auth(s.requireMaster(s.handleAdminDeleteProvider)))
+	mux.HandleFunc("POST /v1/admin/providers/{name}/login", s.auth(s.requireMaster(s.handleAdminProviderLoginStart)))
+	mux.HandleFunc("GET /v1/admin/providers/{name}/login/{attempt_id}", s.auth(s.requireMaster(s.handleAdminProviderLoginStatus)))
+	mux.HandleFunc("DELETE /v1/admin/providers/{name}/login/{attempt_id}", s.auth(s.requireMaster(s.handleAdminProviderLoginCancel)))
 	mux.HandleFunc("PATCH /v1/admin/providers/{name}", s.auth(s.requireMaster(s.handleAdminSetProviderDisabled)))
 	mux.HandleFunc("GET /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModels)))
 	mux.HandleFunc("POST /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModelAction)))
@@ -389,7 +395,7 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		start := time.Now()
 		next(w, r)
-		slog.Info("request", "method", r.Method, "path", r.URL.Path, "dur", time.Since(start).Round(time.Millisecond))
+		slog.Info("request", "method", r.Method, "path", redactedLogPath(r.URL.Path), "dur", time.Since(start).Round(time.Millisecond))
 	}
 }
 
@@ -525,4 +531,18 @@ func (s *Server) limits(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// redactedLogPath keeps single-use login attempt IDs out of the request
+// log: the ID is a bearer-like handle for a pending sign-in, so the log
+// records the route shape, never the value.
+func redactedLogPath(path string) string {
+	parts := strings.Split(path, "/")
+	// /v1/admin/providers/{name}/login/{attempt_id}
+	if len(parts) == 7 && parts[1] == "v1" && parts[2] == "admin" &&
+		parts[3] == "providers" && parts[5] == "login" && parts[6] != "" {
+		parts[6] = "{attempt_id}"
+		return strings.Join(parts, "/")
+	}
+	return path
 }

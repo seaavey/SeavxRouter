@@ -1,5 +1,5 @@
 import { apiFetch } from './apiClient'
-import type { AdminAuthInfo, AdminCombo, AdminModel, AdminProvider, AdminSession, AdminStatus, AuditEntry, CompressionResponse, CreatedTenantKey, CustomProviderResult, LogBucketsResponse, LogEntry, LogHistoryParams, LogStatsResponse, LogsResponse, ModelItem, ModelsResponse, QuotaResponse, TenantKey, UsageResponse } from './apiTypes'
+import type { AdminAuthInfo, AdminCombo, AdminModel, AdminProvider, AdminSession, AdminStatus, AuditEntry, CompressionResponse, CreatedTenantKey, CustomProviderResult, LogBucketsResponse, LogEntry, LogHistoryParams, LogStatsResponse, LogsResponse, ModelItem, ModelsResponse, ProviderLoginStart, ProviderLoginStatus, QuotaResponse, TenantKey, UsageResponse } from './apiTypes'
 
 // ---------------------------------------------------------------------------
 // Pemanggilan endpoint
@@ -110,6 +110,24 @@ export const api = {
   deleteProvider: (name: string) =>
     apiFetch<{ name: string; removed_accounts: number; restart_required: boolean }>(
       `/v1/admin/providers/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
+  /**
+   * Mulai login OAuth provider bawaan dari panel. Balasan membawa
+   * auth_url sekali saja; server yang polling upstream sampai selesai
+   * atau kedaluwarsa, jadi tab panel boleh ditutup.
+   */
+  startProviderLogin: (name: string) =>
+    apiFetch<ProviderLoginStart>(`/v1/admin/providers/${encodeURIComponent(name)}/login`, {
+      method: 'POST',
+    }),
+  providerLoginStatus: (name: string, attemptId: string) =>
+    apiFetch<ProviderLoginStatus>(
+      `/v1/admin/providers/${encodeURIComponent(name)}/login/${encodeURIComponent(attemptId)}`,
+    ),
+  cancelProviderLogin: (name: string, attemptId: string) =>
+    apiFetch<ProviderLoginStatus>(
+      `/v1/admin/providers/${encodeURIComponent(name)}/login/${encodeURIComponent(attemptId)}`,
       { method: 'DELETE' },
     ),
   adminCombos: () => apiFetch<{ data: AdminCombo[] } | AdminCombo[]>('/v1/admin/combos'),

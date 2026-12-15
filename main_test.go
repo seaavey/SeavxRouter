@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"seavxrouter/internal/auth"
+	"seavxrouter/internal/multi"
 )
 
 func TestStoreDisabled(t *testing.T) {
@@ -63,5 +65,55 @@ func TestResolveAPIKey(t *testing.T) {
 	}
 	if _, err := resolveAPIKey("", filepath.Join(t.TempDir(), "missing.key")); err == nil {
 		t.Fatal("missing file must fail")
+	}
+}
+
+func TestGroupAuthsWorkBuddy(t *testing.T) {
+	accounts := groupAuths([]*auth.Auth{
+		{Provider: "workbuddy", Email: "wb@example.com", AccessToken: "tok-wb"},
+		{Provider: "codebuddy", Email: "cb@example.com", AccessToken: "tok-cb"},
+	})
+	if len(accounts.workbuddy) != 1 || accounts.workbuddy[0].Email != "wb@example.com" {
+		t.Fatalf("workbuddy bucket = %+v", accounts.workbuddy)
+	}
+	if len(accounts.codebuddy) != 1 || len(accounts.custom) != 0 {
+		t.Fatalf("codebuddy/custom buckets = %+v / %+v", accounts.codebuddy, accounts.custom)
+	}
+}
+
+// activateWorkBuddy is the login OnComplete hook: it builds the
+// serving engine from stored accounts and registers it live, and it
+// fails honestly (restart_required upstream) when no account exists.
+func TestActivateWorkBuddy(t *testing.T) {
+	store := auth.AuthStore{Path: filepath.Join(t.TempDir(), "auth.jsonc")}
+	m := &multi.MultiBackend{}
+	if err := activateWorkBuddy(m, store, ""); err == nil {
+		t.Fatal("activation without stored accounts succeeded")
+	}
+	if err := store.Save([]*auth.Auth{
+		{Provider: "codebuddy", Email: "cb@example.com", AccessToken: "tok-cb"},
+		{Provider: "workbuddy", Email: "wb@example.com", AccessToken: "tok-wb"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := activateWorkBuddy(m, store, ""); err != nil {
+		t.Fatal(err)
+	}
+	entries := m.Providers()
+	if len(entries) != 1 || entries[0].Name != "workbuddy" {
+		t.Fatalf("providers after activation = %+v", entries)
+	}
+	if got := m.Default(); got != "auto" {
+		t.Fatalf("Default() = %q, want profile default auto", got)
+	}
+	if got := m.Provider(context.Background(), "workbuddy/deepseek-v4.1-flash"); got != "workbuddy" {
+		t.Fatalf("Provider() = %q, want workbuddy", got)
+	}
+	// Operator -default-model wins over the profile default.
+	if err := activateWorkBuddy(m, store, "deepseek-v4.1-flash"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Default(); got != "deepseek-v4.1-flash" {
+		t.Fatalf("Default() with operator override = %q", got)
 	}
 }

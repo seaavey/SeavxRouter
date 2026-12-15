@@ -198,6 +198,7 @@ var builtinProviders = []struct {
 	{"antigravity", "oauth"},
 	{"codex", "oauth"},
 	{"codebuddy", "oauth"},
+	{"workbuddy", "oauth"},
 	{"qoder", "oauth"},
 	{"kiro", "oauth"},
 	{"verboo", "oauth"},
@@ -221,6 +222,10 @@ type adminProvider struct {
 	// no models_error (its catalog is not fetched) while accounts and
 	// default_model keep reporting its health.
 	Disabled bool `json:"disabled"`
+	// LoginSupported tells the panel this provider is wired into the
+	// panel OAuth login framework, so it may offer "Sign in" — also at
+	// zero accounts. Providers without it refuse login starts.
+	LoginSupported bool `json:"login_supported"`
 }
 
 func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
@@ -298,6 +303,7 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 	seen := make(map[string]bool, len(out))
 	for i := range out {
 		seen[out[i].Name] = true
+		out[i].LoginSupported = s.login.supported(out[i].Name)
 		for _, b := range builtinProviders {
 			if out[i].Name == b.name {
 				out[i].AuthType = b.authType
@@ -306,11 +312,27 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, b := range builtinProviders {
 		if !seen[b.name] {
+			seen[b.name] = true
 			out = append(out, adminProvider{
-				Name:     b.name,
-				Type:     "builtin",
-				AuthType: b.authType,
-				Accounts: []auth.AccountQuota{},
+				Name:           b.name,
+				Type:           "builtin",
+				AuthType:       b.authType,
+				Accounts:       []auth.AccountQuota{},
+				LoginSupported: s.login.supported(b.name),
+			})
+		}
+	}
+	// A login-registered provider with no engine and no builtin entry
+	// yet still belongs in the listing: sign-in is how its first
+	// account arrives, so the panel needs the card to offer it.
+	for _, name := range s.login.registeredNames() {
+		if !seen[name] {
+			out = append(out, adminProvider{
+				Name:           name,
+				Type:           "builtin",
+				AuthType:       "oauth",
+				Accounts:       []auth.AccountQuota{},
+				LoginSupported: true,
 			})
 		}
 	}
