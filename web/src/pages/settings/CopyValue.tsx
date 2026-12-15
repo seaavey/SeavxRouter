@@ -30,11 +30,11 @@ export default function CopyValue({
         });
       }}
       className={cn(
-        "group inline-flex min-w-0 items-center gap-1.5 rounded text-left font-mono text-[12.5px] focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none",
+        "group inline-flex min-w-0 max-w-full items-center gap-1.5 rounded text-left font-mono text-[12.5px] focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none",
         className,
       )}
     >
-      <span className="truncate transition-colors group-hover:text-accent">
+      <span className="min-w-0 truncate transition-colors group-hover:text-accent">
         {value}
       </span>
       <span

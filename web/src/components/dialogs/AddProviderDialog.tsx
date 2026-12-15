@@ -230,7 +230,7 @@ export function AddProviderDialog({
 
         <fieldset>
           <legend className="mb-1.5 text-[12px] font-medium text-ink">API type</legend>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 min-[480px]:grid-cols-2">
             {(
               [
                 { value: 'openai', label: 'OpenAI-compatible' },

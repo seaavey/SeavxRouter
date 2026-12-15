@@ -19,7 +19,9 @@ const columnHelper = createColumnHelper<ProviderRow>();
 // disembunyikan lewat CSS agar tabel muat tanpa scroll horizontal. Nilainya
 // tetap tersedia di panel baris yang bisa dibuka dan di halaman detail.
 export const COLUMN_HIDDEN: Record<string, string> = {
-  type: "hidden md:table-cell",
+  // Key must match the column id ("authType", the accessor key); a stale
+  // "type" key here left the Auth column visible and squeezed on phones.
+  authType: "hidden md:table-cell",
   models: "hidden lg:table-cell",
   accounts: "hidden lg:table-cell",
 };
