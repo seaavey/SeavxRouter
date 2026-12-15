@@ -4,7 +4,9 @@ import {
   DataTableHead,
   DataTableRow,
   TablePagination,
+  TableScroll,
 } from "@/components/DataTable";
+import { CELL_HIDDEN, HEADER_HIDDEN } from "./LogsColumns";
 import type { LogEntry } from "@/lib/apiTypes";
 import cn from "@/lib/cn";
 import useNewIds from "@/hooks/useNewIds";
@@ -28,9 +30,15 @@ export default function LogsTable({
   const fresh = useNewIds(rows.map((row) => row.original.id));
   return (
     <>
-      <div className="overflow-x-auto">
+      <TableScroll>
         <table className="w-full text-[13px]">
-          <DataTableHead table={table} sortable="always" />
+          <DataTableHead
+            table={table}
+            sortable="always"
+            cellClassName={(id) =>
+              `px-2.5 py-2 font-medium whitespace-nowrap sm:px-3 ${HEADER_HIDDEN[id] ?? ""}`
+            }
+          />
           <tbody>
             {rows.map((row) => {
               const entry = row.original;
@@ -38,6 +46,9 @@ export default function LogsTable({
                 <DataTableRow
                   key={row.id}
                   row={row}
+                  cellClassName={(id) =>
+                    `px-2.5 py-2 align-middle sm:px-3 ${CELL_HIDDEN[id] ?? ""}`
+                  }
                   // Metadata detail selalu tersedia, jadi setiap baris bisa
                   // dibuka; body payload hanya ada di server legacy.
                   className={cn(
@@ -63,7 +74,7 @@ export default function LogsTable({
             )}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
 
       <TablePagination
         table={table}

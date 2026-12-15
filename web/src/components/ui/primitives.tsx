@@ -116,11 +116,11 @@ export function Stat({
 export type Tone = "neutral" | "success" | "warning" | "danger" | "accent";
 
 const BADGE_TONES: Record<Tone, string> = {
-  neutral: "bg-surface-2 text-muted",
-  success: "bg-success-soft text-success",
-  warning: "bg-warning-soft text-warning",
-  danger: "bg-danger-soft text-danger",
-  accent: "bg-accent-soft text-accent",
+  neutral: "bg-surface-2 text-ink/70 ring-border-strong/70",
+  success: "bg-success-soft text-success ring-success/25",
+  warning: "bg-warning-soft text-warning ring-warning/25",
+  danger: "bg-danger-soft text-danger ring-danger/25",
+  accent: "bg-accent-soft text-accent ring-accent/25",
 };
 
 const DOT_TONES: Record<Tone, string> = {
@@ -153,7 +153,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap",
+        "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-[3px] text-[11px] leading-4 font-semibold whitespace-nowrap ring-1 ring-inset",
         mono && "font-mono",
         BADGE_TONES[tone],
       )}

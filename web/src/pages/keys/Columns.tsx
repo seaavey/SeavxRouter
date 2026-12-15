@@ -140,8 +140,13 @@ export function keyColumns({
       cell: (info) => {
         const row = info.row.original;
         return (
-          <span className="flex items-center gap-1.5">
-            <span className="font-medium text-ink">{row.name}</span>
+          <span className="flex min-w-0 flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-1.5">
+            <span
+              className="max-w-[104px] truncate font-medium text-ink min-[480px]:max-w-[180px] sm:max-w-none"
+              title={row.name}
+            >
+              {row.name}
+            </span>
             {row.revoked_at ? (
               <Badge tone="neutral">revoked</Badge>
             ) : (
@@ -210,7 +215,7 @@ export function keyColumns({
         const row = info.row.original;
         if (row.revoked_at) return <span className="text-faint">—</span>;
         return (
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex flex-nowrap items-center justify-end gap-1 sm:gap-1.5">
             <Button
               variant="ghost"
               size="sm"

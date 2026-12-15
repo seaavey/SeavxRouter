@@ -24,6 +24,28 @@ import {
 /** Kelas sel bisa berupa string tetap atau fungsi dari id kolom. */
 export type CellClassName = string | ((columnId: string) => string);
 
+/**
+ * Shared responsive column pattern: detail columns hide below a breakpoint
+ * instead of forcing horizontal scroll on phones. Hidden values must stay
+ * reachable in the row detail or detail page (see .agents responsive rule).
+ * Usage: cellClassName={(id) => `px-3 py-2 ${HIDE_BELOW.md[id] ?? ""}`}
+ * with a per-table map, or spread these classes directly.
+ */
+export const HIDE_BELOW = {
+  sm: "hidden sm:table-cell",
+  md: "hidden md:table-cell",
+  lg: "hidden lg:table-cell",
+} as const;
+
+/**
+ * Scroll box for tables. With the hide-below pattern above most tables fit
+ * a phone outright; this remains the fallback for genuinely wide tables,
+ * with contained overscroll so a swipe does not drag the whole page.
+ */
+export function TableScroll({ children }: { children: ReactNode }) {
+  return <div className="overflow-x-auto overscroll-x-contain">{children}</div>;
+}
+
 function cellClass(value: CellClassName | undefined, columnId: string) {
   const cls = typeof value === "function" ? value(columnId) : value;
   return cls ?? "";
@@ -44,7 +66,7 @@ function SortIcon({ direction }: { direction: false | "asc" | "desc" }) {
  */
 export function DataTableHead<T>({
   table,
-  rowClassName = "border-b border-border text-left text-[11.5px] text-muted",
+  rowClassName = "border-b border-border text-left text-[11px] tracking-wide text-faint uppercase",
   cellClassName = "px-3 py-2 font-medium whitespace-nowrap",
   sortable = "auto",
   scope,
@@ -69,7 +91,7 @@ export function DataTableHead<T>({
               <button
                 type="button"
                 onClick={header.column.getToggleSortingHandler()}
-                className="inline-flex items-center gap-1 rounded hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                className="inline-flex items-center gap-1 rounded tracking-wide uppercase hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
               >
                 {flexRender(header.column.columnDef.header, header.getContext())}
                 <SortIcon direction={header.column.getIsSorted()} />

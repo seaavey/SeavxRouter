@@ -77,13 +77,17 @@ export default function AuditPage() {
               <li key={e.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5 text-[12.5px]">
                 <span className="text-faint tabular-nums">{fmtTime(e.ts)}</span>
                 <span className="font-mono font-medium">{e.action}</span>
-                {e.target && <span className="font-mono text-muted">{e.target}</span>}
+                {e.target && (
+                  <span className="min-w-0 font-mono break-all text-muted">
+                    {e.target}
+                  </span>
+                )}
                 {e.detail && (
                   <span className="max-w-full truncate text-muted" title={e.detail}>
                     {e.detail}
                   </span>
                 )}
-                <span className="ml-auto text-[11px] text-faint">{e.actor}</span>
+                <span className="ml-auto shrink-0 text-[11px] text-faint">{e.actor}</span>
               </li>
             ))}
           </ul>

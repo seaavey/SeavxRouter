@@ -7,6 +7,7 @@ import {
   DataTableHead,
   DataTableRow,
   TablePagination,
+  TableScroll,
 } from "@/components/DataTable";
 import { accountsForRow, type ProviderRow } from "@/lib/providers";
 import { CollapsibleRegion } from "@/components/ui";
@@ -27,12 +28,12 @@ export default function ProviderTable({
 }) {
   return (
     <>
-      <div className="overflow-x-auto">
+      <TableScroll>
         <table className="w-full text-[13px]">
           <DataTableHead
             table={table}
             cellClassName={(id) =>
-              `px-3 py-2 font-medium whitespace-nowrap ${HEADER_HIDDEN[id] ?? ""}`
+              `px-2.5 py-2 font-medium whitespace-nowrap sm:px-3 ${HEADER_HIDDEN[id] ?? ""}`
             }
           />
           <tbody>
@@ -51,7 +52,7 @@ export default function ProviderTable({
             )}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
 
       <TablePagination table={table} unit="provider" />
     </>
@@ -67,7 +68,7 @@ function ProviderRows({ row, isOpen }: { row: Row<ProviderRow>; isOpen: boolean 
       <DataTableRow
         row={row}
         cellClassName={(id) =>
-          `px-3 py-2 align-middle ${CELL_HIDDEN[id] ?? ""}`
+          `px-2.5 py-2 align-middle sm:px-3 ${CELL_HIDDEN[id] ?? ""}`
         }
       />
       {region.mounted && (

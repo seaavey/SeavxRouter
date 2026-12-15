@@ -10,19 +10,25 @@ import type { ProviderModelRow } from "@/lib/providers";
 // Kolom centang sempit, nama model dapat sisa ruang, status dan aksi rapat di
 // kanan. Padding vertikal sedikit lebih lega supaya baris nyaman diklik dan
 // tombol aksi tidak terasa mepet garis pemisah.
+// Phones keep select, model, and actions; the status badge hides below sm
+// (the eye toggle in actions already shows visibility there).
 const HEAD_CLASS = (id: string) =>
-  `${id === "select" ? "w-10 px-4" : "px-3"} py-2 font-medium whitespace-nowrap`;
+  `${id === "select" ? "w-10 px-3 sm:px-4" : "px-2.5 sm:px-3"} py-2 font-medium whitespace-nowrap${
+    id === "status" ? " hidden sm:table-cell" : ""
+  }`;
 
 const CELL_CLASS = (id: string) => {
   switch (id) {
     case "select":
-      return "w-10 px-4 py-2 align-middle";
+      return "w-10 px-3 py-2 align-middle sm:px-4";
     case "id":
       return "px-2 py-2 align-middle";
+    case "status":
+      return "hidden px-3 py-2 align-middle sm:table-cell";
     case "actions":
-      return "px-4 py-2 align-middle";
+      return "px-3 py-2 align-middle sm:px-4";
     default:
-      return "px-3 py-2 align-middle";
+      return "px-2.5 py-2 align-middle sm:px-3";
   }
 };
 
@@ -38,11 +44,11 @@ export default function ModelsTable({
   return (
     <>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-left">
+        <table className="w-full text-left">
           <caption className="sr-only">Katalog model provider ini</caption>
           <DataTableHead
             table={table}
-            rowClassName="border-b border-border text-[11px] text-faint"
+            rowClassName="border-b border-border text-[11px] tracking-wide text-faint uppercase"
             cellClassName={HEAD_CLASS}
             scope="col"
           />

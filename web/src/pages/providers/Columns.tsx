@@ -70,12 +70,19 @@ export function useProviderColumns({
         header: "Provider",
         cell: (info) => {
           const row = info.row.original;
+          const dimmed = row.disabled || row.accountCount === 0;
           return (
-            <div className="flex items-center gap-2.5">
-              <ProviderAvatar name={row.name} baseUrl={row.baseUrl} size="sm" />
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className={dimmed ? "shrink-0 opacity-50" : "shrink-0"}>
+                <ProviderAvatar name={row.name} baseUrl={row.baseUrl} size="sm" />
+              </span>
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate text-[13px] font-medium text-ink">
+                  <span
+                    className={`truncate text-[13px] font-medium ${
+                      dimmed ? "text-muted" : "text-ink"
+                    }`}
+                  >
                     {formatProviderName(row.name)}
                   </span>
                   {row.type === "custom" && (
@@ -104,8 +111,8 @@ export function useProviderColumns({
           const row = info.row.original;
           if (row.modelsError) {
             return (
-              <span className="text-[12px] text-danger" title={row.modelsError}>
-                Gagal dimuat
+              <span title={row.modelsError}>
+                <Badge tone="danger">Gagal dimuat</Badge>
               </span>
             );
           }
@@ -128,9 +135,7 @@ export function useProviderColumns({
                 {row.accountCount}
               </span>
               {row.limitedCount > 0 && (
-                <span className="text-warning">
-                  {row.limitedCount} limited
-                </span>
+                <Badge tone="warning">{row.limitedCount} limited</Badge>
               )}
             </span>
           );
@@ -152,7 +157,7 @@ export function useProviderColumns({
           const row = info.row.original;
           const isOpen = expandedRef.current.has(row.name);
           return (
-            <div className="flex flex-wrap items-center justify-end gap-1">
+            <div className="flex flex-nowrap items-center justify-end gap-0.5 sm:gap-1">
               {row.loginSupported && onSignIn && (
                 <Button
                   size="sm"
@@ -173,7 +178,7 @@ export function useProviderColumns({
                     ? `Tutup detail ${row.name}`
                     : `Buka detail ${row.name}`
                 }
-                className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
               >
                 <ChevronDown
                   size={14}
@@ -187,10 +192,11 @@ export function useProviderColumns({
               <Link
                 to="/providers/$name"
                 params={{ name: row.name }}
-                className="inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 text-[12px] font-medium text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                aria-label={`Detail ${row.name}`}
+                className="hidden h-8 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[12px] font-medium whitespace-nowrap text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none min-[480px]:inline-flex"
               >
-                Detail
-                <ChevronRight size={13} aria-hidden="true" />
+                <span>Detail</span>
+                <ChevronRight size={14} aria-hidden="true" />
               </Link>
             </div>
           );

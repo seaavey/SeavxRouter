@@ -89,14 +89,21 @@ const COLUMNS: ColumnDef<LogEntry>[] = [
   },
 ];
 
+// Phones keep Waktu, Model, Status; latency/token/ID stay in Logs.
+const HIDE: Record<string, string> = {
+  latency: "hidden md:table-cell",
+  token: "hidden sm:table-cell",
+  id: "hidden md:table-cell",
+};
+
 const HEADER_CLASS = (id: string) =>
-  `px-4 py-1.5 font-medium${RIGHT_ALIGNED.has(id) ? " text-right" : ""}`;
+  `px-3 py-1.5 font-medium sm:px-4${RIGHT_ALIGNED.has(id) ? " text-right" : ""} ${HIDE[id] ?? ""}`;
 
 const CELL_CLASS = (id: string) => {
-  const base = "px-4 py-1.5";
+  const base = `px-3 py-1.5 sm:px-4 ${HIDE[id] ?? ""}`;
   if (id === "waktu")
     return `${base} whitespace-nowrap text-[11.5px] text-muted tabular-nums`;
-  if (id === "model") return `max-w-[220px] ${base}`;
+  if (id === "model") return `max-w-[104px] sm:max-w-[220px] ${base}`;
   if (id === "status")
     return `${base} text-right font-mono text-[11.5px] tabular-nums`;
   if (id === "latency")
@@ -177,10 +184,10 @@ export default function RecentRequestsCard({
       ) : (
         <>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] text-left">
+            <table className="w-full text-left">
               <DataTableHead
                 table={table}
-                rowClassName="border-b border-border text-[11px] text-faint"
+                rowClassName="border-b border-border text-[11px] tracking-wide text-faint uppercase"
                 cellClassName={HEADER_CLASS}
                 scope="col"
               />
