@@ -4,9 +4,9 @@ import cn from "@/lib/cn";
 import { explainStatus } from "./statusExplain";
 
 /**
- * Panel penjelasan status untuk request yang gagal (4xx/5xx): arti kode,
- * kemungkinan penyebab, fakta dari request ini, dan saran. Request sukses
- * tidak merender apa pun.
+ * Status explanation panel for a failed request (4xx/5xx): what the code
+ * means, likely causes, facts from this request, and advice. Successful
+ * requests render nothing.
  */
 export default function StatusExplanation({ detail }: { detail: LogEntry }) {
   const info = explainStatus(detail);
@@ -20,7 +20,7 @@ export default function StatusExplanation({ detail }: { detail: LogEntry }) {
 
   return (
     <section
-      aria-label="Penjelasan status"
+      aria-label="Status explanation"
       className={cn("rounded-lg border px-3 py-2.5 text-[13px]", panel)}
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -36,7 +36,7 @@ export default function StatusExplanation({ detail }: { detail: LogEntry }) {
       <p className="mt-1 text-pretty text-muted">{info.summary}</p>
 
       <p className="mt-2.5 text-[11.5px] font-medium text-ink">
-        Kemungkinan penyebab
+        Possible causes
       </p>
       <ul className="mt-1 space-y-0.5 text-[12px] text-muted">
         {info.causes.map((cause) => (
@@ -51,7 +51,7 @@ export default function StatusExplanation({ detail }: { detail: LogEntry }) {
 
       {info.hints.length > 0 && (
         <div className="mt-2.5 rounded-md border border-border/60 bg-bg/40 px-2.5 py-1.5">
-          <p className="text-[11.5px] font-medium text-ink">Dari request ini</p>
+          <p className="text-[11.5px] font-medium text-ink">From this request</p>
           <ul className="mt-0.5 space-y-0.5 text-[12px] text-muted">
             {info.hints.map((hint) => (
               <li key={hint} className="text-pretty">
@@ -63,7 +63,7 @@ export default function StatusExplanation({ detail }: { detail: LogEntry }) {
       )}
 
       <p className="mt-2.5 text-[12px] text-muted">
-        <span className="font-medium text-ink">Saran</span> {info.advice}
+        <span className="font-medium text-ink">Advice</span> {info.advice}
       </p>
     </section>
   );

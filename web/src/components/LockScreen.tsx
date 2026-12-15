@@ -88,12 +88,12 @@ export default function LockScreen({
         </h1>
 
         {info.isPending ? (
-          <p className="mt-1.5 text-[13px] leading-5 text-muted text-pretty">Memeriksa status server…</p>
+          <p className="mt-1.5 text-[13px] leading-5 text-muted text-pretty">Checking server status…</p>
         ) : mode === "api-key" ? (
           <form onSubmit={submitApiKey}>
             <p className="mt-1.5 text-[13px] leading-5 text-muted text-pretty">
-              Masukkan master API key server (cara lama, untuk deployment tanpa
-              admin password).
+              Enter the server master API key (the legacy option, for deployments
+              without an admin password).
             </p>
             <div className="mt-4">
               <Label htmlFor="lock-api-key" className="text-[13px]">
@@ -112,7 +112,7 @@ export default function LockScreen({
             </div>
             {errorText && <ErrorNote text={errorText} />}
             <SubmitButton busy={busy} disabled={!apiKey.trim()}>
-              Masuk
+              Sign in
             </SubmitButton>
             <div className="mt-2">
               <button
@@ -121,7 +121,7 @@ export default function LockScreen({
                 className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg text-[12.5px] text-muted underline-offset-2 transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
               >
                 <ShieldPlus size={13} aria-hidden="true" />
-                Kembali ke login password
+                Back to password sign-in
               </button>
             </div>
           </form>
@@ -130,21 +130,21 @@ export default function LockScreen({
             <p className="mt-1.5 text-[13px] leading-5 text-muted text-pretty">
               {needsSetup
                 ? setupAllowed
-                  ? "Belum ada admin password. Buat sekarang — hanya hash argon2id yang disimpan di server."
-                  : "Belum ada admin password. Setup langsung hanya bisa dari mesin server (127.0.0.1) tanpa proxy/tunnel. Dari sini, masuk pakai master API key lalu buat password di halaman Settings."
-                : "Masukkan admin password untuk membuka panel."}
+                  ? "No admin password yet. Create one now — only its argon2id hash is stored on the server."
+                  : "No admin password yet. Direct setup is only available from the server machine (127.0.0.1) without a proxy or tunnel. From here, sign in with the master API key, then create a password on the Settings page."
+                : "Enter the admin password to open the panel."}
             </p>
             {(needsSetup ? setupAllowed : info.data?.password_supported) && (
               <>
                 <div className="mt-4">
                   <Label htmlFor="lock-password" className="text-[13px]">
-                    {needsSetup ? "Admin password baru" : "Admin password"}
+                    {needsSetup ? "New admin password" : "Admin password"}
                   </Label>
                   <SecretInput
                     id="lock-password"
                     value={password}
                     onChange={setPassword}
-                    placeholder={needsSetup ? "minimal 8 karakter" : "••••••••"}
+                    placeholder={needsSetup ? "at least 8 characters" : "••••••••"}
                     autoComplete={needsSetup ? "new-password" : "current-password"}
                     show={showSecret}
                     onToggleShow={() => setShowSecret((v) => !v)}
@@ -153,7 +153,7 @@ export default function LockScreen({
                 {needsSetup && (
                   <div className="mt-3">
                     <Label htmlFor="lock-confirm" className="text-[13px]">
-                      Ulangi password
+                      Repeat password
                     </Label>
                     <Input
                       id="lock-confirm"
@@ -168,7 +168,7 @@ export default function LockScreen({
               </>
             )}
             {mismatch && (
-              <p role="alert" className="mt-2 text-[12.5px] text-danger">Konfirmasi belum sama.</p>
+              <p role="alert" className="mt-2 text-[12.5px] text-danger">The passwords don't match.</p>
             )}
             {errorText && <ErrorNote text={errorText} />}
             <SubmitButton
@@ -177,7 +177,7 @@ export default function LockScreen({
                 !password || (needsSetup && (password !== confirm || !setupAllowed))
               }
             >
-              {needsSetup ? "Buat password" : "Masuk"}
+              {needsSetup ? "Create password" : "Sign in"}
             </SubmitButton>
             <div className="mt-2">
               <button
@@ -186,7 +186,7 @@ export default function LockScreen({
                 className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg text-[12.5px] text-muted underline-offset-2 transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
               >
                 <KeyRound size={13} aria-hidden="true" />
-                Pakai master API key
+                Use master API key
               </button>
             </div>
           </form>
@@ -223,7 +223,7 @@ function SubmitButton({
       disabled={busy || disabled}
       className="mt-4 min-h-11 w-full rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
     >
-      {busy ? "Memeriksa…" : children}
+      {busy ? "Checking…" : children}
     </button>
   );
 }
@@ -266,7 +266,7 @@ function SecretInput({
       <button
         type="button"
         onClick={onToggleShow}
-        aria-label={show ? "Sembunyikan" : "Tampilkan"}
+        aria-label={show ? "Hide" : "Show"}
         aria-pressed={show}
         className="absolute top-1/2 right-0 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-muted transition-colors hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
       >

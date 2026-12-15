@@ -103,22 +103,22 @@ describe("Provider detail delete", () => {
       // parallel and the default 1s is tight under that load).
       const menuTrigger = await screen.findByRole(
         "button",
-        { name: "Aksi provider lainnya" },
+        { name: "More provider actions" },
         { timeout: 5000 },
       );
       fireEvent.click(menuTrigger);
       fireEvent.click(
-        await screen.findByRole("menuitem", { name: "Hapus provider" }),
+        await screen.findByRole("menuitem", { name: "Delete provider" }),
       );
       const dialog = await screen.findByRole("dialog");
-      expect(dialog.textContent).toContain('Hapus provider "Codex"?');
-      expect(dialog.textContent).toContain("belum tersedia di panel");
+      expect(dialog.textContent).toContain('Delete provider "Codex"?');
+      expect(dialog.textContent).toContain("not available in the panel yet");
       // Deleting applies immediately, so the dialog must not ask for a
       // restart.
       expect(dialog.textContent).not.toContain("restart");
 
       // Cancelling must not send the DELETE request.
-      fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       await waitFor(() => {
         expect(screen.queryByRole("dialog")).toBeNull();
       });
@@ -131,10 +131,10 @@ describe("Provider detail delete", () => {
       // Reopen and confirm: exactly one DELETE goes out, then the router
       // navigates back to the provider list.
       fireEvent.click(menuTrigger);
-      fireEvent.click(await screen.findByRole("menuitem", { name: "Hapus provider" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Delete provider" }));
       const reopened = await screen.findByRole("dialog");
       fireEvent.click(
-        within(reopened).getByRole("button", { name: "Hapus provider" }),
+        within(reopened).getByRole("button", { name: "Delete provider" }),
       );
 
       await waitFor(() => {
@@ -148,7 +148,7 @@ describe("Provider detail delete", () => {
       await vi.waitFor(() => {
         expect(
           document.querySelector("[data-sonner-toast]")?.textContent,
-        ).toContain("Provider Codex dihapus");
+        ).toContain("Provider Codex deleted");
       });
     } finally {
       queryClient.clear();

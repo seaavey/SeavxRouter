@@ -13,7 +13,7 @@ const acc = (over: Partial<AccountQuota>): AccountQuota => ({
 })
 
 describe('AccountTable', () => {
-  it('mengurutkan terpakai terendah dulu, bukan urutan server', () => {
+  it('sorts by lowest usage first, not server order', () => {
     render(
       <AccountTable
         accounts={[
@@ -41,7 +41,7 @@ describe('AccountTable', () => {
     expect(screen.getByText('banned')).toBeTruthy()
   })
 
-  it('kolom Terpakai menampilkan window terpanas akun', () => {
+  it('the Used column shows the account hottest window', () => {
     render(
       <AccountTable
         accounts={[
@@ -57,10 +57,10 @@ describe('AccountTable', () => {
     )
     expect(screen.getByText('90%')).toBeTruthy()
     expect(screen.getByText('+1')).toBeTruthy()
-    expect(screen.getByRole('progressbar', { name: 'weekly terpakai' })).toBeTruthy()
+    expect(screen.getByRole('progressbar', { name: 'weekly used' })).toBeTruthy()
   })
 
-  it('expand membuka detail lengkap: tier, ID, dan semua window', () => {
+  it('expanding opens the full detail: tier, ID, and every window', () => {
     render(
       <AccountTable
         accounts={[
@@ -78,9 +78,9 @@ describe('AccountTable', () => {
     )
     // Detail belum terbuka: tier dan window kedua belum tampil.
     expect(screen.queryByText('personal_professional_trial')).toBeNull()
-    expect(screen.queryByText('5h terpakai')).toBeNull()
+    expect(screen.queryByText('5h used')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: /detail multi@x\.y/ }))
+    fireEvent.click(screen.getByRole('button', { name: /details for multi@x\.y/ }))
 
     expect(screen.getByText('personal_professional_trial')).toBeTruthy()
     expect(screen.getByText('acc-123')).toBeTruthy()
@@ -88,7 +88,7 @@ describe('AccountTable', () => {
     expect(screen.getByText('weekly')).toBeTruthy()
   })
 
-  it('animasi tutup: detail tetap ter-mount sesaat lalu hilang dari DOM', async () => {
+  it('close animation: detail stays mounted briefly, then leaves the DOM', async () => {
     render(
       <AccountTable
         accounts={[
@@ -100,10 +100,10 @@ describe('AccountTable', () => {
         ]}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: /detail multi@x\.y/ }))
+    fireEvent.click(screen.getByRole('button', { name: /details for multi@x\.y/ }))
     expect(screen.getByText('personal_professional_trial')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: /Tutup detail multi@x\.y/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Close details for multi@x\.y/ }))
     // Masih tampil selama animasi tutup berjalan.
     expect(screen.getByText('personal_professional_trial')).toBeTruthy()
     await waitFor(() => {
@@ -111,7 +111,7 @@ describe('AccountTable', () => {
     })
   })
 
-  it('hanya 10 baris pertama tampil sampai "Tampilkan semua" ditekan', () => {
+  it('shows only the first 10 rows until "Show all" is pressed', () => {
     const accounts = Array.from({ length: 11 }, (_, i) =>
       acc({
         email: `akun${String(i).padStart(2, '0')}@x.y`,
@@ -121,13 +121,13 @@ describe('AccountTable', () => {
     render(<AccountTable accounts={accounts} />)
 
     expect(screen.queryByText('akun10@x.y')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Tampilkan semua 11 akun/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Show all 11 accounts/ }))
     expect(screen.getByText('akun10@x.y')).toBeTruthy()
   })
 
-  it('menampilkan kerangka saat pending, bukan empty state', () => {
+  it('shows a skeleton while pending, not the empty state', () => {
     render(<AccountTable accounts={[]} pending />)
-    expect(screen.getByRole('status').textContent).toContain('Memuat akun…')
-    expect(screen.queryByText('Tidak ada akun terdeteksi')).toBeNull()
+    expect(screen.getByRole('status').textContent).toContain('Loading accounts…')
+    expect(screen.queryByText('No accounts detected')).toBeNull()
   })
 })

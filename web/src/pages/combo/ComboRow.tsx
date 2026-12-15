@@ -27,7 +27,7 @@ function memberId(index: number, model: string): string {
   return `${index}:${model}`;
 }
 
-/** Sukses / gagal / dilewati in one compact right-aligned column. */
+/** Succeeded / failed / skipped in one compact right-aligned column. */
 function OutcomeCounters({
   stat,
   className,
@@ -41,13 +41,13 @@ function OutcomeCounters({
         "shrink-0 text-[12px] whitespace-nowrap text-muted tabular-nums",
         className,
       )}
-      title={`${fmtNum(stat.successes)} sukses, ${fmtNum(stat.failures)} gagal${stat.skipped > 0 ? `, ${fmtNum(stat.skipped)} dilewati (cooldown)` : ""} sejak server berjalan`}
+      title={`${fmtNum(stat.successes)} succeeded, ${fmtNum(stat.failures)} failed${stat.skipped > 0 ? `, ${fmtNum(stat.skipped)} skipped (cooldown)` : ""} since server start`}
     >
-      {fmtNum(stat.successes)} sukses ·{" "}
+      {fmtNum(stat.successes)} succeeded ·{" "}
       <span className={cn(stat.failures > 0 && "text-danger")}>
-        {fmtNum(stat.failures)} gagal
+        {fmtNum(stat.failures)} failed
       </span>
-      {stat.skipped > 0 && ` · ${fmtNum(stat.skipped)} dilewati`}
+      {stat.skipped > 0 && ` · ${fmtNum(stat.skipped)} skipped`}
     </span>
   );
 }
@@ -121,7 +121,7 @@ export default function ComboRow({
   const extraCount = order.length - 2;
   const preview =
     order.length === 0
-      ? "Belum ada model anggota"
+      ? "No member models yet"
       : [order.slice(0, 2).join(" → "), ...(extraCount > 0 ? [`+${extraCount}`] : [])].join(
           " · ",
         );
@@ -142,7 +142,7 @@ export default function ComboRow({
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          aria-label={`${expanded ? "Tutup" : "Buka"} combo ${name}`}
+          aria-label={`${expanded ? "Close" : "Open"} combo ${name}`}
           className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 rounded-lg px-1.5 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         >
           <span className="flex w-4 shrink-0 justify-center">
@@ -159,7 +159,7 @@ export default function ComboRow({
             {name}
           </span>
           <span className="shrink-0 text-[12px] text-muted tabular-nums">
-            {order.length} model
+            {order.length} models
           </span>
           <span
             className="min-w-0 basis-full truncate pl-5.5 font-mono text-[12px] text-faint md:flex-1 md:basis-auto md:pl-0"
@@ -171,10 +171,10 @@ export default function ComboRow({
 
         {(dirty || totalFailures > 0) && (
           <div className="flex shrink-0 items-center gap-3 text-[12px] whitespace-nowrap">
-            {dirty && <span className="text-warning">Belum disimpan</span>}
+            {dirty && <span className="text-warning">Unsaved</span>}
             {totalFailures > 0 && (
               <span className="text-danger tabular-nums">
-                {fmtNum(totalFailures)} gagal
+                {fmtNum(totalFailures)} failed
               </span>
             )}
           </div>
@@ -195,8 +195,8 @@ export default function ComboRow({
             variant="icon"
             size="sm"
             onClick={onDelete}
-            aria-label={`Hapus combo ${name}`}
-            title="Hapus"
+            aria-label={`Delete combo ${name}`}
+            title="Delete"
             className="border-transparent bg-transparent text-muted hover:bg-danger-soft hover:text-danger"
           >
             <Trash2 size={14} aria-hidden="true" />
@@ -210,18 +210,18 @@ export default function ComboRow({
             <div className="border-t border-border">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-2.5 py-1.5">
                 <p className="text-[12px] font-medium text-muted">
-                  Prioritas fallback
+                  Fallback priority
                 </p>
                 {(stats ?? []).length > 0 && (
                   <p className="text-[11.5px] text-faint">
-                    Sukses · gagal · dilewati sejak server berjalan
+                    Succeeded · failed · skipped since server start
                   </p>
                 )}
               </div>
 
               {order.length === 0 ? (
                 <p className="px-2.5 py-2 text-[13px] text-muted">
-                  Belum ada model anggota
+                  No member models yet
                 </p>
               ) : (
                 <DndContext
@@ -255,7 +255,7 @@ export default function ComboRow({
               {orphanStats.length > 0 && (
                 <div className="border-t border-border px-2.5 py-1.5">
                   <p className="text-[11px] font-medium text-faint">
-                    Tidak lagi jadi anggota · statistik tetap tercatat
+                    No longer a member · stats still recorded
                   </p>
                   <ul className="mt-0.5 space-y-0.5">
                     {orphanStats.map((s) => (
@@ -279,7 +279,7 @@ export default function ComboRow({
                 {dirty ? (
                   <>
                     <span className="mr-auto text-[12px] text-warning">
-                      Urutan belum disimpan
+                      Order not saved yet
                     </span>
                     <Button
                       variant="ghost"
@@ -288,16 +288,16 @@ export default function ComboRow({
                       disabled={saving}
                     >
                       <RotateCcw size={14} aria-hidden="true" />
-                      Batal
+                      Cancel
                     </Button>
                     <Button size="sm" onClick={onSave} disabled={saving}>
-                      {saving ? "Menyimpan…" : "Simpan urutan"}
+                      {saving ? "Saving…" : "Save order"}
                     </Button>
                   </>
                 ) : (
                   <p className="text-[12px] text-muted">
-                    {fmtNum(totalSkipped)} percobaan dilewati karena model
-                    sedang cooldown.
+                    {fmtNum(totalSkipped)} attempts skipped because the model is
+                    in cooldown.
                   </p>
                 )}
               </div>

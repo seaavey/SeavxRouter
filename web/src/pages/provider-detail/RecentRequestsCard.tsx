@@ -25,12 +25,12 @@ import TableRowsSkeleton from "@/components/skeletons/shared/TableRowsSkeleton";
 
 const RIGHT_ALIGNED = new Set(["status", "latency", "token", "id"]);
 
-// Ringkasan satu request: hanya ID yang dipakai sebagai penanda baris, detail
-// lengkapnya ada di halaman Logs.
+// One-request summary: only the ID marks the row; full detail
+// lives on the Logs page.
 const COLUMNS: ColumnDef<LogEntry>[] = [
   {
     id: "waktu",
-    header: "Waktu",
+    header: "Time",
     cell: ({ row }) => fmtTime(row.original.timestamp),
   },
   {
@@ -50,7 +50,7 @@ const COLUMNS: ColumnDef<LogEntry>[] = [
     header: "Status",
     cell: ({ row }) => {
       const { status } = row.original;
-      // Warna status mengikuti kelas 5xx / 4xx / 2xx, bukan kolomnya.
+      // Status color follows the 5xx / 4xx / 2xx class, not the column.
       const tone =
         status >= 500
           ? "text-danger"
@@ -89,7 +89,7 @@ const COLUMNS: ColumnDef<LogEntry>[] = [
   },
 ];
 
-// Phones keep Waktu, Model, Status; latency/token/ID stay in Logs.
+// Phones keep Time, Model, Status; latency/token/ID stay in Logs.
 const HIDE: Record<string, string> = {
   latency: "hidden md:table-cell",
   token: "hidden sm:table-cell",
@@ -114,9 +114,9 @@ const CELL_CLASS = (id: string) => {
 };
 
 /**
- * Kartu "Recent requests": snapshot log operator + live-tail SSE yang sudah
- * digabung dan di-dedupe halaman induk. Tabel hanya menampilkan ringkasan,
- * dibagi per halaman supaya kartu tidak memanjang.
+ * "Recent requests" card: operator log snapshot + SSE live tail already
+ * merged and de-duped by the parent page. The table only shows a summary,
+ * paginated so the card does not grow long.
  */
 export default function RecentRequestsCard({
   logs,
@@ -142,17 +142,17 @@ export default function RecentRequestsCard({
       title="Recent requests"
       subtitle={
         loading
-          ? "Memuat log…"
+          ? "Loading logs…"
           : logs.length > 0
-            ? `${fmtNum(logs.length)} request terbaru untuk provider ini`
-            : "Belum ada request tercatat untuk provider ini"
+            ? `${fmtNum(logs.length)} latest requests for this provider`
+            : "No requests recorded for this provider yet"
       }
       actions={
         <Link
           to="/logs"
           className="inline-flex items-center gap-0.5 text-[12px] font-medium text-accent hover:underline"
         >
-          Semua logs
+          All logs
           <ChevronRight size={12} aria-hidden="true" />
         </Link>
       }
@@ -177,8 +177,8 @@ export default function RecentRequestsCard({
       ) : logs.length === 0 ? (
         <div className="px-4 py-3">
           <EmptyState
-            title="Belum ada request"
-            hint="Tidak ada request tercatat untuk provider ini di 100 log terakhir. Request baru akan muncul di sini secara langsung lewat live stream."
+            title="No requests yet"
+            hint="No requests recorded for this provider in the last 100 logs. New requests will appear here live via the stream."
           />
         </div>
       ) : (
@@ -205,13 +205,13 @@ export default function RecentRequestsCard({
           </div>
           <TablePagination
             table={table}
-            unit="permintaan"
+            unit="requests"
             compact
             pageSizeOptions={[10, 15, 25]}
             labels={{
-              previous: "Halaman request sebelumnya",
-              next: "Halaman request berikutnya",
-              pageSize: "Baris request per halaman",
+              previous: "Previous request page",
+              next: "Next request page",
+              pageSize: "Request rows per page",
             }}
           />
         </>

@@ -47,7 +47,7 @@ export function LineChart({
   xLabelEvery,
   area = false,
   dots = false,
-  emptyLabel = "Tidak ada data pada rentang ini.",
+  emptyLabel = "No data in this range.",
   ariaLabel,
 }: {
   points: ChartPoint[];
@@ -377,7 +377,7 @@ export function LineChart({
           </p>
           <p className="whitespace-nowrap text-[13px] font-medium tabular-nums text-ink">
             {activePoint.value === null
-              ? "Tidak ada data"
+              ? "No data"
               : `${format(activePoint.value)}${unit}`}
           </p>
           {activePoint.value !== null &&
@@ -403,7 +403,7 @@ export function LineChart({
           menelusuri titik. */}
       <button
         type="button"
-        aria-label={`${ariaLabel}. Tekan panah kiri atau kanan untuk menelusuri nilai.`}
+        aria-label={`${ariaLabel}. Press the left or right arrow key to browse values.`}
         className="absolute inset-0 cursor-crosshair rounded-md focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         onPointerMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
@@ -446,7 +446,7 @@ export function LineChart({
         {activePoint
           ? `${activePoint.detail ?? activePoint.key}: ${
               activePoint.value === null
-                ? "tidak ada data"
+                ? "no data"
                 : format(activePoint.value) + unit
             }`
           : ""}

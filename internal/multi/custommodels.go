@@ -232,19 +232,19 @@ func ValidateCustomModelID(raw string) (string, error) {
 	id := strings.TrimSpace(raw)
 	provider, bare, ok := strings.Cut(id, "/")
 	if !ok || provider == "" || bare == "" {
-		return "", fmt.Errorf("model id %q harus berbentuk provider/model", raw)
+		return "", fmt.Errorf("model id %q must be in provider/model form", raw)
 	}
 	if provider == strings.TrimSuffix(ComboPrefix, "/") {
-		return "", fmt.Errorf("model id %q memakai prefix %q yang dicadangkan untuk combo", raw, ComboPrefix)
+		return "", fmt.Errorf("model id %q uses the %q prefix, which is reserved for combos", raw, ComboPrefix)
 	}
 	if len(id) > 256 {
-		return "", errors.New("model id terlalu panjang (maks 256 karakter)")
+		return "", errors.New("model id is too long (max 256 characters)")
 	}
 	if strings.IndexFunc(id, unicode.IsSpace) >= 0 || strings.ContainsAny(id, "\r\n") {
-		return "", fmt.Errorf("model id %q tidak boleh mengandung spasi", raw)
+		return "", fmt.Errorf("model id %q must not contain spaces", raw)
 	}
 	if strings.HasPrefix(bare, "/") || strings.HasSuffix(id, "/") {
-		return "", fmt.Errorf("model id %q tidak valid", raw)
+		return "", fmt.Errorf("model id %q is invalid", raw)
 	}
 	return id, nil
 }

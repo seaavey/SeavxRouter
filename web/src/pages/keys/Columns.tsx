@@ -37,7 +37,7 @@ function UsageLine({ label, value }: { label: string; value: string }) {
 }
 
 /**
- * "Bulan ini" cell: month-to-date cost plus, when the key has a limit, one
+ * "This month" cell: month-to-date cost plus, when the key has a limit, one
  * rounded percent driving both the badge and the bar. The button opens the
  * full breakdown; the button element doubles as the popover anchor.
  */
@@ -57,7 +57,7 @@ function UsageCell({ tenantKey, usage }: { tenantKey: TenantKey; usage?: KeyUsag
       <div className="flex items-center gap-2">
         <button
           type="button"
-          aria-label={`Lihat pemakaian ${tenantKey.name}`}
+          aria-label={`View usage for ${tenantKey.name}`}
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={(event) => {
@@ -75,41 +75,41 @@ function UsageCell({ tenantKey, usage }: { tenantKey: TenantKey; usage?: KeyUsag
           value={pct}
           className="mt-1 max-w-[7rem]"
           indicatorClassName={barTone}
-          aria-label={`Pemakaian ${tenantKey.name}`}
+          aria-label={`Usage for ${tenantKey.name}`}
         />
       )}
       <PopoverPanel
         open={open}
         anchor={anchor}
-        label={`Pemakaian ${tenantKey.name}`}
+        label={`Usage for ${tenantKey.name}`}
         onClose={() => setOpen(false)}
       >
         <dl className="space-y-1.5">
-          <UsageLine label="Biaya" value={fmtUsd(usage.cost_usd)} />
-          <UsageLine label="Token" value={fmtNum(usage.total_tokens)} />
-          <UsageLine label="Request" value={fmtNum(usage.requests)} />
+          <UsageLine label="Cost" value={fmtUsd(usage.cost_usd)} />
+          <UsageLine label="Tokens" value={fmtNum(usage.total_tokens)} />
+          <UsageLine label="Requests" value={fmtNum(usage.requests)} />
           <UsageLine
-            label="% budget"
+            label="% of budget"
             value={
               tenantKey.budget_usd > 0 && budgetPct !== undefined
                 ? `${Math.round(budgetPct)}%`
-                : "tanpa batas"
+                : "no limit"
             }
           />
           <UsageLine
-            label="% limit token"
+            label="% of token limit"
             value={
               tenantKey.limit_token > 0 && tokenPct !== undefined
                 ? `${Math.round(tokenPct)}%`
-                : "tanpa batas"
+                : "no limit"
             }
           />
           <UsageLine
-            label="Sisa budget"
+            label="Remaining budget"
             value={
               tenantKey.budget_usd > 0
                 ? fmtUsd(Math.max(0, tenantKey.budget_usd - usage.cost_usd))
-                : "tanpa batas"
+                : "no limit"
             }
           />
         </dl>
@@ -136,7 +136,7 @@ export function keyColumns({
 }) {
   return [
     columnHelper.accessor("name", {
-      header: "Nama",
+      header: "Name",
       cell: (info) => {
         const row = info.row.original;
         return (
@@ -150,7 +150,7 @@ export function keyColumns({
             {row.revoked_at ? (
               <Badge tone="neutral">revoked</Badge>
             ) : (
-              <Badge tone="success">aktif</Badge>
+              <Badge tone="success">active</Badge>
             )}
           </span>
         );
@@ -172,7 +172,7 @@ export function keyColumns({
         return budget > 0 ? (
           <span className="tabular-nums">{fmtUsd(budget)}</span>
         ) : (
-          <span className="text-faint">tanpa batas</span>
+          <span className="text-faint">no limit</span>
         );
       },
     }),
@@ -182,15 +182,15 @@ export function keyColumns({
       cell: (info) => {
         const limit = info.getValue();
         return limit > 0 ? (
-          <span className="tabular-nums">{fmtNum(limit)} token</span>
+          <span className="tabular-nums">{fmtNum(limit)} tokens</span>
         ) : (
-          <span className="text-faint">tanpa batas</span>
+          <span className="text-faint">no limit</span>
         );
       },
     }),
     columnHelper.display({
       id: "usage",
-      header: "Bulan ini",
+      header: "This month",
       enableSorting: false,
       cell: (info) => {
         const row = info.row.original;
@@ -203,14 +203,14 @@ export function keyColumns({
       },
     }),
     columnHelper.accessor("created_at", {
-      header: "Dibuat",
+      header: "Created",
       cell: (info) => (
         <span className="text-muted">{fmtTime(info.getValue())}</span>
       ),
     }),
     columnHelper.display({
       id: "actions",
-      header: () => <span className="sr-only">Aksi</span>,
+      header: () => <span className="sr-only">Actions</span>,
       cell: (info) => {
         const row = info.row.original;
         if (row.revoked_at) return <span className="text-faint">—</span>;

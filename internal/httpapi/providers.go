@@ -41,13 +41,13 @@ var builtinProviderNames = map[string]bool{
 func normalizeCustomProviderName(raw string) (string, error) {
 	name := strings.ToLower(strings.TrimSpace(raw))
 	if !customProviderNameRE.MatchString(name) {
-		return "", errors.New("nama provider harus diawali huruf dan hanya memakai a-z, 0-9, _ atau - (maks 32 karakter)")
+		return "", errors.New("provider name must start with a letter and use only a-z, 0-9, _ or - (max 32 characters)")
 	}
 	if builtinProviderNames[name] {
-		return "", errors.New("nama provider ini sudah bawaan; gunakan login provider tersebut")
+		return "", errors.New("this provider name is built in; use that provider's sign-in instead")
 	}
 	if reservedCustomNames[name] {
-		return "", errors.New("nama provider ini dicadangkan")
+		return "", errors.New("this provider name is reserved")
 	}
 	return name, nil
 }
@@ -58,10 +58,10 @@ func normalizeCustomBaseURL(raw string) (string, error) {
 	base := strings.TrimRight(strings.TrimSpace(raw), "/")
 	u, err := url.Parse(base)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", errors.New("base URL tidak valid: gunakan http(s)://host[/path]")
+		return "", errors.New("invalid base URL: use http(s)://host[/path]")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("base URL tidak boleh memuat query string atau fragment")
+		return "", errors.New("base URL must not contain a query string or fragment")
 	}
 	return base, nil
 }
@@ -99,7 +99,7 @@ func (s *Server) providerAccounts() providerAccountsStore {
 func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Request) {
 	accounts := s.providerAccounts()
 	if accounts == nil {
-		writeError(w, &apiError{http.StatusServiceUnavailable, "menambah provider belum diaktifkan di server ini", "server_error", "providers_unavailable"})
+		writeError(w, &apiError{http.StatusServiceUnavailable, "adding providers is not enabled on this server", "server_error", "providers_unavailable"})
 		return
 	}
 	var req struct {
@@ -110,7 +110,7 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 		ProbeMod string `json:"probe_model"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeError(w, &apiError{http.StatusBadRequest, "body JSON tidak valid", "invalid_request_error", "invalid_json"})
+		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_json"})
 		return
 	}
 
@@ -126,20 +126,20 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 	}
 	key := strings.TrimSpace(req.APIKey)
 	if key == "" {
-		writeError(w, &apiError{http.StatusBadRequest, "API key wajib diisi", "invalid_request_error", "missing_api_key"})
+		writeError(w, &apiError{http.StatusBadRequest, "API key is required", "invalid_request_error", "missing_api_key"})
 		return
 	}
 	switch req.Type {
 	case "", "openai", "anthropic":
 	default:
-		writeError(w, &apiError{http.StatusBadRequest, "tipe API harus openai atau anthropic", "invalid_request_error", "invalid_type"})
+		writeError(w, &apiError{http.StatusBadRequest, "API type must be openai or anthropic", "invalid_request_error", "invalid_type"})
 		return
 	}
 
 	// Refuse to silently repoint an existing provider at a different endpoint.
 	existing, err := accounts.Load()
 	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, auth.ErrNoAccounts) {
-		writeError(w, &apiError{http.StatusInternalServerError, "tidak dapat membaca kredensial: " + err.Error(), "server_error", "auth_load_failed"})
+		writeError(w, &apiError{http.StatusInternalServerError, "could not read credentials: " + err.Error(), "server_error", "auth_load_failed"})
 		return
 	}
 	for _, a := range existing {
@@ -147,7 +147,7 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 			continue
 		}
 		if a.BaseURL != "" && a.BaseURL != base {
-			writeError(w, &apiError{http.StatusConflict, "provider " + name + " sudah menunjuk ke " + a.BaseURL + "; hapus dulu sebelum menambah ulang", "invalid_request_error", "provider_conflict"})
+			writeError(w, &apiError{http.StatusConflict, "provider " + name + " already points to " + a.BaseURL + "; delete it before adding it again", "invalid_request_error", "provider_conflict"})
 			return
 		}
 	}
@@ -158,13 +158,13 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 	models, note, probeErr := upstream.ProbeKey(ctx, name, base, key, strings.TrimSpace(req.ProbeMod))
 	cancel()
 	if probeErr != nil {
-		writeError(w, &apiError{http.StatusUnprocessableEntity, "API key gagal diverifikasi: " + probeErr.Error(), "invalid_request_error", "probe_failed"})
+		writeError(w, &apiError{http.StatusUnprocessableEntity, "API key verification failed: " + probeErr.Error(), "invalid_request_error", "probe_failed"})
 		return
 	}
 
 	acct := &auth.Auth{Provider: name, AccessToken: key, BaseURL: base}
 	if err := accounts.Save([]*auth.Auth{acct}); err != nil {
-		writeError(w, &apiError{http.StatusInternalServerError, "tidak dapat menyimpan kredensial: " + err.Error(), "server_error", "auth_save_failed"})
+		writeError(w, &apiError{http.StatusInternalServerError, "could not save credentials: " + err.Error(), "server_error", "auth_save_failed"})
 		return
 	}
 
@@ -256,11 +256,11 @@ func (s *Server) handleAdminSetProviderDisabled(w http.ResponseWriter, r *http.R
 		Disabled *bool `json:"disabled"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeError(w, &apiError{http.StatusBadRequest, "body JSON tidak valid atau field disabled bukan boolean", "invalid_request_error", "invalid_request"})
+		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body or the disabled field is not a boolean", "invalid_request_error", "invalid_request"})
 		return
 	}
 	if req.Disabled == nil {
-		writeError(w, &apiError{http.StatusBadRequest, "field disabled wajib diisi (true atau false)", "invalid_request_error", "invalid_request"})
+		writeError(w, &apiError{http.StatusBadRequest, "the disabled field is required (true or false)", "invalid_request_error", "invalid_request"})
 		return
 	}
 

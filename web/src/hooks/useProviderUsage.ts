@@ -24,9 +24,9 @@ import {
 } from "@/lib/providerRanges";
 
 /**
- * Rincian token untuk tooltip: input (prompt), output (completion), dan cache
- * read. `prompt_tokens` sudah termasuk token yang dibaca dari cache, jadi
- * baris "Input" ditampilkan sebagai sisa non-cache supaya Input + Cache =
+ * Token breakdown for the tooltip: input (prompt), output (completion),
+ * and cache read. `prompt_tokens` already includes cache-read tokens, so
+ * the "Input" row shows the non-cache remainder, keeping Input + Cache =
  * prompt.
  */
 function tokenBreakdown(r: UsageGroup): { label: string; value: string }[] {
@@ -50,8 +50,8 @@ function tokenBreakdown(r: UsageGroup): { label: string; value: string }[] {
  */
 export default function useProviderUsage(name: string) {
   const [rangeChoice, setRangeChoice] = useState<RangeChoice>("auto");
-  // Data tanpa batas awal (usageAllTimeQueryOptions) dipakai untuk memilih
-  // rentang otomatis dan untuk tab "Semua".
+  // Unbounded data (usageAllTimeQueryOptions) drives the automatic range
+  // choice and the "All" tab.
   const allTimeQ = useQuery(usageAllTimeQueryOptions(name));
 
   const lastUsageDay = useMemo(() => {
@@ -67,18 +67,18 @@ export default function useProviderUsage(name: string) {
     ? utcDayToLocalKey(lastUsageDay)
     : undefined;
 
-  // Rentang 'auto' baru bisa dihitung setelah riwayat pemakaian datang. Sampai
-  // itu undefined, sehingga tidak ada query '7d' yang ikut ditembak lalu
-  // diganti '30d' sesaat kemudian.
+  // The 'auto' range can only be resolved once usage history arrives.
+  // Until then it is undefined, so no '7d' query fires only to be replaced
+  // by '30d' a moment later.
   const range = useMemo<UsageRange | "all" | undefined>(() => {
     if (rangeChoice !== "auto") return rangeChoice;
     return allTimeQ.data ? autoRangeFor(allTimeQ.data.data ?? []) : undefined;
   }, [rangeChoice, allTimeQ.data]);
 
-  // Rentang efektif: saat 'auto', pilih rentang nyata dari pemakaian terakhir
-  // provider supaya kartu tidak menampilkan "0" yang membingungkan. Data tanpa
-  // batas awal (usageAllTimeQueryOptions) dipakai untuk keputusan itu dan tab
-  // "Semua". Query detail memakai rentang efektif, bukan 'auto'.
+  // Effective range: under 'auto', pick a real range from the provider's
+  // last usage so the card does not show a confusing "0". Unbounded data
+  // (usageAllTimeQueryOptions) drives that decision and the "All" tab.
+  // Detail queries use the effective range, not 'auto'.
   const effectiveRange: UsageRange | "all" | undefined =
     rangeChoice === "auto" ? range : rangeChoice;
   const detailUsageQ = useQuery({
@@ -95,8 +95,8 @@ export default function useProviderUsage(name: string) {
     [detailUsageQ.data, name],
   );
 
-  // Rentang "Semua": totals diturunkan dari baris harian tanpa batas awal,
-  // karena /v1/usage?group_by=day sudah memuat jumlah, token, dan biaya.
+  // "All" range: totals are derived from the unbounded daily rows, since
+  // /v1/usage?group_by=day already carries counts, tokens, and cost.
   const allTimeRow = useMemo<UsageGroup | undefined>(() => {
     const days = allTimeQ.data?.data ?? [];
     if (days.length === 0) return undefined;
@@ -130,15 +130,16 @@ export default function useProviderUsage(name: string) {
   const rangeDays =
     RANGES.find((r) => r.value === range)?.days ??
     AUTO_DAYS[range === undefined || range === "all" ? AUTO_RANGE : range];
-  // Granularitas mengikuti rentang efektif: 24 jam dibaca per jam, sisanya
-  // per hari. Saat 'auto' belum ditentukan, AUTO_RANGE (harian) dipakai.
+  // Granularity follows the effective range: 24 hours reads hourly, the
+  // rest daily. While 'auto' is unresolved, AUTO_RANGE (daily) is used.
   const granularity = usageGranularity(effectiveRange ?? AUTO_RANGE);
   const bucketHours = 24;
-  // Saat 'auto' belum ditentukan, placeholderData dari query animasi belum ada:
-  // pakai data bucket apa pun dari cache agar grafik tidak berkedip kosong.
+  // While 'auto' is unresolved there is no placeholderData from the
+  // animation query yet: use any cached bucket data so the chart does not
+  // flash empty.
   const usageRows = detailBucketsQ.data?.data ?? [];
-  // Titik harian: untuk "Semua", tampilkan N hari terakhir yang memuat data
-  // (dibatasi 30) supaya sumbu-X tetap terbaca walau riwayat bertahun-tahun.
+  // Daily points: for "All", show the last N days that hold data (capped
+  // at 30) so the X axis stays readable even with years of history.
   const dailySlice = useMemo(() => {
     if (rangeChoice !== "all") return usageRows;
     const used = usageRows.filter((d) => d.requests > 0 || d.total_tokens > 0);
@@ -151,9 +152,9 @@ export default function useProviderUsage(name: string) {
         : dailyPoints(dailySlice, rangeDays, (r) => r.requests),
     [dailySlice, rangeDays, granularity],
   );
-  // Rincian token: input (prompt), output (completion), dan cache read.
-  // `prompt_tokens` sudah termasuk token yang dibaca dari cache, jadi baris
-  // "Input" ditampilkan sebagai sisa non-cache supaya Input + Cache = prompt.
+  // Token breakdown: input (prompt), output (completion), and cache read.
+  // `prompt_tokens` already includes cache-read tokens, so the "Input"
+  // row shows the non-cache remainder, keeping Input + Cache = prompt.
   const tokenPoints = useMemo(
     () =>
       granularity === "hour"
@@ -174,18 +175,18 @@ export default function useProviderUsage(name: string) {
   const hasDailyData = requestPoints.some(
     (p) => p.value !== null && p.value > 0,
   );
-  // Saat ganti rentang, placeholderData dari rentang sebelumnya dipakai supaya
-  // grafik tetap tergambar. Kerangka hanya muncul bila memang belum ada data
-  // sama sekali, jadi tab tidak berkedip kosong lalu terisi.
+  // When switching ranges, placeholderData from the previous range keeps
+  // the chart drawn. The skeleton only appears when there is no data at
+  // all, so tabs do not flash empty then fill in.
   const dailyLoading = detailBucketsQ.isPending && !detailBucketsQ.data;
 
-  // Hint untuk kartu metrik: menyebut rentang yang dipakai, dan bila pemakaian
-  // terakhir di luar rentang itu, beri tahu tanggalnya — supaya "0" tidak
-  // terbaca sebagai "provider tidak pernah dipakai".
+  // Hint for the metric cards: name the range in use, and when the last
+  // usage falls outside it, give that date — so "0" does not read as
+  // "this provider was never used".
   const rangeLabel =
     rangeChoice === "all"
-      ? "semua waktu"
-      : (RANGES.find((r) => r.value === range)?.label ?? "terakhir");
+      ? "all time"
+      : (RANGES.find((r) => r.value === range)?.label ?? "period");
   const outsideRange =
     rangeChoice !== "all" &&
     lastUsageLocalDay !== undefined &&
@@ -193,15 +194,15 @@ export default function useProviderUsage(name: string) {
       (RANGES.find((r) => r.value === range)?.days ??
         AUTO_DAYS[range === undefined || range === "all" ? AUTO_RANGE : range]);
   const emptyHint = outsideRange
-    ? `Terakhir dipakai ${fmtDayKey(lastUsageLocalDay as string)}`
+    ? `Last used ${fmtDayKey(lastUsageLocalDay as string)}`
     : rangeChoice === "all"
       ? allTimeRow && allTimeRow.requests > 0
-        ? "Seluruh riwayat"
-        : "Belum ada pemakaian tercatat"
-      : `Rentang ${rangeLabel}`;
-  // Rentang sedang dimuat ulang: placeholderData menampilkan angka rentang
-  // sebelumnya, jadi beri penanda agar angka itu tidak dikira milik rentang
-  // baru. Kerangka penuh hanya dipakai bila memang belum ada data sama sekali.
+        ? "Entire history"
+        : "No usage recorded yet"
+      : `Last ${rangeLabel}`;
+  // Range is reloading: placeholderData shows the previous range's
+  // numbers, so flag it to keep them from being mistaken for the new
+  // range's. The full skeleton is only used when there is no data at all.
   const switching = detailUsageQ.isPlaceholderData;
   const waiting = switching || detailBucketsQ.isPlaceholderData;
   const usageState: OverviewMetric["state"] =

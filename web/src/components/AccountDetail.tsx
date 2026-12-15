@@ -47,14 +47,14 @@ export default function AccountDetail({ account }: { account: AccountQuota }) {
     account.access_token_expires_at
       ? {
           label: "Token",
-          value: `s.d. ${fmtTime(account.access_token_expires_at)}`,
+          value: `until ${fmtTime(account.access_token_expires_at)}`,
         }
       : null,
     showAccountId
       ? { label: "ID", value: account.account_id as string, mono: true }
       : null,
     account.limited_since
-      ? { label: "Limited sejak", value: fmtTime(account.limited_since) }
+      ? { label: "Limited since", value: fmtTime(account.limited_since) }
       : null,
   ].filter((m): m is NonNullable<typeof m> => m !== null);
 
@@ -73,10 +73,10 @@ export default function AccountDetail({ account }: { account: AccountQuota }) {
           {windows.map((w, i) => {
             const used = usedPercent(w);
             const pct =
-              used === undefined ? "—" : `${Math.round(used)}% terpakai`;
+              used === undefined ? "—" : `${Math.round(used)}% used`;
             const remaining = used === undefined ? undefined : 100 - used;
             const tone = remainingTone(remaining);
-            const label = w.group || w.name || "Kuota";
+            const label = w.group || w.name || "Quota";
             return (
               <li key={`${label}-${i}`} className="flex items-center gap-2.5">
                 <span
@@ -87,7 +87,7 @@ export default function AccountDetail({ account }: { account: AccountQuota }) {
                 </span>
                 <Progress
                   value={used}
-                  aria-label={`${label} terpakai`}
+                  aria-label={`${label} used`}
                   className="min-w-0 flex-1"
                   indicatorClassName={tone ? TONE_BG[tone] : "bg-faint"}
                 />
@@ -110,7 +110,7 @@ export default function AccountDetail({ account }: { account: AccountQuota }) {
 
       {limited && windows.length === 0 && (
         <p className="mt-1.5 text-[11.5px] text-muted">
-          Kuota habis; akun tidak dipakai sampai window berikutnya.
+          Quota exhausted; this account won't be used until the next window.
         </p>
       )}
     </>

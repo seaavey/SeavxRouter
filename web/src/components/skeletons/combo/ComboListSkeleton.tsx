@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui";
 export default function ComboListSkeleton({ rows = 4 }: { rows?: number }) {
   return (
     <div role="status">
-      <span className="sr-only">Memuat…</span>
+      <span className="sr-only">Loading…</span>
       <ul className="divide-y divide-border">
         {Array.from({ length: rows }).map((_, i) => (
           <li key={i} className="px-1 py-1 pr-2 sm:pr-3">

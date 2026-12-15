@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/ui";
 export default function ListSkeleton({ rows = 4 }: { rows?: number }) {
   return (
     <div className="space-y-2" role="status">
-      <span className="sr-only">Memuat…</span>
+      <span className="sr-only">Loading…</span>
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}

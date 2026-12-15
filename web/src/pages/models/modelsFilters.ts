@@ -9,17 +9,17 @@ export interface ModelsSearch {
 }
 
 /**
- * The catalog opens on "Tampil": the everyday job is browsing what the public
+ * The catalog opens on "Visible": the everyday job is browsing what the public
  * catalog actually serves, so hidden and custom rows only appear once their
  * filter is picked. It is the default value, so it never lands in the URL.
  */
 export const DEFAULT_STATUS_FILTER: ModelsStatusFilter = "visible";
 
 /**
- * State filter Models yang hidup di search params URL (`/admin/models?q=…`)
- * supaya bisa di-share dan selamat dari refresh/back/forward. Nilai bawaan
- * (status "visible", "all" untuk provider, string kosong) tidak pernah
- * ditulis ke URL.
+ * Models filter state living in the URL search params (`/admin/models?q=…`)
+ * so it can be shared and survives refresh/back/forward. Default values
+ * (status "visible", "all" for provider, empty string) are never
+ * written to the URL.
  */
 const STATUS_FILTERS: ModelsStatusFilter[] = ["all", "visible", "hidden", "custom"];
 

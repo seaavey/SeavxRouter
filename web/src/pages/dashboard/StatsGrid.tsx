@@ -14,9 +14,9 @@ import {
 import StatsGridSkeleton from "@/components/skeletons/dashboard/StatsGridSkeleton";
 
 /**
- * Enam kartu ringkasan dashboard. Angka pemakaian dianimasikan, sedangkan
- * statistik request ditandai "Memuat…"/"Tidak tersedia" saat ledger log belum
- * siap supaya "—" tidak terbaca sebagai nol.
+ * Six dashboard summary cards. Usage numbers are animated, while
+ * request stats are marked "Loading…"/"Not available" while the log ledger is not
+ * ready, so "—" does not read as zero.
  */
 export default function StatsGrid({
   usagePending,
@@ -34,7 +34,7 @@ export default function StatsGrid({
   usageError: unknown;
   onRetryUsage: () => void;
   totals: UsageTotals | undefined;
-  /** Input = total - output, supaya cached tetap bagian dari input. */
+  /** Input = total - output, so cached stays part of input. */
   inputTokens: number | undefined;
   stats: LogStats | undefined;
   statsPending: boolean;
@@ -53,9 +53,9 @@ export default function StatsGrid({
       ) : (
         <>
           <Stat
-            label="Permintaan"
+            label="Requests"
             value={<AnimatedNumber value={totals?.requests} />}
-            hint={`Sejak ${fmtTime(start)}`}
+            hint={`Since ${fmtTime(start)}`}
           />
           <Stat
             label="Token"
@@ -74,7 +74,7 @@ export default function StatsGrid({
             }
           />
           <Stat
-            label="Biaya"
+            label="Cost"
             value={<AnimatedNumber value={totals?.cost_usd} format={fmtUsd} />}
             hint={`≈ ${fmtCostLocal(totals?.cost_usd)}`}
           />
@@ -88,18 +88,18 @@ export default function StatsGrid({
             }
             hint={
               statsError
-                ? "Tidak tersedia"
+                ? "Not available"
                 : statsPending
-                  ? "Memuat…"
+                  ? "Loading…"
                   : stats && stats.requests > 0
                     ? `${fmtNum(stats.successful)}/${fmtNum(
                         stats.requests,
-                      )} request · sejak ${fmtTime(start)}`
-                    : "Belum ada request"
+                      )} requests · since ${fmtTime(start)}`
+                    : "No requests yet"
             }
           />
           <Stat
-            label="Latency rata-rata"
+            label="Average latency"
             value={
               <AnimatedNumber
                 value={stats?.requests ? stats.avg_duration_ms : undefined}
@@ -108,10 +108,10 @@ export default function StatsGrid({
             }
             hint={
               statsError
-                ? "Tidak tersedia"
+                ? "Not available"
                 : stats && stats.requests > 0
-                  ? `${fmtNum(stats.requests)} request pada rentang ini`
-                  : "Belum ada data"
+                  ? `${fmtNum(stats.requests)} requests in this range`
+                  : "No data yet"
             }
           />
           <Stat
@@ -125,10 +125,10 @@ export default function StatsGrid({
             }
             hint={
               adminStatus
-                ? `${fmtNum(adminStatus.accounts)} akun · ${fmtNum(
+                ? `${fmtNum(adminStatus.accounts)} accounts · ${fmtNum(
                     adminStatus.models,
-                  )} model`
-                : "Status admin tidak tersedia"
+                  )} models`
+                : "Admin status not available"
             }
           />
         </>

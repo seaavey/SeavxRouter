@@ -8,19 +8,19 @@ import {
   withModelsSearchPatch,
 } from "./modelsFilters";
 
-/** Debounce sinkronisasi filter ke URL agar pilih provider / ketik tidak nunggu navigasi router. */
+/** Debounce filter sync to the URL so picking a provider / typing does not wait on router navigation. */
 export default function useModelsFilters() {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as ModelsSearch;
 
-  // State lokal = sumber kebenaran UI (respon instan), seed dari URL saat mount.
+  // Local state is the UI source of truth (instant response), seeded from the URL on mount.
   const [q, setQ] = useState(search.q ?? "");
   const [provider, setProvider] = useState(search.provider ?? "all");
   const [status, setStatus] = useState<ModelsStatusFilter>(
     search.status ?? DEFAULT_STATUS_FILTER,
   );
 
-  // Timer debounce dibersihkan saat unmount oleh hook bersama.
+  // The debounce timer is cleaned up on unmount by the shared hook.
   const writeToUrl = useDebouncedCallback((next: ModelsSearch) => {
     void navigate({ to: "/models", search: next, replace: true });
   });
@@ -40,7 +40,7 @@ export default function useModelsFilters() {
     [q, provider, status, writeToUrl],
   );
 
-  // Saat URL diubah dari luar (back/forward, share link), sinkronkan ke state lokal.
+  // When the URL changes externally (back/forward, shared link), sync it into local state.
   useEffect(() => {
     setQ(search.q ?? "");
     setProvider(search.provider ?? "all");

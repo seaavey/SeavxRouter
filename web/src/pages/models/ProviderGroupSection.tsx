@@ -31,10 +31,10 @@ export default function ProviderGroupSection({
 }) {
   return (
     <div>
-      {/* Header grup menempel di bawah Topbar (h-14) selama grup itu
-          masih digulir: nama provider dan hitungannya tetap terbaca
-          saat menyusuri daftar model yang panjang. z-0 menahannya di
-          bawah Topbar dan dock aksi. */}
+      {/* The group header sticks below the Topbar (h-14) while that group
+          scrolls: the provider name and counts stay readable while
+          scanning a long model list. z-0 keeps it below the Topbar
+          and the action dock. */}
       <div className="sticky top-14 z-0 flex items-center gap-2 border-b border-border bg-surface-2 px-3 py-2">
         {group.provider ? (
           <ProviderAvatar name={group.provider} baseUrl={baseUrl} size="sm" />
@@ -45,20 +45,20 @@ export default function ProviderGroupSection({
           />
         )}
         <h2 className="min-w-0 truncate text-[12.5px] font-semibold text-ink">
-          {group.provider || "Tanpa provider"}
+          {group.provider || "No provider"}
         </h2>
         <span className="text-[11px] text-faint tabular-nums">
-          {fmtNum(group.models.length)} model
-          {group.hiddenCount > 0 && ` · ${fmtNum(group.hiddenCount)} tersembunyi`}
+          {fmtNum(group.models.length)} models
+          {group.hiddenCount > 0 && ` · ${fmtNum(group.hiddenCount)} hidden`}
         </span>
         <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11px] text-muted">
           <Checkbox
-            aria-label={`Pilih semua model ${group.provider || "tanpa provider"}`}
+            aria-label={`Select all models for ${group.provider || "no provider"}`}
             checked={selection.all}
             indeterminate={selection.some}
             onChange={(e) => selection.toggle(e.target.checked)}
           />
-          <span className="hidden sm:inline">Pilih</span>
+          <span className="hidden sm:inline">Select</span>
         </label>
       </div>
       <ul className="divide-y divide-border">

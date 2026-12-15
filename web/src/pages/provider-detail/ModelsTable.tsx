@@ -7,9 +7,9 @@ import {
 } from "@/components/DataTable";
 import type { ProviderModelRow } from "@/lib/providers";
 
-// Kolom centang sempit, nama model dapat sisa ruang, status dan aksi rapat di
-// kanan. Padding vertikal sedikit lebih lega supaya baris nyaman diklik dan
-// tombol aksi tidak terasa mepet garis pemisah.
+// Narrow checkbox column, the model name gets the remaining space, status and
+// actions sit tight on the right. Slightly roomier vertical padding keeps rows
+// comfortable to click and action buttons off the divider lines.
 // Phones keep select, model, and actions; the status badge hides below sm
 // (the eye toggle in actions already shows visibility there).
 const HEAD_CLASS = (id: string) =>
@@ -32,7 +32,7 @@ const CELL_CLASS = (id: string) => {
   }
 };
 
-/** Tabel katalog model + footer pagination. */
+/** Model catalog table + pagination footer. */
 export default function ModelsTable({
   table,
   pendingIds,
@@ -45,7 +45,7 @@ export default function ModelsTable({
     <>
       <div className="overflow-x-auto">
         <table className="w-full text-left">
-          <caption className="sr-only">Katalog model provider ini</caption>
+          <caption className="sr-only">This provider's model catalog</caption>
           <DataTableHead
             table={table}
             rowClassName="border-b border-border text-[11px] tracking-wide text-faint uppercase"
@@ -72,12 +72,12 @@ export default function ModelsTable({
 
       <TablePagination
         table={table}
-        unit="model"
+        unit="models"
         compact
         labels={{
-          previous: "Halaman model sebelumnya",
-          next: "Halaman model berikutnya",
-          pageSize: "Baris model per halaman",
+          previous: "Previous model page",
+          next: "Next model page",
+          pageSize: "Model rows per page",
         }}
       />
     </>

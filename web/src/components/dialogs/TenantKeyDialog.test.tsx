@@ -45,13 +45,13 @@ describe('TenantKeyDialog copy button', () => {
         </QueryClientProvider>,
       )
 
-      fireEvent.change(screen.getByPlaceholderText('mis. tim-backend'), {
+      fireEvent.change(screen.getByPlaceholderText('e.g. backend-team'), {
         target: { value: 'test-key' },
       })
-      fireEvent.click(screen.getByRole('button', { name: 'Buat key' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
 
       await waitFor(() => {
-        expect(screen.getByText('Key Baru Dibuat')).toBeTruthy()
+        expect(screen.getByText('New Key Created')).toBeTruthy()
       })
       expect(screen.getByText('sk-test-abc123')).toBeTruthy()
       expect(fetchSpy).toHaveBeenCalledWith(
@@ -61,12 +61,12 @@ describe('TenantKeyDialog copy button', () => {
 
       // The created view must offer a working copy action, not just the
       // "copy now" instruction.
-      const copyButton = screen.getByRole('button', { name: 'Salin' })
+      const copyButton = screen.getByRole('button', { name: 'Copy' })
       fireEvent.click(copyButton)
       await waitFor(() => {
         expect(writeText).toHaveBeenCalledWith('sk-test-abc123')
       })
-      expect(screen.getByRole('button', { name: 'Tersalin' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
     } finally {
       queryClient.clear()
       fetchSpy.mockRestore()

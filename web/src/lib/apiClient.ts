@@ -1,7 +1,7 @@
-// API client SeavxRouter — semua request relatif (same-origin).
-// Dev: Vite mem-proxy /v1 -> 127.0.0.1:20128. Produksi: SPA disajikan dari
-// disk oleh binary yang sama (-webui-dir), jadi /v1 tetap satu origin dan
-// tidak butuh CORS.
+// SeavxRouter API client — all requests are relative (same-origin).
+// Dev: Vite proxies /v1 -> 127.0.0.1:20128. Production: the SPA is served
+// from disk by the same binary (-webui-dir), so /v1 stays same-origin and
+// needs no CORS.
 import { getCredential } from './credentials'
 
 export class ApiError extends Error {
@@ -25,7 +25,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   try {
     res = await fetch(path, { ...init, headers })
   } catch {
-    throw new ApiError(0, 'Tidak dapat terhubung ke server (127.0.0.1:20128). Pastikan seavxrouter berjalan.')
+    throw new ApiError(0, 'Could not connect to the server (127.0.0.1:20128). Make sure seavxrouter is running.')
   }
   const text = await res.text()
   let data: unknown = null
@@ -39,20 +39,20 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   if (!res.ok) {
     const err = (data ?? {}) as { error?: { message?: string; code?: string }; message?: string }
     const message =
-      err.error?.message ?? err.message ?? `Permintaan gagal (HTTP ${res.status})`
+      err.error?.message ?? err.message ?? `Request failed (HTTP ${res.status})`
     throw new ApiError(res.status, message, err.error?.code)
   }
   return data as T
 }
 
-/** Opsi request untuk `streamSSE`: method, body (sudah string), header tambahan. */
+/** Request options for `streamSSE`: method, body (already a string), extra headers. */
 export interface SSERequestInit {
   method?: 'GET' | 'POST'
   body?: string
   headers?: Record<string, string>
 }
 
-/** SSE via fetch (bukan EventSource) agar header Authorization bisa dikirim. */
+/** SSE via fetch (not EventSource) so the Authorization header can be sent. */
 export async function streamSSE(
   path: string,
   onEvent: (event: string, data: string) => void,
@@ -66,7 +66,7 @@ export async function streamSSE(
   if (credential) headers['Authorization'] = `Bearer ${credential}`
   const res = await fetch(path, { method: init.method ?? 'GET', headers, body: init.body, signal })
   if (!res.ok || !res.body) {
-    throw new ApiError(res.status, `Stream gagal (HTTP ${res.status})`)
+    throw new ApiError(res.status, `Stream failed (HTTP ${res.status})`)
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -83,7 +83,7 @@ export async function streamSSE(
       for (const line of raw.split('\n')) {
         if (line.startsWith('event:')) event = line.slice(6).trim()
         else if (line.startsWith('data:')) data += line.slice(5).trim()
-        // ': keepalive' diabaikan
+        // ': keepalive' lines are ignored
       }
       if (data) onEvent(event, data)
     }

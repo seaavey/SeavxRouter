@@ -63,17 +63,17 @@ describe('KeysPage — revoke and edit', () => {
 
       // Exactly one destructive action overall: Revoke on the active key.
       expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(1)
-      expect(screen.queryAllByRole('button', { name: 'Hapus' })).toHaveLength(0)
+      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0)
       // Edit only on the active key; the revoked row has no actions.
       expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
 
       // Edit dialog patches budget/limit.
       fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
       await screen.findByText('Edit key "tim-backend"')
-      fireEvent.change(screen.getByLabelText('Budget (USD/bulan)'), {
+      fireEvent.change(screen.getByLabelText('Budget (USD/month)'), {
         target: { value: '25.5' },
       })
-      fireEvent.click(screen.getByRole('button', { name: 'Simpan perubahan' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
       await vi.waitFor(() => {
         expect(calls.some((c) => c.url === '/v1/keys/1' && c.method === 'PATCH')).toBe(true)
       })
@@ -108,11 +108,11 @@ describe('KeysPage — revoke and edit', () => {
     })
     const queryClient = renderPage()
     try {
-      expect(await screen.findByText(/Manajemen API key tenant membutuhkan master key/)).toBeTruthy()
-      expect(screen.queryByText(/Gagal memuat data/)).toBeNull()
-      expect(screen.queryByText('0 key terdaftar')).toBeNull()
-      expect(screen.getByText('Manajemen key tidak tersedia di server ini')).toBeTruthy()
-      expect((screen.getByRole('button', { name: 'Buat key' }) as HTMLButtonElement).disabled).toBe(true)
+      expect(await screen.findByText(/Tenant API key management requires a master key/)).toBeTruthy()
+      expect(screen.queryByText(/Failed to load data/)).toBeNull()
+      expect(screen.queryByText('0 keys registered')).toBeNull()
+      expect(screen.getByText('Key management is unavailable on this server')).toBeTruthy()
+      expect((screen.getByRole('button', { name: 'Create key' }) as HTMLButtonElement).disabled).toBe(true)
       // Row actions are disabled too: a server that cannot manage keys must
       // not offer an Edit/Revoke that would only fail on submit.
       for (const action of screen.queryAllByRole('button', { name: /^(Edit|Revoke)$/ })) {
@@ -139,12 +139,12 @@ describe('KeysPage — revoke and edit', () => {
     const queryClient = renderPage()
     try {
       await screen.findByText('tim-01')
-      fireEvent.click(screen.getByRole('button', { name: 'Halaman berikutnya' }))
-      fireEvent.change(screen.getByLabelText('Cari nama atau prefix key'), {
+      fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+      fireEvent.change(screen.getByLabelText('Search by key name or prefix'), {
         target: { value: 'tim-12' },
       })
       expect(await screen.findByText('tim-12')).toBeTruthy()
-      expect(screen.getByText('1–1 dari 1 key')).toBeTruthy()
+      expect(screen.getByText('1–1 of 1 key')).toBeTruthy()
     } finally {
       queryClient.clear()
       fetchSpy.mockRestore()
@@ -164,12 +164,12 @@ describe('KeysPage — revoke and edit', () => {
     })
     const queryClient = renderPage()
     try {
-      await screen.findByText('Belum ada API key tenant')
+      await screen.findByText('No tenant API keys yet')
       // Header action and empty-state action share the label; either opens the dialog.
-      fireEvent.click(screen.getAllByRole('button', { name: 'Buat key' })[0])
-      await screen.findByText('Buat API key tenant')
-      fireEvent.change(screen.getByLabelText('Nama key'), { target: { value: 'baru' } })
-      const createButtons = screen.getAllByRole('button', { name: 'Buat key' })
+      fireEvent.click(screen.getAllByRole('button', { name: 'Create key' })[0])
+      await screen.findByText('Create tenant API key')
+      fireEvent.change(screen.getByLabelText('Key name'), { target: { value: 'baru' } })
+      const createButtons = screen.getAllByRole('button', { name: 'Create key' })
       fireEvent.click(createButtons[createButtons.length - 1])
       expect(await screen.findByText('«redacted:sk-…»')).toBeTruthy()
     } finally {
@@ -227,15 +227,15 @@ describe('KeysPage — usage, limits and stats', () => {
       await screen.findByText('tim-frontend')
       // Row tint: 8/10 → 80% warning, 9.5/10 → 95% danger, revoked neutral.
       const rowOf = (name: string) =>
-        screen.getByRole('button', { name: `Lihat pemakaian ${name}` }).closest('tr') as HTMLElement
+        screen.getByRole('button', { name: `View usage for ${name}` }).closest('tr') as HTMLElement
       expect(rowOf('tim-backend').className).toContain('bg-warning-soft')
       expect(rowOf('tim-frontend').className).toContain('bg-danger-soft')
       expect(rowOf('tim-lama').className).not.toContain('-soft')
       // Spend includes revoked keys: 8 + 9.5 + 2
       expect(screen.getByText('$19.50')).toBeTruthy()
 
-      fireEvent.click(screen.getByRole('button', { name: 'Lihat pemakaian tim-backend' }))
-      const dialog = await screen.findByRole('dialog', { name: 'Pemakaian tim-backend' })
+      fireEvent.click(screen.getByRole('button', { name: 'View usage for tim-backend' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Usage for tim-backend' })
       expect(dialog.textContent).toContain('$8.00')
       expect(dialog.textContent).toContain('80%')
       expect(dialog.textContent).toContain('$2.00')
@@ -267,10 +267,10 @@ describe('KeysPage — usage, limits and stats', () => {
       expect(row.querySelector('[role="progressbar"]')).toBeNull()
       expect(screen.queryByText('0%')).toBeNull()
 
-      fireEvent.click(screen.getByRole('button', { name: 'Lihat pemakaian tanpa-limit' }))
-      const dialog = await screen.findByRole('dialog', { name: 'Pemakaian tanpa-limit' })
-      // % budget, % limit token and remaining budget all read "tanpa batas".
-      expect(within(dialog).getAllByText('tanpa batas')).toHaveLength(3)
+      fireEvent.click(screen.getByRole('button', { name: 'View usage for tanpa-limit' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Usage for tanpa-limit' })
+      // % of budget, % of token limit and remaining budget all read "no limit".
+      expect(within(dialog).getAllByText('no limit')).toHaveLength(3)
     } finally {
       queryClient.clear()
       fetchSpy.mockRestore()
@@ -291,8 +291,8 @@ describe('KeysPage — usage, limits and stats', () => {
     })
     const queryClient = renderPage()
     try {
-      expect(await screen.findByText(/Manajemen API key tenant membutuhkan master key/)).toBeTruthy()
-      expect(screen.queryByText('Total key')).toBeNull()
+      expect(await screen.findByText(/Tenant API key management requires a master key/)).toBeTruthy()
+      expect(screen.queryByText('Total keys')).toBeNull()
     } finally {
       queryClient.clear()
       fetchSpy.mockRestore()
@@ -317,9 +317,9 @@ describe('KeysPage — usage, limits and stats', () => {
     const queryClient = renderPage()
     try {
       await screen.findByText('tim-backend')
-      expect(screen.getByText(/Key management terbuka tanpa master key/)).toBeTruthy()
+      expect(screen.getByText(/Key management is open without a master key/)).toBeTruthy()
       // The keys still work: the table row is there and Create is enabled.
-      expect((screen.getByRole('button', { name: 'Buat key' }) as HTMLButtonElement).disabled).toBe(false)
+      expect((screen.getByRole('button', { name: 'Create key' }) as HTMLButtonElement).disabled).toBe(false)
     } finally {
       queryClient.clear()
       fetchSpy.mockRestore()
@@ -348,8 +348,8 @@ describe('KeysPage — usage, limits and stats', () => {
     })
     const queryClient = renderPage()
     try {
-      expect(await screen.findByText(/hanya berlaku bila server listen di alamat loopback/)).toBeTruthy()
-      expect(screen.queryByText(/membutuhkan master key di server/)).toBeNull()
+      expect(await screen.findByText(/only\s+applies when the server listens on a loopback address/)).toBeTruthy()
+      expect(screen.queryByText(/requires a master key on the\s+server/)).toBeNull()
     } finally {
       queryClient.clear()
       fetchSpy.mockRestore()
@@ -367,8 +367,8 @@ describe('KeysPage — usage, limits and stats', () => {
     try {
       await screen.findByText('tim-backend')
       // Both usage-dependent cards state the query is off.
-      expect(screen.getAllByText('Usage tidak tersedia')).toHaveLength(2)
-      expect(screen.getByText('Total key')).toBeTruthy()
+      expect(screen.getAllByText('Usage unavailable')).toHaveLength(2)
+      expect(screen.getByText('Total keys')).toBeTruthy()
       expect(screen.getAllByText('—').length).toBeGreaterThan(0)
     } finally {
       queryClient.clear()

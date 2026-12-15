@@ -10,7 +10,7 @@ export default function TableSkeleton({
 }) {
   return (
     <div role="status">
-      <span className="sr-only">Memuat…</span>
+      <span className="sr-only">Loading…</span>
       <div className="flex gap-4 border-b border-border px-4 py-2.5">
         {Array.from({ length: cols }).map((_, i) => (
           <Skeleton key={i} className="h-3 flex-1" />

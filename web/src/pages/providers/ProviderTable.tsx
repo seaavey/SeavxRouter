@@ -14,7 +14,7 @@ import { CollapsibleRegion } from "@/components/ui";
 import useCollapsible from "@/hooks/useCollapsible";
 import { CELL_HIDDEN, HEADER_HIDDEN } from "./Columns";
 
-/** Tabel provider: header, baris (dengan panel detail), dan pagination. */
+/** Provider table: header, rows (with detail panel), and pagination. */
 export default function ProviderTable({
   table,
   expanded,
@@ -46,8 +46,8 @@ export default function ProviderTable({
             ))}
             {table.getRowModel().rows.length === 0 && (
               <DataTableEmptyRow colSpan={columnCount}>
-                Tidak ada provider yang cocok dengan filter
-                {hasFilters ? " saat ini" : ""}.
+                No providers match the filter
+                {hasFilters ? " right now" : ""}.
               </DataTableEmptyRow>
             )}
           </tbody>
@@ -81,8 +81,8 @@ function ProviderRows({ row, isOpen }: { row: Row<ProviderRow>; isOpen: boolean 
                     <h3 className="text-[11px] font-medium text-faint">
                       Configuration
                     </h3>
-                    {/* Hanya bidang yang belum ada di kolom tabel (Auth, Models,
-                        Accounts sudah tampil di baris). Hindari pengulangan. */}
+                    {/* Only fields not already in the table columns (Auth, Models,
+                        Accounts already show in the row). Avoid repetition. */}
                     <dl className="mt-2">
                       <div className="flex items-center justify-between gap-3 border-b border-border py-1.5">
                         <dt className="shrink-0 text-[11.5px] text-muted">
@@ -109,7 +109,7 @@ function ProviderRows({ row, isOpen }: { row: Row<ProviderRow>; isOpen: boolean 
                     </dl>
                     {provider.modelsError && (
                       <p className="mt-2 rounded-md bg-danger-soft px-2 py-1.5 text-[11.5px] text-danger">
-                        Katalog model: {provider.modelsError}
+                        Model catalog: {provider.modelsError}
                       </p>
                     )}
                   </div>
@@ -123,7 +123,7 @@ function ProviderRows({ row, isOpen }: { row: Row<ProviderRow>; isOpen: boolean 
                         params={{ name: provider.name }}
                         className="inline-flex items-center gap-0.5 text-[11.5px] font-medium text-accent hover:underline"
                       >
-                        Buka detail
+                        Open details
                         <ChevronRight size={11} aria-hidden="true" />
                       </Link>
                     </div>

@@ -2,8 +2,8 @@ import type { LogEntry, UsageGroup, UsageTotals } from "@/lib/apiTypes";
 import type { UsageGroupBy } from "@/lib/queries";
 
 /**
- * Kunci baris usage untuk satu entri live, mengikuti group_by yang dipakai
- * server: jam "YYYY-MM-DDTHH" dan hari "YYYY-MM-DD" dalam UTC (substr
+ * Usage row key for one live entry, following the group_by the server
+ * uses: hour "YYYY-MM-DDTHH" and day "YYYY-MM-DD" in UTC (substr
  * timestamp), sisanya atribut request.
  */
 export function liveGroupKey(entry: LogEntry, groupBy: UsageGroupBy): string {
@@ -24,9 +24,9 @@ export function liveGroupKey(entry: LogEntry, groupBy: UsageGroupBy): string {
 }
 
 /**
- * Baris /v1/usage yang dinaikkan dari satu entri log live. Bentuknya sama
- * dengan baris server (UsageGroup) supaya tren dan rincian memakai jalur
- * token yang sama persis.
+ * A /v1/usage row derived from one live log entry. Same shape as a
+ * server row (UsageGroup) so trend and breakdown use the exact same
+ * token path.
  */
 export function liveUsageGroup(
   entry: LogEntry,
@@ -41,17 +41,17 @@ export function liveUsageGroup(
     thinking_tokens: usage?.thinking_tokens ?? 0,
     cached_tokens: usage?.cached_tokens ?? 0,
     total_tokens: usage?.total_tokens ?? 0,
-    // Log stream tidak membawa biaya per request; biaya menyusul dari server.
+    // The log stream carries no per-request cost; cost follows from the server.
     cost_usd: 0,
   };
 }
 
 /**
- * Gabungkan entri live yang belum tercermin di snapshot server ke baris
- * usage. Snapshot yang ada belum membawa id request per baris, jadi
- * deduplikasi memakai `covered` (id yang sudah pasti dihitung server, mis.
- * dari tabel log); entri yang id-nya ada di sana tidak dihitung dua kali.
- * Baris dengan kunci sama dijumlahkan.
+ * Merge live entries not yet reflected in the server snapshot into the
+ * usage rows. The snapshot carries no per-row request ids, so dedupe
+ * uses `covered` (ids the server has definitely counted, e.g. from the
+ * log table); entries whose id is in there are not counted twice.
+ * Rows with the same key are summed.
  */
 export function mergeLiveUsage(
   rows: UsageGroup[],
@@ -88,7 +88,7 @@ export function mergeLiveUsage(
   return [...byKey.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-/** Totals dari sekumpulan baris usage, dengan aturan penjumlahan yang sama. */
+/** Totals of a set of usage rows, with the same summing rules. */
 export function sumUsageRows(rows: readonly UsageGroup[]): UsageTotals {
   return rows.reduce<UsageTotals>(
     (acc, row) => ({

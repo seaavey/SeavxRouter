@@ -1,25 +1,25 @@
-// Logika rentang waktu dan titik grafik untuk halaman detail provider.
-// Semua fungsi di sini murni supaya bisa dipakai ulang dan diuji terpisah.
+// Time-range and chart-point logic for the provider detail page.
+// Every function here is pure so it can be reused and tested in isolation.
 import type { UsageGroup } from "@/lib/apiTypes";
 import type { ChartPoint } from "@/components/LineChart";
 import type { ProviderHealth } from "@/lib/providers";
 import type { UsageRange } from "@/lib/queries";
 
-/** Rentang yang dipilih pengguna; 'auto' = mengikuti pemakaian terakhir provider. */
+/** The range the user picked; 'auto' follows the provider's last usage. */
 export type RangeChoice = UsageRange | "all" | "auto";
 
 export const RANGES: { value: RangeChoice; label: string; days: number }[] = [
-  { value: "24h", label: "24 jam", days: 1 },
-  { value: "7d", label: "7 hari", days: 7 },
-  { value: "30d", label: "30 hari", days: 30 },
-  // "Semua" tanpa batas awal: menjawab "provider ini pernah dipakai kapan?"
-  // walau pemakaian terakhirnya lebih tua dari 30 hari.
-  { value: "all", label: "Semua", days: 30 },
+  { value: "24h", label: "24 hours", days: 1 },
+  { value: "7d", label: "7 days", days: 7 },
+  { value: "30d", label: "30 days", days: 30 },
+  // "All" has no start bound: it answers "when was this provider last
+  // used?" even if that was more than 30 days ago.
+  { value: "all", label: "All", days: 30 },
 ];
 
 export const AUTO_RANGE: UsageRange = "7d";
 
-/** Jumlah hari untuk tiap rentang, dipakai menggambar titik grafik. */
+/** Day count per range, used to draw the chart points. */
 export const AUTO_DAYS: Record<UsageRange, number> = {
   "24h": 1,
   "7d": 7,
@@ -28,7 +28,7 @@ export const AUTO_DAYS: Record<UsageRange, number> = {
 
 export const RECENT_LIMIT = 15;
 
-/** Filter visibilitas tabel Models. */
+/** Visibility filter for the Models table. */
 export type VisibilityFilter = "all" | "visible" | "hidden";
 
 export const DOT_TONE: Record<ProviderHealth, string> = {
@@ -44,7 +44,7 @@ export interface OverviewMetric {
   value: number | undefined;
   format: (n: number) => string;
   hint: string;
-  /** 'pending' menyembunyikan angka dan menampilkan placeholder statis. */
+  /** 'pending' hides the number and shows a static placeholder. */
   state: "ready" | "pending" | "unavailable";
 }
 
@@ -76,11 +76,11 @@ export function utcDayToLocalKey(key: string): string {
 }
 
 function shortDate(d: Date): string {
-  return d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+  return d.toLocaleDateString("en-US", { day: "numeric", month: "short" });
 }
 
 function longDate(d: Date): string {
-  return d.toLocaleDateString("id-ID", {
+  return d.toLocaleDateString("en-US", {
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -88,7 +88,7 @@ function longDate(d: Date): string {
   });
 }
 
-/** Umur sebuah kunci hari "YYYY-MM-DD" terhadap hari ini, dalam hari. */
+/** Age of a "YYYY-MM-DD" day key relative to today, in days. */
 export function daysAgo(dayKey: string): number {
   const then = new Date(`${dayKey}T00:00:00`).getTime();
   if (Number.isNaN(then)) return Number.POSITIVE_INFINITY;
@@ -98,10 +98,10 @@ export function daysAgo(dayKey: string): number {
 }
 
 /**
- * Pilih rentang yang paling berguna tanpa menyesatkan. Prioritas: pemakaian
- * dalam 7 hari terakhir -> 7 hari; selain itu -> 30 hari. Pemakaian yang lebih
- * tua dari 30 hari tetap terlihat lewat catatan "terakhir dipakai ..." dan
- * tab "Semua", jadi UI tidak pernah diam-diam menampilkan nol.
+ * Pick the most useful range without misleading. Priority: usage within
+ * the last 7 days -> 7 days; otherwise -> 30 days. Usage older than
+ * 30 days stays visible through the "last used ..." note and the "All"
+ * tab, so the UI never silently shows zero.
  */
 export function autoRangeFor(days: UsageGroup[]): UsageRange {
   const used = days.filter((d) => d.requests > 0);
@@ -109,11 +109,11 @@ export function autoRangeFor(days: UsageGroup[]): UsageRange {
   return daysAgo(used[used.length - 1].key) <= 7 ? "7d" : "30d";
 }
 
-/** "3 Des 2026" dari kunci hari, untuk catatan pemakaian terakhir. */
+/** "Dec 3, 2026" from a day key, for the last-used note. */
 export function fmtDayKey(dayKey: string): string {
   const d = new Date(`${dayKey}T00:00:00`);
   if (Number.isNaN(d.getTime())) return dayKey;
-  return d.toLocaleDateString("id-ID", {
+  return d.toLocaleDateString("en-US", {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -121,13 +121,13 @@ export function fmtDayKey(dayKey: string): string {
 }
 
 /**
- * Satu titik per hari dalam rentang. Hari tanpa baris di /v1/usage diberi
- * null (bukan 0) supaya garis terputus, bukan turun ke nol — jeda hari tanpa
- * request tidak boleh terbaca seperti penurunan. Baris server ber-key UTC,
- * jadi tiap key dikonversi ke hari lokal dulu sebelum dicocokkan.
+ * One point per day in the range. Days with no /v1/usage row get null
+ * (not 0) so the line breaks instead of dropping to zero — a day with no
+ * requests must not read as a decline. Server rows are keyed in UTC, so
+ * each key is converted to the local day before matching.
  *
- * `breakdown` opsional: rincian per titik (mis. Input/Output/Cache) untuk
- * tooltip grafik.
+ * Optional `breakdown`: per-point detail (e.g. Input/Output/Cache) for
+ * the chart tooltip.
  */
 export function dailyPoints(
   rows: UsageGroup[],
@@ -193,12 +193,13 @@ function mergeByLocalKey(
 }
 
 /**
- * Satu titik per jam untuk `hours` jam terakhir. Server mengelompokkan per jam
- * UTC, jadi key dikonversi ke jam lokal dulu. Jam tanpa pemakaian menjadi
- * null, sama seperti dailyPoints, supaya garis terputus dan bukan nol.
+ * One point per hour for the last `hours` hours. The server groups by UTC
+ * hour, so keys are converted to local hours first. Hours with no usage
+ * become null, like dailyPoints, so the line breaks instead of hitting
+ * zero.
  *
- * `breakdown` opsional: rincian per titik (mis. Input/Output/Cache) untuk
- * tooltip grafik.
+ * Optional `breakdown`: per-point detail (e.g. Input/Output/Cache) for
+ * the chart tooltip.
  */
 export function hourlyPoints(
   rows: UsageGroup[],
@@ -209,7 +210,7 @@ export function hourlyPoints(
   const byKey = mergeByLocalKey(rows, utcHourToLocalKey);
   const now = new Date();
   const out: ChartPoint[] = [];
-  // Iterasi per jam lewat Date (bukan ms tetap) supaya aman terhadap DST.
+  // Iterate by hour through Date (not fixed ms) to stay DST-safe.
   for (let i = hours - 1; i >= 0; i--) {
     const d = new Date(now);
     d.setHours(now.getHours() - i, 0, 0, 0);

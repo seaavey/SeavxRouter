@@ -13,7 +13,7 @@ export default function CopyValue({
   className = "",
 }: {
   value: string;
-  /** What the value is, for the accessible name: "Salin ${label} ${value}". */
+  /** What the value is, for the accessible name: "Copy ${label}: ${value}". */
   label: string;
   className?: string;
 }) {
@@ -21,8 +21,8 @@ export default function CopyValue({
   return (
     <button
       type="button"
-      title={copied ? "Tersalin" : `${value} · klik untuk menyalin`}
-      aria-label={`Salin ${label}: ${value}`}
+      title={copied ? "Copied" : `${value} · click to copy`}
+      aria-label={`Copy ${label}: ${value}`}
       onClick={() => {
         void navigator.clipboard?.writeText(value).then(() => {
           setCopied(true);

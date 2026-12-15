@@ -11,7 +11,7 @@ import ProviderTableSkeleton from "./ProviderTableSkeleton";
 export default function ProvidersPageSkeleton() {
   return (
     <div className="space-y-4" role="status" aria-busy="true">
-      <span className="sr-only">Memuat provider…</span>
+      <span className="sr-only">Loading providers…</span>
 
       {/* Kartu ringkasan: padding dan tinggi sama (label 11.5px, angka
           22px/28px); garis aksen atas tetap ada tapi tidak ikut berdenyut. */}

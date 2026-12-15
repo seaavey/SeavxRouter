@@ -44,10 +44,10 @@ export function deriveHealthAlerts(input: {
         alerts.push({
           id: `limited-${provider.provider}-${label}`,
           tone: "warning",
-          title: `Akun ${label} (${provider.provider}) terbatas kuota`,
+          title: `Account ${label} (${provider.provider}) is quota-limited`,
           detail: account.limited_since
-            ? `Dibatasi sejak ${account.limited_since}. Request dialihkan ke akun lain bila tersedia.`
-            : "Request dialihkan ke akun lain bila tersedia.",
+            ? `Limited since ${account.limited_since}. Requests are routed to another account when available.`
+            : "Requests are routed to another account when available.",
           to: "/providers",
         });
       }
@@ -58,8 +58,8 @@ export function deriveHealthAlerts(input: {
           alerts.push({
             id: `expired-${provider.provider}-${label}`,
             tone: "danger",
-            title: `Token ${label} (${provider.provider}) sudah kedaluwarsa`,
-            detail: "Login ulang provider ini belum tersedia di panel; akun perlu diperbarui di luar panel.",
+            title: `Token ${label} (${provider.provider}) has expired`,
+            detail: "Re-login for this provider is not available in the panel yet; the account needs to be refreshed outside the panel.",
             to: "/providers",
           });
         } else if (!Number.isNaN(ms) && ms <= 7 * DAY_MS) {
@@ -67,8 +67,8 @@ export function deriveHealthAlerts(input: {
           alerts.push({
             id: `expiring-${provider.provider}-${label}`,
             tone: "warning",
-            title: `Token ${label} (${provider.provider}) kedaluwarsa dalam ${days} hari`,
-            detail: "Perbarui login sebelum token mati agar provider tetap bisa dipakai.",
+            title: `Token ${label} (${provider.provider}) expires in ${days} day${days === 1 ? "" : "s"}`,
+            detail: "Refresh the sign-in before the token expires so the provider stays usable.",
             to: "/providers",
           });
         }
@@ -78,8 +78,8 @@ export function deriveHealthAlerts(input: {
           alerts.push({
             id: `quota-${provider.provider}-${label}-${win.name ?? win.group ?? "window"}`,
             tone: "warning",
-            title: `Kuota ${win.name ?? win.group ?? "window"} ${label} hampir habis`,
-            detail: `Sisa ${fmtPercent(win.remaining_percent)}${win.resets_at ? `, reset ${win.resets_at}` : ""}.`,
+            title: `${win.name ?? win.group ?? "window"} quota for ${label} is almost exhausted`,
+            detail: `${fmtPercent(win.remaining_percent)} remaining${win.resets_at ? `, resets ${win.resets_at}` : ""}.`,
             to: "/providers",
           });
         }
@@ -92,8 +92,8 @@ export function deriveHealthAlerts(input: {
     alerts.push({
       id: "auth-disabled",
       tone: "danger",
-      title: "Server terbuka tanpa autentikasi",
-      detail: "Panel dan API bisa diakses siapa pun yang mencapai server. Jalankan dengan -api-key.",
+      title: "Server is open without authentication",
+      detail: "The panel and API can be accessed by anyone who can reach the server. Run it with -api-key.",
       to: "/settings",
     });
   }
@@ -101,8 +101,8 @@ export function deriveHealthAlerts(input: {
     alerts.push({
       id: "usage-db-off",
       tone: "warning",
-      title: "Usage DB nonaktif",
-      detail: "Biaya dan budget tenant tidak tercatat selama mode ini aktif.",
+      title: "Usage DB disabled",
+      detail: "Tenant costs and budgets are not recorded while this mode is active.",
       to: "/settings",
     });
   }
@@ -110,8 +110,8 @@ export function deriveHealthAlerts(input: {
     alerts.push({
       id: "keys-db-off",
       tone: "warning",
-      title: "Keys DB nonaktif",
-      detail: "API key tenant tidak tersedia di server ini.",
+      title: "Keys DB disabled",
+      detail: "Tenant API keys are not available on this server.",
       to: "/keys",
     });
   }
@@ -119,7 +119,7 @@ export function deriveHealthAlerts(input: {
     alerts.push({
       id: "models-error",
       tone: "danger",
-      title: "Katalog model gagal dimuat",
+      title: "Model catalog failed to load",
       detail: status.models_error,
       to: "/providers",
     });
@@ -130,8 +130,8 @@ export function deriveHealthAlerts(input: {
     alerts.push({
       id: "error-rate",
       tone: stats.success_rate < 50 ? "danger" : "warning",
-      title: `Tingkat keberhasilan request ${fmtPercent(stats.success_rate)}`,
-      detail: `${fmtNum(stats.requests)} request dalam rentang aktif, ${fmtNum(stats.server_errors)} error server. Periksa Logs untuk detailnya.`,
+      title: `Request success rate ${fmtPercent(stats.success_rate)}`,
+      detail: `${fmtNum(stats.requests)} requests in the active range, ${fmtNum(stats.server_errors)} server errors. Check Logs for details.`,
       to: "/logs",
     });
   }
@@ -146,19 +146,19 @@ const VISIBLE_LIMIT = 3;
 const HIDDEN_STORAGE = "seavx-health-alerts-hidden";
 
 /**
- * Short right-hand chip for a row. Danger always reads "Kritis"; warnings
+ * Short right-hand chip for a row. Danger always reads "Critical"; warnings
  * surface the one number that matters (days left / quota left) when the
  * alert carries it.
  */
 function alertBadge(alert: HealthAlert): string | null {
-  if (alert.tone === "danger") return "Kritis";
+  if (alert.tone === "danger") return "Critical";
   if (alert.id.startsWith("expiring-")) {
-    const days = /dalam (\d+) hari/.exec(alert.title)?.[1];
-    return days ? `${days} hari` : null;
+    const days = /in (\d+) days?/.exec(alert.title)?.[1];
+    return days ? `${days} day${days === "1" ? "" : "s"}` : null;
   }
   if (alert.id.startsWith("quota-")) {
-    const remaining = /^Sisa ([^,.]+)/.exec(alert.detail)?.[1];
-    return remaining ? `Sisa ${remaining}` : null;
+    const remaining = /^([^,.]+) remaining/.exec(alert.detail)?.[1];
+    return remaining ? `${remaining} left` : null;
   }
   return null;
 }
@@ -205,8 +205,8 @@ export function HealthAlerts({
   const dangerCount = alerts.filter((a) => a.tone === "danger").length;
   const warningCount = alerts.length - dangerCount;
   const summary = [
-    dangerCount > 0 ? `${dangerCount} kritis` : null,
-    warningCount > 0 ? `${warningCount} peringatan` : null,
+    dangerCount > 0 ? `${dangerCount} critical` : null,
+    warningCount > 0 ? `${warningCount} warning${warningCount === 1 ? "" : "s"}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -220,7 +220,7 @@ export function HealthAlerts({
 
   return (
     <section
-      aria-label="Peringatan kesehatan server"
+      aria-label="Server health alerts"
       className="overflow-hidden rounded-xl border border-border bg-surface"
     >
       <header
@@ -235,7 +235,7 @@ export function HealthAlerts({
             aria-hidden="true"
             className={dangerCount > 0 ? "text-danger" : "text-warning"}
           />
-          Perlu perhatian
+          Needs attention
         </h2>
         <div className="flex items-center gap-1.5">
           <p className="text-[12px] text-muted">{summary}</p>
@@ -244,8 +244,8 @@ export function HealthAlerts({
             onClick={toggleHidden}
             aria-expanded={!hidden}
             aria-controls={bodyId}
-            aria-label={hidden ? "Tampilkan peringatan" : "Sembunyikan peringatan"}
-            title={hidden ? "Tampilkan peringatan" : "Sembunyikan peringatan"}
+            aria-label={hidden ? "Show alerts" : "Hide alerts"}
+            title={hidden ? "Show alerts" : "Hide alerts"}
             className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
           >
             <ChevronDown
@@ -329,8 +329,8 @@ export function HealthAlerts({
             className="flex w-full items-center justify-center gap-1.5 border-t border-border px-4 py-2 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2/50 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset focus-visible:outline-none"
           >
             {expanded
-              ? "Tampilkan lebih sedikit"
-              : `Tampilkan ${hiddenCount} lainnya`}
+              ? "Show less"
+              : `Show ${hiddenCount} more`}
             <ChevronDown
               size={13}
               aria-hidden="true"

@@ -26,14 +26,14 @@ export default function useProviderEnabled() {
       const label = formatProviderName(variables.name);
       toast.success(
         variables.disabled
-          ? `Provider ${label} dinonaktifkan.`
-          : `Provider ${label} diaktifkan kembali.`,
+          ? `Provider ${label} disabled.`
+          : `Provider ${label} re-enabled.`,
       );
     },
     onError: (error, variables) => {
       const label = formatProviderName(variables.name);
       toast.error(
-        `Gagal ${variables.disabled ? "menonaktifkan" : "mengaktifkan"} provider ${label}: ${(error as Error).message}`,
+        `Failed to ${variables.disabled ? "disable" : "enable"} provider ${label}: ${(error as Error).message}`,
       );
     },
   });

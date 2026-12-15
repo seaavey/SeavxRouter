@@ -24,12 +24,12 @@ import {
   TablePagination,
 } from "@/components/DataTable";
 
-// Kolom tabel desktop. Teks ringkasan di sini sama dengan versi daftar kartu
-// untuk layar sempit, jadi isinya tidak perlu ditulis dua kali.
+// Desktop table columns. The summary text here matches the card-list version
+// for narrow screens, so the content does not need writing twice.
 const COLUMNS: ColumnDef<LogEntry>[] = [
   {
     id: "waktu",
-    header: "Waktu",
+    header: "Time",
     cell: ({ row }) => fmtTime(row.original.timestamp),
   },
   {
@@ -58,13 +58,13 @@ const COLUMNS: ColumnDef<LogEntry>[] = [
   },
   {
     id: "durasi",
-    header: "Durasi",
+    header: "Duration",
     cell: ({ row }) => fmtDuration(row.original.duration_ms),
   },
 ];
 
-// Padding kolom pertama/terakhir dibuat lebih lebar supaya teks tidak menempel
-// ke tepi kartu yang tabelnya dibuat selebar bodi.
+// First/last column padding is wider so text does not hug
+// the edge of the card whose table spans the full body width.
 const HEADER_CLASS = (id: string) =>
   `py-2 font-medium ${id === "waktu" || id === "durasi" ? "px-4" : "px-3"}${
     id === "token" || id === "durasi" ? " text-right" : ""
@@ -88,8 +88,8 @@ const CELL_CLASS = (id: string) => {
 };
 
 /**
- * Kartu "Permintaan terakhir": 10 log terbaru (termasuk live-tail SSE) dalam
- * bentuk daftar kartu di layar sempit dan tabel di layar lebar.
+ * "Recent requests" card: the 10 latest logs (including the SSE live tail)
+ * as a card list on narrow screens and a table on wide ones.
  */
 export default function RecentRequestsCard({
   logs,
@@ -117,14 +117,14 @@ export default function RecentRequestsCard({
 
   return (
     <Card
-      title="Permintaan terakhir"
+      title="Recent requests"
       titleSize="lg"
       actions={
         <Link
           to="/logs"
           className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-[12px] font-medium text-muted transition-colors hover:border-border-strong hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
         >
-          Semua logs
+          All logs
           <span aria-hidden="true" className="text-faint">
             →
           </span>
@@ -138,8 +138,8 @@ export default function RecentRequestsCard({
         <ErrorBox error={error} onRetry={onRetry} />
       ) : logs.length === 0 ? (
         <EmptyState
-          title="Belum ada permintaan tercatat"
-          hint="Kirim request lewat API lalu kembali ke sini."
+          title="No requests recorded yet"
+          hint="Send a request through the API, then come back here."
         />
       ) : (
         <>
@@ -176,7 +176,7 @@ export default function RecentRequestsCard({
                 </div>
                 <div className="mt-1 flex items-center justify-between text-[11.5px]">
                   <span className="text-muted">
-                    {fmtNum(l.usage?.total_tokens)} token
+                    {fmtNum(l.usage?.total_tokens)} tokens
                   </span>
                   <span className="font-mono tabular-nums text-ink">
                     {fmtDuration(l.duration_ms)}
@@ -221,7 +221,7 @@ export default function RecentRequestsCard({
                 </tbody>
               </table>
             </div>
-            <TablePagination table={table} unit="permintaan" compact />
+            <TablePagination table={table} unit="requests" compact />
           </div>
         </>
       )}

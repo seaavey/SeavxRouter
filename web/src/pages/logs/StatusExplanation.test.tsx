@@ -70,15 +70,15 @@ describe("LogDetailPage status explanation", () => {
     const queryClient = renderPage();
 
     try {
-      expect(await screen.findByLabelText("Penjelasan status")).toBeTruthy();
+      expect(await screen.findByLabelText("Status explanation")).toBeTruthy();
       expect(screen.getByText(/Request Timeout/)).toBeTruthy();
-      expect(screen.getByText("Kemungkinan penyebab")).toBeTruthy();
-      expect(screen.getByText("Dari request ini")).toBeTruthy();
-      expect(screen.getByText(/Tidak ada token yang terkirim/)).toBeTruthy();
+      expect(screen.getByText("Possible causes")).toBeTruthy();
+      expect(screen.getByText("From this request")).toBeTruthy();
+      expect(screen.getByText(/No tokens were sent/)).toBeTruthy();
       expect(
-        screen.getByText(/body request, tapi respons yang kembali kosong/),
+        screen.getByText(/request body, but the response that came back was empty/),
       ).toBeTruthy();
-      expect(screen.getByText("Saran")).toBeTruthy();
+      expect(screen.getByText("Advice")).toBeTruthy();
     } finally {
       queryClient.clear();
       fetchSpy.mockRestore();
@@ -93,7 +93,7 @@ describe("LogDetailPage status explanation", () => {
 
     try {
       expect(await screen.findByText("req_failed")).toBeTruthy();
-      expect(screen.queryByLabelText("Penjelasan status")).toBeNull();
+      expect(screen.queryByLabelText("Status explanation")).toBeNull();
     } finally {
       queryClient.clear();
       fetchSpy.mockRestore();

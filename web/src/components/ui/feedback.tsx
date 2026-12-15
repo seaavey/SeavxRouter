@@ -10,27 +10,27 @@ export function ErrorBox({
 }: {
   error: unknown;
   onRetry?: () => void;
-  /** Overrides the generic heading, e.g. "Request gagal" for a failed send. */
+  /** Overrides the generic heading, e.g. "Failed request" for a failed send. */
   title?: string;
 }) {
   const err = error as ApiError | Error | undefined;
   const status = (err as ApiError)?.status;
-  const msg = err?.message ?? "Terjadi kesalahan.";
+  const msg = err?.message ?? "Something went wrong.";
   const isMissing = status === 404 && /admin|not found|disabled/i.test(msg);
   return (
     <div className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2.5 text-[13px]">
       <p className="font-medium text-danger">
         {title ??
           (status === 0
-            ? "Tidak dapat terhubung ke server"
+            ? "Couldn't connect to the server"
             : isMissing
-              ? "Fitur ini belum didukung server"
-              : `Gagal memuat data${status ? ` (HTTP ${status})` : ""}`)}
+              ? "This feature isn't supported by the server yet"
+              : `Failed to load data${status ? ` (HTTP ${status})` : ""}`)}
       </p>
       <p className="mt-0.5 text-muted">{msg}</p>
       {onRetry && (
         <Button variant="ghost" className="mt-2" onClick={onRetry}>
-          Coba lagi
+          Try again
         </Button>
       )}
     </div>

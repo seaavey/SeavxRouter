@@ -37,30 +37,30 @@ afterEach(() => {
 })
 
 describe('LockScreen', () => {
-  it('setup pertama: field password + konfirmasi, toggle tampilkan bekerja', async () => {
+  it('first setup: password + confirm fields, show toggle works', async () => {
     renderLock({ password_supported: true, password_set: false, setup_allowed: true })
-    const password = await screen.findByLabelText('Admin password baru')
-    expect(screen.getByLabelText('Ulangi password')).toBeTruthy()
+    const password = await screen.findByLabelText('New admin password')
+    expect(screen.getByLabelText('Repeat password')).toBeTruthy()
     expect(password.getAttribute('type')).toBe('password')
-    fireEvent.click(screen.getByRole('button', { name: 'Tampilkan' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }))
     expect(password.getAttribute('type')).toBe('text')
-    expect(screen.getByLabelText('Ulangi password').getAttribute('type')).toBe('text')
-    expect(screen.getByRole('button', { name: 'Buat password' })).toBeTruthy()
+    expect(screen.getByLabelText('Repeat password').getAttribute('type')).toBe('text')
+    expect(screen.getByRole('button', { name: 'Create password' })).toBeTruthy()
   })
 
-  it('setup lewat tunnel ditolak: tanpa field, diarahkan ke master key', async () => {
+  it('setup via tunnel is refused: no fields, pointed to the master key', async () => {
     renderLock({ password_supported: true, password_set: false, setup_allowed: false })
-    expect(await screen.findByText(/hanya bisa dari mesin server/)).toBeTruthy()
-    expect(screen.queryByLabelText('Admin password baru')).toBeNull()
-    expect(screen.getByRole('button', { name: /Pakai master API key/ })).toBeTruthy()
+    expect(await screen.findByText(/only available from the server machine/)).toBeTruthy()
+    expect(screen.queryByLabelText('New admin password')).toBeNull()
+    expect(screen.getByRole('button', { name: /Use master API key/ })).toBeTruthy()
   })
 
-  it('password sudah ada: form login dan mode master key bisa dibuka', async () => {
+  it('password already set: sign-in form and master key mode both open', async () => {
     renderLock({ password_supported: true, password_set: true, setup_allowed: false })
     expect(await screen.findByLabelText('Admin password')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Pakai master API key/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Use master API key/ }))
     expect(screen.getByLabelText('Master API key')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Kembali ke login password/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Back to password sign-in/ }))
     expect(screen.getByLabelText('Admin password')).toBeTruthy()
   })
 })

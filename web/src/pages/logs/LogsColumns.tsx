@@ -4,7 +4,7 @@ import { StatusPill, fmtDuration, fmtNum, fmtTime } from "@/components/ui";
 
 const columnHelper = createColumnHelper<LogEntry>();
 
-// Phones keep Waktu, Model, and Status; the rest stays reachable in the
+// Phones keep Time, Model, and Status; the rest stays reachable in the
 // log detail page a row click opens. Without this the table was ~630px
 // wide on a 360px screen and Status sat off-screen with no scroll hint.
 export const COLUMN_HIDDEN: Record<string, string> = {
@@ -16,11 +16,11 @@ export const COLUMN_HIDDEN: Record<string, string> = {
 export const HEADER_HIDDEN = COLUMN_HIDDEN;
 export const CELL_HIDDEN = COLUMN_HIDDEN;
 
-// Kolom tidak bergantung pada props/state halaman, jadi definisinya statis
-// di level modul — pemanggil tidak perlu useMemo/hook untuk menstabilkannya.
+// The columns do not depend on page props/state, so their definition is
+// static at module level — callers need no useMemo/hook to stabilize it.
 const LOG_COLUMNS: ColumnDef<LogEntry>[] = [
   columnHelper.accessor("timestamp", {
-    header: "Waktu",
+    header: "Time",
     cell: (info) => (
       <span className="whitespace-nowrap text-[12px] text-muted tabular-nums">
         {fmtTime(info.getValue())}
@@ -69,7 +69,7 @@ const LOG_COLUMNS: ColumnDef<LogEntry>[] = [
   }),
   columnHelper.accessor((l) => l.usage?.total_tokens ?? 0, {
     id: "tokens",
-    header: "Token",
+    header: "Tokens",
     cell: (info) => (
       <span className="font-mono text-[11.5px] tabular-nums">
         {fmtNum(info.getValue())}
@@ -78,7 +78,7 @@ const LOG_COLUMNS: ColumnDef<LogEntry>[] = [
   }),
 ];
 
-/** Kolom tabel Logs. */
+/** Logs table columns. */
 export default function createLogColumns(): ColumnDef<LogEntry>[] {
   return LOG_COLUMNS;
 }

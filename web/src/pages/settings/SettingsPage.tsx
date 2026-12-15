@@ -23,10 +23,10 @@ import QuickstartCard from "./QuickstartCard";
  * because it governs that /keys page.
  */
 const SECTIONS = [
-  { id: "akses", title: "Akses & sesi" },
+  { id: "akses", title: "Access & session" },
   { id: "runtime", title: "Runtime" },
-  { id: "kompresi", title: "Kompresi" },
-  { id: "penyimpanan", title: "Penyimpanan" },
+  { id: "kompresi", title: "Compression" },
+  { id: "penyimpanan", title: "Storage" },
   { id: "quickstart", title: "Quickstart" },
 ] as const;
 
@@ -42,7 +42,7 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Settings" description="Status server, runtime efektif, dan kontrol yang berlaku tanpa restart." />
+      <PageHeader title="Settings" description="Server status, effective runtime, and controls that apply without a restart." />
 
       <SettingsIdentity
         status={statusQ.data}
@@ -51,7 +51,7 @@ export default function SettingsPage() {
       />
 
       <div className="lg:grid lg:grid-cols-[10rem_minmax(0,1fr)] lg:gap-6">
-        <nav aria-label="Daftar section settings" className="hidden lg:block">
+        <nav aria-label="Settings sections" className="hidden lg:block">
           <div className="sticky top-20 space-y-0.5">
             <p className="px-2 pb-1 text-[11px] font-medium text-faint">Sections</p>
             {SECTIONS.map((s, i) => {
@@ -88,8 +88,8 @@ export default function SettingsPage() {
             index={1}
             total={SECTIONS.length}
             id="akses"
-            title="Akses & sesi"
-            hint="Master key server, sesi browser, dan akses ke halaman API Keys"
+            title="Access & session"
+            hint="Server master key, browser session, and access to the API Keys page"
           >
             <SecuritySection status={statusQ.data} pending={statusQ.isPending} />
             <div className="border-t border-border">
@@ -105,7 +105,7 @@ export default function SettingsPage() {
             total={SECTIONS.length}
             id="runtime"
             title="Runtime"
-            hint="Nilai efektif dari flag CLI saat server berjalan"
+            hint="Effective values from the CLI flags the server runs with"
           >
             <RuntimeFacts status={statusQ.data} pending={statusQ.isPending} />
           </SettingsSection>
@@ -114,8 +114,8 @@ export default function SettingsPage() {
             index={3}
             total={SECTIONS.length}
             id="kompresi"
-            title="Kompresi"
-            hint="Pemadatan output tool yang besar sebelum diteruskan ke provider"
+            title="Compression"
+            hint="Compaction of large tool output before it is forwarded to the provider"
           >
             <CompressionSection />
           </SettingsSection>
@@ -124,8 +124,8 @@ export default function SettingsPage() {
             index={4}
             total={SECTIONS.length}
             id="penyimpanan"
-            title="Penyimpanan"
-            hint="File state server dan retensi metadata"
+            title="Storage"
+            hint="Server state files and metadata retention"
           >
             <StorageFacts status={statusQ.data} pending={statusQ.isPending} />
           </SettingsSection>
@@ -135,7 +135,7 @@ export default function SettingsPage() {
             total={SECTIONS.length}
             id="quickstart"
             title="Quickstart"
-            hint="Snippet client untuk tiga format wire yang didukung"
+            hint="Client snippets for the three supported wire formats"
             plain
           >
             <QuickstartCard status={statusQ.data} />

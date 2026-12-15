@@ -7,14 +7,14 @@ afterEach(() => cleanup())
 function renderPicker(value: string[] = ['a/one']) {
   const onChange = vi.fn()
   render(<ModelPicker value={value} onChange={onChange} />)
-  return { onChange, input: screen.getByLabelText('Tambah model') }
+  return { onChange, input: screen.getByLabelText('Add model') }
 }
 
 describe('ModelPicker', () => {
   it('removes a model when its chip close button is clicked', () => {
     const { onChange } = renderPicker(['a/one', 'b/two'])
 
-    fireEvent.click(screen.getByLabelText('Hapus a/one'))
+    fireEvent.click(screen.getByLabelText('Remove a/one'))
 
     expect(onChange).toHaveBeenCalledWith(['b/two'])
   })

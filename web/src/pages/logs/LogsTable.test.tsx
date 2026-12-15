@@ -67,6 +67,6 @@ describe("LogsTable", () => {
 
   it("renders the empty row when the page has no entries", () => {
     render(<Harness rows={[]} />);
-    expect(screen.getByText("Tidak ada entri pada halaman ini.")).toBeTruthy();
+    expect(screen.getByText("No entries on this page.")).toBeTruthy();
   });
 });

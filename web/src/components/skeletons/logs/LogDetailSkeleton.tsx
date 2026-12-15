@@ -36,7 +36,7 @@ function SectionSkeleton({
 export default function LogDetailSkeleton() {
   return (
     <div className="space-y-5" role="status">
-      <span className="sr-only">Memuat detail log…</span>
+      <span className="sr-only">Loading log details…</span>
       <header className="space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <Skeleton className="h-5 w-72 max-w-full" />

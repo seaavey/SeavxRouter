@@ -18,7 +18,7 @@ export function redact(value: unknown): unknown {
 
 /** Pretty-print a body for display; JSON strings are parsed and redacted. */
 export function prettyPayload(value: unknown): string {
-  if (value === undefined || value === null) return "(tidak tersedia)";
+  if (value === undefined || value === null) return "(unavailable)";
   if (typeof value === "string") {
     try {
       const parsed: unknown = JSON.parse(value);

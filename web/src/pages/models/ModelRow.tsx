@@ -43,7 +43,7 @@ export default function ModelRow({
         <span aria-hidden="true" className="ml-0.5 h-4 w-4 shrink-0" />
       ) : (
         <Checkbox
-          aria-label={`Pilih ${id}`}
+          aria-label={`Select ${id}`}
           checked={checked}
           onChange={(e) => onToggle(id, e.target.checked)}
           className="ml-0.5"
@@ -71,25 +71,25 @@ export default function ModelRow({
           variant="icon"
           size="sm"
           onClick={() => onCopy(id)}
-          aria-label={`Salin ${id}`}
-          title="Salin ID model"
+          aria-label={`Copy ${id}`}
+          title="Copy model ID"
           className="h-7 w-7 border-transparent bg-transparent text-faint hover:text-ink"
         >
           <Copy size={14} aria-hidden="true" />
         </Button>
       </div>
 
-      {/* Di layar sempit tombol visibilitas hanya ikon, jadi statusnya harus
-          tetap punya teks (bukan disembunyikan) agar terlihat tanpa hover. */}
+      {/* On narrow screens the visibility button is icon-only, so its status
+          must keep text (not hidden) to be visible without hover. */}
       <div className="flex shrink-0 items-center gap-1">
         <span className="inline-flex w-[78px] items-center justify-end gap-1.5 text-[11px] text-muted max-sm:w-auto">
           {hidden ? (
             <>
               <StatusDot tone="neutral" />
-              Tersembunyi
+              Hidden
             </>
           ) : (
-            <span className="text-faint max-sm:hidden">Tampil</span>
+            <span className="text-faint max-sm:hidden">Visible</span>
           )}
         </span>
         <Button
@@ -99,12 +99,12 @@ export default function ModelRow({
           disabled={pending || isCombo}
           aria-label={
             isCombo
-              ? `${id} adalah combo, tidak bisa disembunyikan`
+              ? `${id} is a combo and cannot be hidden`
               : hidden
-                ? `Tampilkan ${id}`
-                : `Sembunyikan ${id}`
+                ? `Show ${id}`
+                : `Hide ${id}`
           }
-          title={isCombo ? "Combo dikelola di halaman Combo" : undefined}
+          title={isCombo ? "Combos are managed on the Combo page" : undefined}
           className="h-8 gap-1.5 border-transparent bg-transparent px-2 text-muted hover:text-ink disabled:hover:text-muted"
         >
           {hidden ? (
@@ -113,7 +113,7 @@ export default function ModelRow({
             <EyeOff size={14} aria-hidden="true" />
           )}
           <span className="hidden lg:inline">
-            {isCombo ? "Combo" : hidden ? "Tampilkan" : "Sembunyikan"}
+            {isCombo ? "Combo" : hidden ? "Show" : "Hide"}
           </span>
         </Button>
       </div>

@@ -56,55 +56,55 @@ describe('ComboRow', () => {
     renderRow()
 
     expect(screen.getByText('coding')).toBeTruthy()
-    expect(screen.getByText('3 model')).toBeTruthy()
+    expect(screen.getByText('3 models')).toBeTruthy()
     expect(screen.getByText('a/one → b/two · +1')).toBeTruthy()
-    expect(screen.queryByText('Prioritas fallback')).toBeNull()
-    expect(screen.queryByLabelText(/Seret untuk mengubah urutan/)).toBeNull()
+    expect(screen.queryByText('Fallback priority')).toBeNull()
+    expect(screen.queryByLabelText(/Drag to reorder/)).toBeNull()
 
-    const toggle = screen.getByLabelText('Buka combo coding')
+    const toggle = screen.getByLabelText('Open combo coding')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(toggle)
     // The parent owns the state, so the row only reports the toggle.
-    expect(screen.getByLabelText('Buka combo coding')).toBeTruthy()
+    expect(screen.getByLabelText('Open combo coding')).toBeTruthy()
   })
 
   it('reports toggle, edit, and delete from the icon buttons', () => {
     const handlers = renderRow()
 
-    fireEvent.click(screen.getByLabelText('Buka combo coding'))
+    fireEvent.click(screen.getByLabelText('Open combo coding'))
     expect(handlers.onToggle).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByLabelText('Edit combo coding'))
     expect(handlers.onEdit).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByLabelText('Hapus combo coding'))
+    fireEvent.click(screen.getByLabelText('Delete combo coding'))
     expect(handlers.onDelete).toHaveBeenCalledTimes(1)
   })
 
   it('shows draggable members with move arrows while expanded', () => {
     const handlers = renderRow({ expanded: true })
 
-    expect(screen.getByText('Prioritas fallback')).toBeTruthy()
+    expect(screen.getByText('Fallback priority')).toBeTruthy()
     expect(screen.getByText('a/one')).toBeTruthy()
     expect(screen.getByText('c/three')).toBeTruthy()
     expect(
-      screen.getAllByLabelText(/Seret untuk mengubah urutan/),
+      screen.getAllByLabelText(/Drag to reorder/),
     ).toHaveLength(3)
 
-    fireEvent.click(screen.getByLabelText('Turunkan prioritas b/two'))
+    fireEvent.click(screen.getByLabelText('Lower priority of b/two'))
     expect(handlers.onMove).toHaveBeenCalledWith(1, 1)
 
-    const firstUp = screen.getByLabelText('Naikkan prioritas a/one') as HTMLButtonElement
+    const firstUp = screen.getByLabelText('Raise priority of a/one') as HTMLButtonElement
     expect(firstUp.disabled).toBe(true)
   })
 
   it('shows save and discard only for an unsaved order', () => {
     const handlers = renderRow({ expanded: true, dirty: true })
 
-    expect(screen.getByText('Belum disimpan')).toBeTruthy()
-    fireEvent.click(screen.getByText('Simpan urutan'))
+    expect(screen.getByText('Unsaved')).toBeTruthy()
+    fireEvent.click(screen.getByText('Save order'))
     expect(handlers.onSave).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByText(/Batal/))
+    fireEvent.click(screen.getByText(/Cancel/))
     expect(handlers.onDiscard).toHaveBeenCalledTimes(1)
   })
 
@@ -134,32 +134,32 @@ describe('ComboRow', () => {
 
     // The member's own counters ride on its row, with the last error
     // under the model name instead of a second duplicated list.
-    expect(screen.getByText(/2 sukses/)).toBeTruthy()
+    expect(screen.getByText(/2 succeeded/)).toBeTruthy()
     expect(screen.getByText('upstream timeout')).toBeTruthy()
     // Stats for a model no longer in the combo stay visible as one line.
     expect(screen.getByText('old/model')).toBeTruthy()
-    expect(screen.getByText(/2 dilewati/)).toBeTruthy()
+    expect(screen.getByText(/2 skipped/)).toBeTruthy()
   })
 
   it('keeps the expanded region mounted through its collapse animation', () => {
     vi.useFakeTimers()
     const { rerenderWithExpanded } = renderRow({ expanded: true })
-    expect(screen.getByText('Prioritas fallback')).toBeTruthy()
+    expect(screen.getByText('Fallback priority')).toBeTruthy()
 
     rerenderWithExpanded(false)
 
     // Still mounted while the height/fade exit animation runs...
-    expect(screen.getByText('Prioritas fallback')).toBeTruthy()
-    expect(screen.getByText('Prioritas fallback').closest('[inert]')).toBeTruthy()
+    expect(screen.getByText('Fallback priority')).toBeTruthy()
+    expect(screen.getByText('Fallback priority').closest('[inert]')).toBeTruthy()
 
     // ...and gone once the exit tail (320ms) elapses.
     act(() => {
       vi.advanceTimersByTime(320)
     })
-    expect(screen.queryByText('Prioritas fallback')).toBeNull()
+    expect(screen.queryByText('Fallback priority')).toBeNull()
 
     // Reopening mounts the region again right away.
     rerenderWithExpanded(true)
-    expect(screen.getByText('Prioritas fallback')).toBeTruthy()
+    expect(screen.getByText('Fallback priority')).toBeTruthy()
   })
 })

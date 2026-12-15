@@ -40,7 +40,7 @@ describe("explainStatus", () => {
     expect(info).not.toBeNull();
     expect(info?.klass).toBe("client");
     expect(info?.reason).toBe("Request Timeout");
-    expect(info?.causes.some((c) => /memutus koneksi/.test(c))).toBe(true);
+    expect(info?.causes.some((c) => /disconnected/.test(c))).toBe(true);
   });
 
   it("classifies 5xx as a server error", () => {
@@ -52,10 +52,10 @@ describe("explainStatus", () => {
   it("reads facts from the entry: no tokens and a big request with an empty response", () => {
     const info = explainStatus({ ...base, status: 408 });
     expect(
-      info?.hints.some((h) => /Tidak ada token yang terkirim/.test(h)),
+      info?.hints.some((h) => /No tokens were sent/.test(h)),
     ).toBe(true);
     expect(info?.hints.some((h) => /741\.8 KB/.test(h))).toBe(true);
-    expect(info?.hints.some((h) => /Request ini stream/.test(h))).toBe(true);
+    expect(info?.hints.some((h) => /This request was streaming/.test(h))).toBe(true);
   });
 
   it("does not claim an empty response when tokens and bytes were sent", () => {

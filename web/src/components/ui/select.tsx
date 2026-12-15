@@ -70,7 +70,7 @@ const SelectContext = createContext<SelectContextValue | null>(null);
 function useSelectContext(component: string): SelectContextValue {
   const ctx = useContext(SelectContext);
   if (!ctx) {
-    throw new Error(`<${component}> harus dipakai di dalam <Select>.`);
+    throw new Error(`<${component}> must be used inside <Select>.`);
   }
   return ctx;
 }
@@ -288,7 +288,7 @@ export function SelectValue({
       )}
       {...props}
     >
-      {empty ? (placeholder ?? "Pilih…") : ctx.selectedLabel}
+      {empty ? (placeholder ?? "Select…") : ctx.selectedLabel}
     </span>
   );
 }

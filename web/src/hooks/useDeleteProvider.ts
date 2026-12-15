@@ -5,13 +5,13 @@ import { formatProviderName } from "@/lib/providers";
 import useSonner from "@/hooks/useSonner";
 
 /**
- * Hapus seluruh kredensial satu provider via
- * DELETE /v1/admin/providers/{name}. Berlaku untuk provider bawaan maupun
- * custom: akun tersimpan dibuang; login ulang provider bawaan belum
- * tersedia di panel.
+ * Delete all of a provider's credentials via
+ * DELETE /v1/admin/providers/{name}. Applies to built-in and custom
+ * providers alike: stored accounts are dropped; signing a built-in
+ * provider back in is not available in the panel yet.
  *
- * Berlaku seketika: server membaca akun tersimpan per request, jadi provider
- * langsung keluar dari routing dan katalog model tanpa restart.
+ * Takes effect immediately: the server reads stored accounts per request,
+ * so the provider leaves routing and the model catalog without a restart.
  */
 export default function useDeleteProvider() {
   const qc = useQueryClient();
@@ -24,12 +24,12 @@ export default function useDeleteProvider() {
       void qc.invalidateQueries({ queryKey: qk.models });
       void qc.invalidateQueries({ queryKey: qk.quota });
       const label = formatProviderName(name);
-      toast.success(`Provider ${label} dihapus dan langsung keluar dari routing.`);
+      toast.success(`Provider ${label} deleted and removed from routing immediately.`);
     },
     onError: (error, name) => {
       const label = formatProviderName(name);
       toast.error(
-        `Gagal menghapus provider ${label}: ${(error as Error).message}`,
+        `Failed to delete provider ${label}: ${(error as Error).message}`,
       );
     },
   });

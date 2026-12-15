@@ -17,7 +17,7 @@ import {
 import { DOT_TONE, type OverviewMetric } from "@/lib/providerRanges";
 import cn from "@/lib/cn";
 
-/** Header provider: identitas + metadata satu baris, tanpa badge. */
+/** Provider header: identity + one-line metadata, no badges. */
 export function ProviderHeader({
   provider,
   successRate,
@@ -77,9 +77,9 @@ export function ProviderHeader({
             value={successRate !== undefined ? fmtPercent(successRate) : "—"}
             title={
               logStatsUnavailable
-                ? "Statistik tidak tersedia"
+                ? "Stats not available"
                 : logTotal > 0
-                  ? `${fmtNum(successful)}/${fmtNum(logTotal)} log tercatat`
+                  ? `${fmtNum(successful)}/${fmtNum(logTotal)} logs recorded`
                   : emptyLogTitle
             }
           />
@@ -88,9 +88,9 @@ export function ProviderHeader({
             value={p95Latency !== undefined ? fmtDuration(p95Latency) : "—"}
             title={
               logStatsUnavailable
-                ? "Statistik tidak tersedia"
+                ? "Stats not available"
                 : logTotal > 0
-                  ? "Dari semua log tercatat"
+                  ? "From all recorded logs"
                   : emptyLogTitle
             }
           />
@@ -117,11 +117,11 @@ export function MetaItem({
   );
 }
 
-/** Strip metrik ringkas: satu baris bersekat, bukan empat kartu. */
+/** Compact metric strip: one divided row, not four cards. */
 export function OverviewMetrics({ metrics }: { metrics: OverviewMetric[] }) {
   return (
     <section
-      aria-label="Ringkasan provider"
+      aria-label="Provider summary"
       className="grid grid-cols-2 divide-border rounded-lg border border-border bg-surface sm:grid-cols-4 sm:divide-x"
     >
       {metrics.map((m) => (
@@ -131,7 +131,7 @@ export function OverviewMetrics({ metrics }: { metrics: OverviewMetric[] }) {
   );
 }
 
-/** Kartu metrik ringkas: nilai besar, label kecil, hint pendukung. */
+/** Compact metric card: big value, small label, supporting hint. */
 function MetricCell({ m }: { m: OverviewMetric }) {
   const zero = m.state === "ready" && m.value === 0;
   return (
@@ -149,7 +149,7 @@ function MetricCell({ m }: { m: OverviewMetric }) {
         )}
       </p>
       <p className="mt-0.5 truncate text-[11.5px] text-faint" title={m.hint}>
-        {m.state === "unavailable" ? "Tidak tersedia" : m.hint}
+        {m.state === "unavailable" ? "Not available" : m.hint}
       </p>
     </div>
   );

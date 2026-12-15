@@ -24,10 +24,10 @@ export const USAGE_GROUP_BY_VALUES: readonly UsageGroupBy[] = [
 ];
 
 export const USAGE_RANGE_LABELS: Record<UsageRangeFilter, string> = {
-  "24h": "24 jam",
-  "7d": "7 hari",
-  "30d": "30 hari",
-  all: "Semua",
+  "24h": "24h",
+  "7d": "7 days",
+  "30d": "30 days",
+  all: "All",
 };
 
 /**

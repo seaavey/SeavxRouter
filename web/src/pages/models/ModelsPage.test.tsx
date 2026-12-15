@@ -76,16 +76,16 @@ describe('ModelsPage selection actions', () => {
 
       expect(await screen.findByText('respan/aion-2.0')).toBeTruthy()
 
-      // Hidden models are filtered out by default (status = "Tampil").
+      // Hidden models are filtered out by default (status = "Visible").
       expect(screen.queryByText('nvidia/hidden-one')).toBeNull()
 
       // Select one model: the dock offers to hide exactly that one.
-      fireEvent.click(screen.getByLabelText('Pilih respan/aion-2.0'))
+      fireEvent.click(screen.getByLabelText('Select respan/aion-2.0'))
       const dock = await screen.findByRole('status')
-      expect(dock.textContent).toContain('1 dipilih')
-      const hideButton = within(dock).getByRole('button', { name: 'Sembunyikan 1 model terpilih' })
+      expect(dock.textContent).toContain('1 selected')
+      const hideButton = within(dock).getByRole('button', { name: 'Hide 1 selected models' })
       expect(
-        (within(dock).getByRole('button', { name: 'Tampilkan 0 model terpilih' }) as HTMLButtonElement)
+        (within(dock).getByRole('button', { name: 'Show 0 selected models' }) as HTMLButtonElement)
           .disabled,
       ).toBe(true)
 
@@ -95,7 +95,7 @@ describe('ModelsPage selection actions', () => {
       expect(dialog.textContent).toContain('1 model')
 
       // Cancelling must not send any visibility request.
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Batal' }))
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
       await waitFor(() => {
         expect(screen.queryByRole('dialog')).toBeNull()
       })
@@ -104,11 +104,11 @@ describe('ModelsPage selection actions', () => {
       // Confirm: exactly the selected model goes out as a hide action.
       fireEvent.click(
         within(await screen.findByRole('status')).getByRole('button', {
-          name: 'Sembunyikan 1 model terpilih',
+          name: 'Hide 1 selected models',
         }),
       )
       const reopened = await screen.findByRole('dialog')
-      fireEvent.click(within(reopened).getByRole('button', { name: /Sembunyikan 1 model/ }))
+      fireEvent.click(within(reopened).getByRole('button', { name: /Hide 1 models/ }))
 
       await waitFor(() => {
         expect(calls.some((c) => c.method === 'POST')).toBe(true)
@@ -124,14 +124,14 @@ describe('ModelsPage selection actions', () => {
         expect(screen.queryByRole('status')).toBeNull()
       })
 
-      // "Pilih semua" selects every row in the view and clears it again.
+      // "Select all" selects every row in the view and clears it again.
       const selectAll = screen.getByLabelText(
-        'Pilih semua model yang tampil',
+        'Select all visible models',
       ) as HTMLInputElement
       fireEvent.click(selectAll)
       await waitFor(() => {
         expect(
-          (screen.getByLabelText('Pilih respan/aion-2.0') as HTMLInputElement)
+          (screen.getByLabelText('Select respan/aion-2.0') as HTMLInputElement)
             .checked,
         ).toBe(true)
       })
@@ -139,7 +139,7 @@ describe('ModelsPage selection actions', () => {
       fireEvent.click(selectAll)
       await waitFor(() => {
         expect(
-          (screen.getByLabelText('Pilih respan/aion-2.0') as HTMLInputElement)
+          (screen.getByLabelText('Select respan/aion-2.0') as HTMLInputElement)
             .checked,
         ).toBe(false)
       })

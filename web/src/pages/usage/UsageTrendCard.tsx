@@ -29,9 +29,9 @@ type TrendMetric = "requests" | "tokens" | "cost";
 // Token first: it is the richest series (the tooltip breaks it down into
 // input/cache/output/thinking), so it gets the full-width hero chart.
 const TREND_METRICS: { value: TrendMetric; label: string }[] = [
-  { value: "tokens", label: "Token" },
-  { value: "requests", label: "Request" },
-  { value: "cost", label: "Biaya" },
+  { value: "tokens", label: "Tokens" },
+  { value: "requests", label: "Requests" },
+  { value: "cost", label: "Cost" },
 ];
 
 const DAYS: Record<Exclude<UsageRangeFilter, "all">, number> = {
@@ -42,8 +42,8 @@ const DAYS: Record<Exclude<UsageRangeFilter, "all">, number> = {
 
 function rangeLabel(range: UsageRangeFilter): string {
   return range === "all"
-    ? "Seluruh riwayat"
-    : `${USAGE_RANGE_LABELS[range]} terakhir`;
+    ? "All history"
+    : `Last ${USAGE_RANGE_LABELS[range]}`;
 }
 
 function metricValue(metric: TrendMetric, row: UsageGroup): number {
@@ -69,7 +69,7 @@ function metricBreakdown(
 ): { label: string; value: string }[] {
   switch (metric) {
     case "requests":
-      return [{ label: "Total request", value: fmtNum(row.requests) }];
+      return [{ label: "Total requests", value: fmtNum(row.requests) }];
     case "tokens": {
       const tokens = tokenParts(row);
       return [
@@ -80,7 +80,7 @@ function metricBreakdown(
       ];
     }
     case "cost":
-      return [{ label: "Total biaya", value: formatCost(row.cost_usd) }];
+      return [{ label: "Total cost", value: formatCost(row.cost_usd) }];
   }
 }
 
@@ -90,8 +90,8 @@ function metricFormat(metric: TrendMetric): (n: number) => string {
 }
 
 function metricUnit(metric: TrendMetric): string {
-  if (metric === "requests") return " request";
-  if (metric === "tokens") return " token";
+  if (metric === "requests") return " requests";
+  if (metric === "tokens") return " tokens";
   return "";
 }
 
@@ -133,17 +133,17 @@ function TrendChart({
       </figcaption>
       <LineChart
         points={points}
-        ariaLabel={`Tren ${label.toLowerCase()} · ${rangeLabel(range)}`}
+        ariaLabel={`${label} trend · ${rangeLabel(range)}`}
         format={metricFormat(metric)}
         unit={metricUnit(metric)}
         height={metric === "tokens" ? 180 : 150}
         area
         dots={points.length <= 32}
-        emptyLabel="Tidak ada aktivitas pada rentang ini."
+        emptyLabel="No activity in this range."
       />
       {points.length > 0 && (
         <p className="mt-1.5 text-[11px] text-faint">
-          Rata-rata {formatBucket(metric, average)} · Puncak{" "}
+          Average {formatBucket(metric, average)} · Peak{" "}
           {formatBucket(metric, peak.value ?? 0)} ({peak.label ?? peak.key})
         </p>
       )}
@@ -200,8 +200,8 @@ export default function UsageTrendCard({
 
   return (
     <Card
-      title="Tren pemakaian"
-      subtitle={`${rangeLabel(range)} · per ${granularity === "hour" ? "jam" : "hari"}`}
+      title="Usage trend"
+      subtitle={`${rangeLabel(range)} · per ${granularity === "hour" ? "hour" : "day"}`}
     >
       {pending ? (
         <ChartFiguresSkeleton />
@@ -209,8 +209,8 @@ export default function UsageTrendCard({
         <ErrorBox error={error} onRetry={onRetry} />
       ) : rows.length === 0 ? (
         <EmptyState
-          title="Tidak ada pemakaian pada rentang ini"
-          hint="Kirim request ke API atau pilih rentang waktu yang lebih panjang."
+          title="No usage in this range"
+          hint="Send a request to the API or choose a longer time range."
         />
       ) : (
         <div
@@ -233,10 +233,10 @@ export default function UsageTrendCard({
           </div>
           <p className="mt-3 text-[11px] text-faint">
             {span?.truncated
-              ? `Menampilkan ${ALL_RANGE_MAX_DAYS} hari terakhir dari seluruh riwayat. `
+              ? `Showing the last ${ALL_RANGE_MAX_DAYS} days of all history. `
               : ""}
-            Satu titik per {granularity === "hour" ? "jam" : "hari"}, zona waktu
-            lokal; bucket tanpa aktivitas dihitung 0.
+            One point per {granularity === "hour" ? "hour" : "day"}, local
+            time; buckets with no activity count as 0.
           </p>
         </div>
       )}

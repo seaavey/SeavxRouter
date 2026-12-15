@@ -14,7 +14,7 @@ export default function ModelsCatalogSkeleton({
 }) {
   return (
     <div role="status">
-      <span className="sr-only">Memuat katalog model…</span>
+      <span className="sr-only">Loading model catalog…</span>
       <div className="divide-y divide-border">
         {Array.from({ length: groups }).map((_, g) => (
           <div key={g}>

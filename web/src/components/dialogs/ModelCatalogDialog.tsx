@@ -56,7 +56,7 @@ export default function ModelCatalogDialog({
       const provider =
         m.owned_by?.trim() ||
         (m.id.includes("/") ? m.id.split("/")[0] : "") ||
-        "Lainnya";
+        "Other";
       const items = byProvider.get(provider);
       if (items) {
         items.push(m);
@@ -86,12 +86,12 @@ export default function ModelCatalogDialog({
         if (added) onConfirm(added);
         else onClose();
       }}
-      title="Pilih model"
-      description="Centang model untuk ditambahkan sebagai anggota combo."
+      title="Select models"
+      description="Check models to add them as combo members."
       footer={
         <>
           <Button variant="ghost" onClick={() => setOpen(false)}>
-            Batal
+            Cancel
           </Button>
           <Button
             disabled={checked.length === 0}
@@ -100,7 +100,9 @@ export default function ModelCatalogDialog({
               setOpen(false);
             }}
           >
-            {checked.length > 0 ? `Tambah ${checked.length} model` : "Tambah model"}
+            {checked.length > 0
+              ? `Add ${checked.length} ${checked.length === 1 ? "model" : "models"}`
+              : "Add models"}
           </Button>
         </>
       }
@@ -109,15 +111,15 @@ export default function ModelCatalogDialog({
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Cari model atau provider…"
-          aria-label="Cari model"
+          placeholder="Search models or providers…"
+          aria-label="Search models"
           data-autofocus
         />
       </div>
 
       {groups.length === 0 ? (
         <p className="py-8 text-center text-[13px] text-muted">
-          Tidak ada model yang cocok.
+          No matching models.
         </p>
       ) : (
         <div className="space-y-4">
@@ -166,7 +168,7 @@ export default function ModelCatalogDialog({
                           </span>
                           {locked && (
                             <span className="shrink-0 text-[11px] text-faint">
-                              Sudah dipilih
+                              Already selected
                             </span>
                           )}
                         </label>
@@ -187,8 +189,8 @@ export default function ModelCatalogDialog({
                         }
                         className="w-full px-2 py-1.5 text-center text-[12px] font-medium text-accent transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                       >
-                        Tampilkan {Math.min(GROUP_PAGE_INCREMENT, remaining)}{" "}
-                        lagi · {remaining} tersisa
+                        Show {Math.min(GROUP_PAGE_INCREMENT, remaining)}{" "}
+                        more · {remaining} remaining
                       </button>
                     </li>
                   )}

@@ -50,29 +50,29 @@ describe('ModelsCard visibility toggle', () => {
       const view = render(ui(false))
 
       const table = screen.getByRole('table')
-      expect(within(table).getByText('Tampil')).toBeTruthy()
-      fireEvent.click(screen.getByLabelText('Sembunyikan model caffeine/router'))
+      expect(within(table).getByText('Visible')).toBeTruthy()
+      fireEvent.click(screen.getByLabelText('Hide model caffeine/router'))
 
       // While the request is in flight the status badge is replaced by a
       // pulsing skeleton and the action button shows its loading state.
       await waitFor(() => {
-        expect(within(table).queryByText('Tampil')).toBeNull()
+        expect(within(table).queryByText('Visible')).toBeNull()
       })
       expect(document.querySelector('.animate-pulse')).not.toBeNull()
-      expect(screen.getByText('Memproses…')).toBeTruthy()
+      expect(screen.getByText('Processing…')).toBeTruthy()
 
       pending.resolve?.(jsonResponse({}))
 
       await waitFor(() => {
         expect(document.querySelector('[data-sonner-toast]')?.textContent).toContain(
-          'Model caffeine/router disembunyikan dari katalog publik.',
+          'Model caffeine/router hidden from the public catalog.',
         )
       })
 
       // The mutation is done but the catalog data still has the old flag:
       // the skeleton must stay instead of flashing the old badge back.
       expect(document.querySelector('.animate-pulse')).not.toBeNull()
-      expect(within(screen.getByRole('table')).queryByText('Tampil')).toBeNull()
+      expect(within(screen.getByRole('table')).queryByText('Visible')).toBeNull()
 
       // Once the refetched catalog carries the new flag, the real badge
       // takes over and the skeleton goes away.
@@ -80,7 +80,7 @@ describe('ModelsCard visibility toggle', () => {
       await waitFor(() => {
         expect(document.querySelector('.animate-pulse')).toBeNull()
       })
-      expect(within(screen.getByRole('table')).getByText('Tersembunyi')).toBeTruthy()
+      expect(within(screen.getByRole('table')).getByText('Hidden')).toBeTruthy()
     } finally {
       queryClient.clear()
       fetchSpy.mockRestore()
@@ -123,27 +123,27 @@ describe('ModelsCard visibility toggle', () => {
       )
 
       fireEvent.click(
-        screen.getByLabelText('Hapus model custom caffeine/custom-1'),
+        screen.getByLabelText('Delete custom model caffeine/custom-1'),
       )
       await waitFor(() => {
         expect(
-          screen.getByText('Hapus model custom "caffeine/custom-1"?'),
+          screen.getByText('Delete custom model "caffeine/custom-1"?'),
         ).toBeTruthy()
       })
 
       // Cancelling must not send any request.
-      fireEvent.click(screen.getByRole('button', { name: 'Batal' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
       expect(fetchSpy).not.toHaveBeenCalled()
 
       fireEvent.click(
-        screen.getByLabelText('Hapus model custom caffeine/custom-1'),
+        screen.getByLabelText('Delete custom model caffeine/custom-1'),
       )
       await waitFor(() => {
         expect(
-          screen.getByText('Hapus model custom "caffeine/custom-1"?'),
+          screen.getByText('Delete custom model "caffeine/custom-1"?'),
         ).toBeTruthy()
       })
-      fireEvent.click(screen.getByRole('button', { name: 'Hapus' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
 
       await waitFor(() => {
         expect(fetchSpy).toHaveBeenCalledWith(
@@ -156,7 +156,7 @@ describe('ModelsCard visibility toggle', () => {
       })
       await waitFor(() => {
         expect(document.querySelector('[data-sonner-toast]')?.textContent).toContain(
-          'Model custom caffeine/custom-1 dihapus dari katalog.',
+          'Custom model caffeine/custom-1 deleted from the catalog.',
         )
       })
     } finally {

@@ -35,13 +35,13 @@ export default function KeyManagementRow({
     onSuccess: (res) => {
       toast.success(
         res.require_keys
-          ? "require_keys aktif: manajemen key butuh master key."
-          : "require_keys nonaktif: manajemen key terbuka di listener loopback.",
+          ? "require_keys on: key management requires a master key."
+          : "require_keys off: key management is open on the loopback listener.",
       );
       void qc.invalidateQueries({ queryKey: qk.adminStatus });
       void qc.invalidateQueries({ queryKey: qk.keys });
     },
-    onError: (e) => toast.error(`Gagal menyimpan setting: ${(e as ApiError).message}`),
+    onError: (e) => toast.error(`Failed to save setting: ${(e as ApiError).message}`),
   });
 
   // The same guards the server enforces, shown up front so the operator
@@ -56,11 +56,11 @@ export default function KeyManagementRow({
     listenAddr.startsWith(":");
   let disabledReason: string | undefined;
   if (keysDb === false) {
-    disabledReason = "Keys DB tidak aktif di server ini, jadi tidak ada yang bisa dikelola.";
+    disabledReason = "Keys DB is not enabled on this server, so there is nothing to manage.";
   } else if (authEnabled) {
-    disabledReason = "Server berjalan dengan -api-key, jadi manajemen key selalu butuh master key.";
+    disabledReason = "The server runs with -api-key, so key management always requires a master key.";
   } else if (!loopback) {
-    disabledReason = `Listener server (${listenAddr}) bukan alamat loopback. Opt-out hanya berlaku di 127.0.0.1/localhost.`;
+    disabledReason = `The server listener (${listenAddr}) is not a loopback address. The opt-out only applies on 127.0.0.1/localhost.`;
   }
 
   const disabled = pending || Boolean(disabledReason) || mutation.isPending;
@@ -71,9 +71,9 @@ export default function KeyManagementRow({
       <KeyRound size={15} aria-hidden="true" className="mt-0.5 shrink-0 text-muted" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[13px] font-medium text-ink">Manajemen key tenant</p>
+          <p className="text-[13px] font-medium text-ink">Tenant key management</p>
           <Badge tone={managementOpen ? "warning" : "neutral"}>
-            {managementOpen ? "terbuka" : "terkunci"}
+            {managementOpen ? "open" : "locked"}
           </Badge>
         </div>
         <div className="mt-1.5">
@@ -81,20 +81,20 @@ export default function KeyManagementRow({
             checked={checked}
             onChange={(optOut) => mutation.mutate(!optOut)}
             disabled={disabled}
-            label="Wajibkan master key untuk manajemen key"
+            label="Require a master key for key management"
             hint={
               pending
-                ? "Memuat status server…"
+                ? "Loading server status…"
                 : (disabledReason ??
-                  "Aktif: /v1/keys butuh master key. Nonaktif: halaman API Keys terbuka tanpa master key (hanya listener loopback).")
+                  "On: /v1/keys requires a master key. Off: the API Keys page is open without a master key (loopback listener only).")
             }
           />
         </div>
         {!pending && !disabledReason && (
           <p className="mt-2 text-[12px] leading-5 text-muted">
             {checked
-              ? "Manajemen key terbuka tanpa master key. Siapa pun yang bisa menjangkau alamat loopback server ini dapat membuat dan me-revoke tenant key."
-              : "Manajemen key terkunci di balik master key."}
+              ? "Key management is open without a master key. Anyone who can reach this server's loopback address can create and revoke tenant keys."
+              : "Key management is locked behind the master key."}
           </p>
         )}
       </div>

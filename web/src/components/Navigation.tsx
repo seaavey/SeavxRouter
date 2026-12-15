@@ -8,7 +8,7 @@ import { NAV_GROUPS } from "@/lib/navigation";
  */
 export default function Navigation({ onNavigate }: { onNavigate: () => void }) {
   return (
-    <nav aria-label="Navigasi utama" className="flex flex-col gap-4 px-2 py-3">
+    <nav aria-label="Main navigation" className="flex flex-col gap-4 px-2 py-3">
       {NAV_GROUPS.map((group) => (
         <div key={group.label}>
           <p className="px-2 pb-1 text-[11px] font-medium text-faint">

@@ -183,9 +183,9 @@ export function TablePagination<T>({
   const first = total === 0 ? 0 : pageIndex * pageSize + 1;
   const last = Math.min(total, (pageIndex + 1) * pageSize);
 
-  const previous = labels?.previous ?? "Halaman sebelumnya";
-  const next = labels?.next ?? "Halaman berikutnya";
-  const pageSizeLabel = labels?.pageSize ?? "Baris per halaman";
+  const previous = labels?.previous ?? "Previous page";
+  const next = labels?.next ?? "Next page";
+  const pageSizeLabel = labels?.pageSize ?? "Rows per page";
 
   const buttonSize = compact ? "sm" : "md";
   const iconSize = compact ? 13 : 18;
@@ -200,7 +200,7 @@ export function TablePagination<T>({
       }
     >
       <span className={compact ? "tabular-nums" : undefined}>
-        {first}–{last} dari {fmtNum(total)} {unit}
+        {first}–{last} of {fmtNum(total)} {unit}
       </span>
       <div className="ml-auto flex items-center gap-1.5">
         <Button
@@ -236,7 +236,7 @@ export function TablePagination<T>({
           <SelectContent>
             {pageSizeOptions.map((size) => (
               <SelectItem key={size} value={String(size)}>
-                {size} / halaman
+                {size} / page
               </SelectItem>
             ))}
           </SelectContent>

@@ -53,7 +53,7 @@ export default function ProvidersPage() {
     const q = query.trim().toLowerCase();
     return rows.filter((r) => {
       if (authFilter !== "all" && r.authType !== authFilter) return false;
-      // Kartu gabungan "Limited · Error" menyaring kedua status bermasalah itu.
+      // The combined "Limited · Error" card filters both problem statuses.
       if (statusFilter === "issues") {
         if (r.health !== "limited" && r.health !== "error") return false;
       } else if (statusFilter !== "all" && r.health !== statusFilter) return false;
@@ -64,9 +64,9 @@ export default function ProvidersPage() {
     });
   }, [rows, query, authFilter, statusFilter]);
 
-  // Jumlah per filter dihitung dari data yang lolos filter *lain*, supaya chip
-  // menunjukkan berapa yang akan muncul kalau chip itu dipilih. Hitungan status
-  // memakai basis auth+pencarian; hitungan auth memakai basis status+pencarian.
+  // Per-filter counts come from data passing the *other* filters, so each chip
+  // shows how many would appear if it were picked. Status counts use the
+  // auth+search base; auth counts use the status+search base.
   const counts = useMemo(() => {
     const q = query.trim().toLowerCase();
     const matches = (r: (typeof rows)[number]) =>
@@ -103,7 +103,7 @@ export default function ProvidersPage() {
     [counts],
   );
 
-  // Stabil supaya kolom tabel tidak dibuat ulang di tiap render.
+  // Stable so table columns are not recreated on every render.
   const toggleExpanded = useCallback((name: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -140,11 +140,11 @@ export default function ProvidersPage() {
   });
 
   const pending = adminQ.isPending || quotaQ.isPending;
-  // Ditahan 120ms supaya skeleton tidak berkedip saat data sudah ada di cache.
+  // Held 120ms so the skeleton does not flash when data is already cached.
   const skeletonVisible = useDelayedFlag(120);
   const refreshing = adminQ.isFetching || quotaQ.isFetching;
-  // Muat ulang: hanya angka kartu dan tabel yang diganti kerangka; refetch
-  // cepat tidak sempat menampilkannya.
+  // Reload: only card numbers and the table swap to skeletons; a fast
+  // refetch never gets to show them.
   const refreshSkeleton = useDelayedBusy(refreshing, 120);
   const adminMissing =
     adminQ.isError && (adminQ.error as { status?: number })?.status === 404;
@@ -154,7 +154,7 @@ export default function ProvidersPage() {
   const header = (
     <PageHeader
       title="Providers"
-      description="Provider bawaan dan custom, status akun, serta kuota yang dilaporkan server."
+      description="Built-in and custom providers, account status, and server-reported quota."
       actions={
         <Button onClick={() => setAddOpen(true)}>
           <Plus size={14} aria-hidden="true" />
@@ -164,7 +164,7 @@ export default function ProvidersPage() {
     />
   );
 
-  // Muat pertama: tampilkan kerangka halaman, bukan header berisi angka nol.
+  // First load: show the page skeleton, not a header full of zeros.
   if (pending) {
     return (
       <div className="space-y-4">
@@ -184,9 +184,9 @@ export default function ProvidersPage() {
 
       {adminMissing && (
         <div className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-[12.5px] text-warning">
-          Daftar provider lengkap belum bisa dimuat dari server ini, jadi hanya
-          data kuota yang tampil — tipe, base URL, dan jumlah model tidak bisa
-          ditampilkan.
+          The full provider list could not be loaded from this server, so only
+          quota data is shown — type, base URL, and model count cannot be
+          displayed.
         </div>
       )}
       {adminQ.isError && !adminMissing && (
@@ -197,7 +197,7 @@ export default function ProvidersPage() {
         summaries={[
           {
             value: "all",
-            label: "Total provider",
+            label: "Total providers",
             count: counts.total,
             accent: "var(--color-accent)",
             tint: "var(--color-accent-soft)",
@@ -255,7 +255,7 @@ export default function ProvidersPage() {
       <div className="overflow-hidden rounded-xl border border-border bg-surface">
         {refreshSkeleton ? (
           <div role="status" aria-busy="true">
-            <span className="sr-only">Memuat ulang provider…</span>
+            <span className="sr-only">Reloading providers…</span>
             <ProviderTableSkeleton />
           </div>
         ) : quotaQ.isError ? (
@@ -265,8 +265,8 @@ export default function ProvidersPage() {
         ) : rows.length === 0 ? (
           <div className="p-4">
             <EmptyState
-              title="Tidak ada provider terkonfigurasi"
-              hint="Periksa auth.jsonc atau konfigurasi server, lalu muat ulang."
+              title="No providers configured"
+              hint="Check auth.jsonc or the server configuration, then reload."
             />
           </div>
         ) : (

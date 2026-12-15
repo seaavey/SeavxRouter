@@ -1,7 +1,8 @@
-// Smoke test rute: app dirender dengan router asli; tanpa server, probe
-// /v1/quota gagal jaringan (status 0) sehingga Layout + Dashboard tetap
-// tampil dengan banner koneksi, bukan LockScreen. Probe berjalan dulu dan
-// menampilkan layar loading sampai selesai, jadi navigasi ditunggu.
+// Route smoke test: the app renders with the real router; with no server,
+// the /v1/quota probe fails at the network level (status 0), so Layout +
+// Dashboard still render with the connection banner instead of the
+// LockScreen. The probe runs first and shows a loading screen until it
+// settles, so navigation is awaited.
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -11,10 +12,11 @@ import { AuthProvider } from './contexts/AuthProvider'
 import { SonnerProvider } from './contexts/SonnerProvider'
 import { ThemeProvider } from './contexts/ThemeProvider'
 
-// Setiap kasus memasang router baru. Tanpa unmount, tree React lama tetap
-// hidup dan menjadwalkan render setelah environment jsdom dibuang, yang
-// memunculkan "window is not defined" sebagai uncaught error (bikin suite
-// exit non-zero walau semua tes lulus). Juga reset URL antar kasus.
+// Each case mounts a fresh router. Without unmounting, the old React
+// tree stays alive and schedules renders after the jsdom environment is
+// torn down, surfacing "window is not defined" as an uncaught error (the
+// suite exits non-zero even when every test passes). The URL is also
+// reset between cases.
 afterEach(() => {
   cleanup()
   window.history.pushState({}, '', '/admin/')
@@ -25,9 +27,9 @@ describe('router (smoke)', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
-    // Router memakai basepath /admin (panel disajikan di /admin/), jadi
-    // histori test harus mulai dari sana — di '/' router tidak cocok.
-    // Search param di URL tidak boleh mematikan status aktif Dashboard.
+    // The router uses the /admin basepath (the panel is served under
+    // /admin/), so test history must start there — at '/' nothing matches.
+    // A search param in the URL must not clear Dashboard's active state.
     window.history.pushState({}, '', '/admin/?range=24h')
     const router = createAppRouter()
     await router.load()
@@ -86,7 +88,7 @@ describe('router (smoke)', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
-    window.history.pushState({}, '', '/admin/tidak-ada')
+    window.history.pushState({}, '', '/admin/not-a-page')
     const router = createAppRouter()
     await router.load()
     render(
@@ -99,10 +101,10 @@ describe('router (smoke)', () => {
       </QueryClientProvider>,
     )
 
-    await screen.findByRole('heading', { name: 'Halaman tidak ditemukan' })
-    expect(screen.getByText('/admin/tidak-ada')).toBeTruthy()
+    await screen.findByRole('heading', { name: 'Page not found' })
+    expect(screen.getByText('/admin/not-a-page')).toBeTruthy()
     expect(
-      screen.getByRole('link', { name: 'Kembali ke dashboard' }).getAttribute('href'),
+      screen.getByRole('link', { name: 'Back to dashboard' }).getAttribute('href'),
     ).toBe('/admin/')
     queryClient.clear()
   }, 30_000)

@@ -1,11 +1,11 @@
-// Definisi route dipisah dari bootstrap (Main.tsx) supaya route tree bisa
-// diimpor test tanpa menjalankan createRoot. Routing berbasis kode
-// (bukan file-based): router plugin + generated route tree sengaja tidak
-// dipakai agar build tetap satu langkah `bun run build` tanpa codegen.
-// Semua page selain dashboard pakai React.lazy supaya Vite code-split tiap
-// halaman menjadi chunk terpisah yang baru didownload saat diakses. Layout
-// membungkus <Outlet /> dengan <Suspense> sebagai fallback saat chunk
-// halaman masih dimuat.
+// Route definitions live apart from the bootstrap (Main.tsx) so tests can
+// import the route tree without running createRoot. Routing is code-based
+// (not file-based): the router plugin + generated route tree are
+// deliberately unused so the build stays a single `bun run build` step
+// with no codegen. Every page except the dashboard uses React.lazy so
+// Vite code-splits each page into its own chunk, downloaded on first
+// visit. Layout wraps <Outlet /> in <Suspense> as the fallback while a
+// page chunk loads.
 import { lazy } from 'react'
 import { createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -23,7 +23,7 @@ import { parseUsageSearch, type UsageSearch } from './pages/usage/usageFilters'
 
 const RANGES: UsageRange[] = ['24h', '7d', '30d']
 
-// Halaman yang di-lazy-load: Vite buat chunk terpisah per halaman.
+// Lazy-loaded pages: Vite builds a separate chunk per page.
 const ProvidersPage = lazy(() => import('./pages/providers/ProvidersPage'))
 const ProviderDetailPage = lazy(() => import('./pages/provider-detail/ProviderDetailPage'))
 const ComboPage = lazy(() => import('./pages/combo/ComboPage'))
@@ -36,8 +36,8 @@ const UsagePage = lazy(() => import('./pages/usage/UsagePage'))
 const AuditPage = lazy(() => import('./pages/audit/AuditPage'))
 
 export function Root() {
-  // Probe: /v1/quota butuh master key bila server memakai api-key.
-  // 401/403 -> tampilkan layar kunci; error jaringan -> banner di Layout.
+  // Probe: /v1/quota needs the master key when the server uses an api-key.
+  // 401/403 -> show the lock screen; network error -> banner in Layout.
   // The probe also fires with no credential stored (that is how an
   // auth-free server is detected), so the red banner is only shown when a
   // stored credential was actually rejected — a first visit must not look
@@ -55,7 +55,7 @@ export function Root() {
   if (probe.isPending) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-bg px-4">
-        <Spinner label="Memuat panel admin…" />
+        <Spinner label="Loading admin panel…" />
       </div>
     )
   }
@@ -65,7 +65,7 @@ export function Root() {
       <LockScreen
         error={
           isAuthenticated
-            ? "Master API key tidak valid atau belum dimasukkan."
+            ? "The master API key is invalid or has not been entered."
             : undefined
         }
         onUnlock={() => void probe.refetch()}
@@ -77,12 +77,12 @@ export function Root() {
 
 export const rootRoute = createRootRoute({ component: Root })
 
-// Dashboard adalah landing: tetap statis supaya muatan awal cepat.
+// The dashboard is the landing page: keep it static for a fast first load.
 export const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  // Rentang dashboard hidup di search param supaya bisa dibagikan lewat URL.
-  // Opsional di tipe: tanpa param, Dashboard memakai '7d'.
+  // The dashboard range lives in a search param so it can be shared by
+  // URL. Optional in the type: without the param, Dashboard uses '7d'.
   validateSearch: (search: Record<string, unknown>): { range?: UsageRange } => ({
     range: RANGES.includes(search.range as UsageRange)
       ? (search.range as UsageRange)
@@ -109,8 +109,8 @@ export const comboRoute = createRoute({
   component: ComboPage,
 })
 
-// Filter tabel log hidup di search param (?q=&provider=&status=&range=)
-// supaya bisa dibagikan lewat URL dan tidak hilang saat refresh.
+// Log table filters live in search params (?q=&provider=&status=&range=)
+// so they can be shared by URL and survive a refresh.
 export const logsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/logs',
@@ -119,10 +119,9 @@ export const logsRoute = createRoute({
   component: LogsPage,
 })
 
-// Detail satu log bisa dibuka lewat URL (/admin/logs/<id>) supaya link dari
-// dashboard/notifikasi bisa membuka halaman detail langsung. Filter tabel
-// tetap dibawa di search param agar tombol kembali mengembalikan daftar yang
-// sama.
+// A single log's detail opens by URL (/admin/logs/<id>) so links from the
+// dashboard/notifications land straight on it. Table filters ride along
+// in search params so the back button restores the same list.
 export const logDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/logs/$id',
@@ -137,8 +136,8 @@ export const settingsRoute = createRoute({
   component: SettingsPage,
 })
 
-// Tenant keys dikelola di halaman tersendiri (/admin/keys), bukan section
-// di Settings — halaman ini hanya daftar/edit/revoke key tenant.
+// Tenant keys are managed on their own page (/admin/keys), not a Settings
+// section — that page only lists/edits/revokes tenant keys.
 export const keysRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/keys',
@@ -190,9 +189,10 @@ export const routeTree = rootRoute.addChildren([
 export function createAppRouter() {
   return createRouter({
     routeTree,
-    // Panel disajikan di /admin/ (lihat internal/webui + server.go), jadi
-    // semua rute hidup di bawah basepath itu. Tanpa basepath, pemuatan
-    // langsung /admin/* jatuh ke NotFound karena pathname tidak cocok '/'.
+    // The panel is served under /admin/ (see internal/webui + server.go),
+    // so every route lives under that basepath. Without it, loading
+    // /admin/* directly falls to NotFound because the pathname never
+    // matches '/'.
     basepath: '/admin',
     defaultNotFoundComponent: PageNotFound,
   })

@@ -2,11 +2,11 @@ import type { SSEStatus } from "@/hooks/useSSE";
 import { StatusDot, type Tone } from "@/components/ui";
 
 const LABELS: Record<SSEStatus, string> = {
-  idle: "Live berhenti",
-  connecting: "Menyambung live…",
+  idle: "Live stopped",
+  connecting: "Connecting live…",
   open: "Live",
-  retrying: "Menyambung ulang…",
-  error: "Live terputus",
+  retrying: "Reconnecting…",
+  error: "Live disconnected",
 };
 
 function tone(status: SSEStatus): Tone {
@@ -33,7 +33,7 @@ export default function LiveStatus({
     <span
       className="inline-flex items-center gap-1.5 text-[12px] text-muted"
       role="status"
-      aria-label={`Status live: ${LABELS[status]}`}
+      aria-label={`Live status: ${LABELS[status]}`}
     >
       <StatusDot tone={tone(status)} />
       <span>{LABELS[status]}</span>

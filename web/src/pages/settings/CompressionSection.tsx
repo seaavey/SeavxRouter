@@ -51,9 +51,9 @@ export default function CompressionSection() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.compression });
-      toast.success("Pengaturan kompresi diterapkan untuk request berikutnya.");
+      toast.success("Compression settings applied to the next request.");
     },
-    onError: (e) => toast.error(`Gagal menyimpan kompresi: ${(e as Error).message}`),
+    onError: (e) => toast.error(`Failed to save compression: ${(e as Error).message}`),
   });
 
   const minBytesNum = Number(minBytes);
@@ -100,31 +100,31 @@ export default function CompressionSection() {
     <>
       <div className="grid gap-5 border-b border-border px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0">
-          <p className="text-[11px] font-medium text-faint">Byte dihemat sejak server berjalan</p>
+          <p className="text-[11px] font-medium text-faint">Bytes saved since server start</p>
           <p className="mt-1 text-[24px] leading-7 font-semibold tracking-tight text-ink tabular-nums">
             {fmtBytes(data.bytes_saved)}
           </p>
           <p className="mt-0.5 text-[12px] text-muted">
-            {fmtNum(data.compressed)} dari {fmtNum(data.tool_results)} hasil tool dipadatkan ·{" "}
-            {fmtPercent(savedPct)} dari {fmtBytes(data.bytes_before)}
+            {fmtNum(data.compressed)} of {fmtNum(data.tool_results)} tool results compacted ·{" "}
+            {fmtPercent(savedPct)} of {fmtBytes(data.bytes_before)}
           </p>
-          <Progress value={savedPct} className="mt-2.5 max-w-sm" aria-label="Persentase byte dihemat" />
+          <Progress value={savedPct} className="mt-2.5 max-w-sm" aria-label="Percentage of bytes saved" />
         </div>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-[12px] sm:text-right">
           <div>
-            <dt className="text-faint">Hasil terkompresi</dt>
+            <dt className="text-faint">Results compressed</dt>
             <dd className="font-medium text-ink tabular-nums">{fmtPercent(compressedPct)}</dd>
           </div>
           <div>
-            <dt className="text-faint">Token dihemat</dt>
+            <dt className="text-faint">Tokens saved</dt>
             <dd className="font-medium text-ink tabular-nums">{fmtNum(data.estimated_tokens_saved)}</dd>
           </div>
           <div>
-            <dt className="text-faint">Request</dt>
+            <dt className="text-faint">Requests</dt>
             <dd className="font-medium text-ink tabular-nums">{fmtNum(data.requests)}</dd>
           </div>
           <div>
-            <dt className="text-faint">Hasil tool</dt>
+            <dt className="text-faint">Tool results</dt>
             <dd className="font-medium text-ink tabular-nums">{fmtNum(data.tool_results)}</dd>
           </div>
         </dl>
@@ -134,13 +134,13 @@ export default function CompressionSection() {
         <Switch
           checked={enabled}
           onChange={setEnabled}
-          label="Kompresi aktif"
-          hint="Kontrak output tool yang besar dipadatkan sebelum diteruskan ke provider."
+          label="Compression enabled"
+          hint="Large tool output is compacted before it is forwarded to the provider."
         />
         <div className="flex flex-wrap items-end gap-3">
           <div>
             <Label htmlFor="compression-min-bytes" className="text-[12px]">
-              Min. ukuran (byte)
+              Min. size (bytes)
             </Label>
             <Input
               id="compression-min-bytes"
@@ -154,7 +154,7 @@ export default function CompressionSection() {
           </div>
           <div>
             <Label htmlFor="compression-min-savings" className="text-[12px]">
-              Min. hemat (0–1)
+              Min. saving (0–1)
             </Label>
             <Input
               id="compression-min-savings"
@@ -168,19 +168,19 @@ export default function CompressionSection() {
             />
           </div>
           <Button onClick={() => save.mutate()} disabled={!valid || !dirty || save.isPending}>
-            {save.isPending ? "Menyimpan…" : "Terapkan"}
+            {save.isPending ? "Saving…" : "Apply"}
           </Button>
         </div>
         {!valid && (
           <p className="text-[12px] text-danger" role="alert">
-            Min. ukuran harus bilangan bulat positif; min. hemat antara 0 dan 1.
+            Min. size must be a positive integer; min. saving must be between 0 and 1.
           </p>
         )}
         <p className="text-[12px] text-muted">
-          Berlaku untuk request berikutnya tanpa restart. Flag{" "}
-          <span className="font-mono">-compress</span> dan{" "}
-          <span className="font-mono">-compress-min-bytes</span> menentukan nilai awal saat
-          server dimulai.
+          Applies to the next request without a restart. The{" "}
+          <span className="font-mono">-compress</span> and{" "}
+          <span className="font-mono">-compress-min-bytes</span> flags set
+          the initial values at server start.
         </p>
       </div>
     </>

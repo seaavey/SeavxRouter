@@ -89,8 +89,8 @@ export default function UsageBreakdownCard({
         .join("|"),
     [rows],
   );
-  // Baris yang angkanya berubah (entri live menambah bucket yang sama, atau
-  // baris baru muncul) disorot sekali; baris lain diam.
+  // Rows whose numbers changed (a live entry added to the same bucket,
+  // or a new row appeared) are highlighted once; other rows stay still.
   const changed = useNewIds(
     useMemo(
       () =>
@@ -104,29 +104,29 @@ export default function UsageBreakdownCard({
 
   return (
     <Card
-      title="Rincian pemakaian"
+      title="Usage breakdown"
       subtitle={
         pending
-          ? "Memuat data…"
+          ? "Loading data…"
           : error !== undefined
-            ? "Data tidak tersedia"
-            : `${fmtNum(rows.length)} kelompok pada rentang ini`
+            ? "Data unavailable"
+            : `${fmtNum(rows.length)} groups in this range`
       }
       actions={
         <Select
           value={groupBy}
           onValueChange={(value) => onGroupByChange(value as UsageGroupBy)}
         >
-          <SelectTrigger aria-label="Kelompokkan berdasarkan">
+          <SelectTrigger aria-label="Group by">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="provider">Per provider</SelectItem>
-            <SelectItem value="model">Per model</SelectItem>
-            <SelectItem value="user">Per user / tenant</SelectItem>
-            <SelectItem value="endpoint">Per endpoint</SelectItem>
-            <SelectItem value="day">Per hari</SelectItem>
-            <SelectItem value="hour">Per jam</SelectItem>
+            <SelectItem value="provider">By provider</SelectItem>
+            <SelectItem value="model">By model</SelectItem>
+            <SelectItem value="user">By user / tenant</SelectItem>
+            <SelectItem value="endpoint">By endpoint</SelectItem>
+            <SelectItem value="day">By day</SelectItem>
+            <SelectItem value="hour">By hour</SelectItem>
           </SelectContent>
         </Select>
       }
@@ -141,8 +141,8 @@ export default function UsageBreakdownCard({
       ) : rows.length === 0 ? (
         <div className="p-4">
           <EmptyState
-            title="Tidak ada pemakaian pada rentang ini"
-            hint="Kirim request ke API atau perluas rentang waktu."
+            title="No usage in this range"
+            hint="Send a request to the API or widen the time range."
           />
         </div>
       ) : (
@@ -238,7 +238,7 @@ export default function UsageBreakdownCard({
                       <Progress
                         value={row.share}
                         className="w-20 shrink-0"
-                        aria-label={`Porsi biaya ${row.group || "tanpa grup"}`}
+                        aria-label={`Cost share of ${row.group || "ungrouped"}`}
                       />
                       <span className="w-12 text-right text-[11.5px] text-muted tabular-nums">
                         {fmtPercent1(row.share)}
@@ -279,7 +279,7 @@ export default function UsageBreakdownCard({
                     <Progress
                       value={totals.cost > 0 ? 100 : 0}
                       className="w-20 shrink-0"
-                      aria-label="Porsi biaya total"
+                      aria-label="Total cost share"
                     />
                     <span className="w-12 text-right text-[11.5px] text-muted tabular-nums">
                       {fmtPercent1(totals.cost > 0 ? 100 : 0)}

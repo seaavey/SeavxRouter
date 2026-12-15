@@ -54,7 +54,7 @@ export default function ComboDialog({
       onSaved(
         <>
           Combo <strong>{v.name}</strong>{" "}
-          {initial ? "diperbarui." : "disimpan."}
+          {initial ? "updated." : "saved."}
         </>,
         initial?.name,
       );
@@ -75,11 +75,11 @@ export default function ComboDialog({
         size="lg"
         onClose={() => setOpen(false)}
         onClosed={onClose}
-        title={initial ? `Edit combo ${initial.name}` : "Buat combo baru"}
+        title={initial ? `Edit combo ${initial.name}` : "Create new combo"}
         description={
           initial
-            ? "Ubah nama dan anggota combo. Urutannya menentukan prioritas fallback."
-            : "Beri nama combo, lalu pilih model anggotanya dari katalog."
+            ? "Change the combo name and members. Their order sets the fallback priority."
+            : "Name the combo, then pick its member models from the catalog."
         }
         footer={
           <>
@@ -88,7 +88,7 @@ export default function ComboDialog({
               onClick={() => setOpen(false)}
               disabled={save.isPending}
             >
-              Batal
+              Cancel
             </Button>
             <Button
               type="submit"
@@ -96,10 +96,10 @@ export default function ComboDialog({
               disabled={!canSubmit}
             >
               {save.isPending
-                ? "Menyimpan…"
+                ? "Saving…"
                 : initial
-                  ? "Simpan perubahan"
-                  : "Buat combo"}
+                  ? "Save changes"
+                  : "Create combo"}
             </Button>
           </>
         }
@@ -114,12 +114,12 @@ export default function ComboDialog({
           }}
         >
           <div>
-            <Label htmlFor={nameId} className="text-[13px]">Nama combo</Label>
+            <Label htmlFor={nameId} className="text-[13px]">Combo name</Label>
             <Input
               id={nameId}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="mis. coding"
+              placeholder="e.g. coding"
               autoComplete="off"
               data-autofocus
               aria-invalid={nameInvalid || undefined}
@@ -132,15 +132,15 @@ export default function ComboDialog({
                 aria-live="polite"
                 className="mt-1 block text-[12px] font-normal text-danger"
               >
-                Nama tidak valid: huruf kecil, angka, _ atau -, diawali huruf,
-                maks 32 karakter.
+                Invalid name: lowercase letters, numbers, _ or -, starting with a letter,
+                max 32 characters.
               </span>
             ) : (
               <span
                 id={nameErrorId}
                 className="mt-1 block text-[12px] font-normal text-muted"
               >
-                Huruf kecil, angka, _ atau -; diawali huruf.
+                Lowercase letters, numbers, _ or -; must start with a letter.
                 {trimmedName !== "" && (
                   <span className="ml-1 font-mono text-faint">
                     id: combo/{trimmedName}
@@ -152,7 +152,7 @@ export default function ComboDialog({
           <div className="block text-[13px] font-medium text-ink">
             <div className="flex items-center justify-between gap-2">
               <span>
-                Model anggota
+                Member models
                 {members.length > 0 && (
                   <span className="ml-1.5 text-[12px] font-normal text-muted tabular-nums">
                     {fmtNum(members.length)}
@@ -165,15 +165,15 @@ export default function ComboDialog({
                 onClick={() => setCatalogOpen(true)}
               >
                 <Plus size={14} aria-hidden="true" />
-                Pilih dari katalog
+                Select from catalog
               </Button>
             </div>
             <div className="mt-1">
               <ModelPicker value={members} onChange={setMembers} />
             </div>
             <span className="mt-1 block text-[12px] font-normal text-muted">
-              Urutan menentukan prioritas fallback. Ketik lalu Enter untuk
-              model di luar katalog.
+              Order sets the fallback priority. Type a model and press Enter for
+              models outside the catalog.
             </span>
           </div>
         </form>

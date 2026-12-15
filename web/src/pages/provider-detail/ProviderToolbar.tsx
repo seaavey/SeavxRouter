@@ -91,7 +91,7 @@ function MenuItem({
 
 /**
  * Provider detail toolbar: back to the list and one compact action control.
- * "Muat ulang" stays the primary segment; the chevron opens the rest (logs,
+ * "Reload" stays the primary segment; the chevron opens the rest (logs,
  * enable/disable, delete) instead of a row of standing buttons. Disabling and
  * deleting still confirm in a dialog (models leave the public catalog right
  * away); enabling applies immediately.
@@ -198,7 +198,7 @@ export function ProviderToolbar({
               onRefresh();
             }}
             disabled={refreshing}
-            title="Muat ulang data provider"
+            title="Reload provider data"
             className="inline-flex items-center gap-1.5 rounded-l-md border border-r-0 border-border bg-surface px-2.5 text-[12px] font-medium text-ink transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50"
           >
             <RefreshCw
@@ -206,7 +206,7 @@ export function ProviderToolbar({
               aria-hidden="true"
               className={cn(refreshing && "animate-spin")}
             />
-            {refreshing ? "Memuat…" : "Muat ulang"}
+            {refreshing ? "Loading…" : "Reload"}
           </button>
           <button
             ref={triggerRef}
@@ -214,8 +214,8 @@ export function ProviderToolbar({
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-controls={menuOpen ? menuId : undefined}
-            aria-label="Aksi provider lainnya"
-            title="Aksi provider lainnya"
+            aria-label="More provider actions"
+            title="More provider actions"
             onClick={() => {
               if (menuOpen) setMenuOpen(false);
               else openMenu();
@@ -246,7 +246,7 @@ export function ProviderToolbar({
             ref={menuRef}
             id={menuId}
             role="menu"
-            aria-label="Aksi provider"
+            aria-label="Provider actions"
             className="animate-select-in absolute top-full right-0 z-30 mt-1 w-48 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-surface p-1 shadow-lg motion-reduce:animate-none"
             onKeyDown={onMenuKeyDown}
           >
@@ -260,7 +260,7 @@ export function ProviderToolbar({
               <MenuIcon>
                 <ArrowUpRight size={13} aria-hidden="true" />
               </MenuIcon>
-              Lihat logs
+              View logs
             </Link>
             <MenuItem
               disabled={togglingProvider}
@@ -277,7 +277,7 @@ export function ProviderToolbar({
                 else setConfirmDisable(true);
               }}
             >
-              {providerDisabled ? "Aktifkan provider" : "Nonaktifkan provider"}
+              {providerDisabled ? "Enable provider" : "Disable provider"}
             </MenuItem>
             {onDeleteProvider && (
               <>
@@ -291,7 +291,7 @@ export function ProviderToolbar({
                     setConfirmDelete(true);
                   }}
                 >
-                  Hapus provider
+                  Delete provider
                 </MenuItem>
               </>
             )}
@@ -301,8 +301,8 @@ export function ProviderToolbar({
 
       <ResponsiveDialog
         open={confirmDisable}
-        title={`Nonaktifkan provider "${label}"?`}
-        description="Model provider ini akan hilang dari katalog publik dan request ke modelnya ditolak. Kredensial dan akun tetap aman, dan provider bisa diaktifkan lagi kapan saja tanpa restart."
+        title={`Disable provider "${label}"?`}
+        description="This provider's models will disappear from the public catalog and requests to them will be rejected. Credentials and accounts stay safe, and the provider can be re-enabled at any time without a restart."
         onClose={() => setConfirmDisable(false)}
         size="sm"
         footer={
@@ -312,7 +312,7 @@ export function ProviderToolbar({
               data-autofocus
               onClick={() => setConfirmDisable(false)}
             >
-              Batal
+              Cancel
             </Button>
             <Button
               variant="dangerSolid"
@@ -322,18 +322,18 @@ export function ProviderToolbar({
                 setConfirmDisable(false);
               }}
             >
-              {togglingProvider ? "Memproses…" : "Nonaktifkan"}
+              {togglingProvider ? "Processing…" : "Disable"}
             </Button>
           </>
         }
       />
       <ResponsiveDialog
         open={confirmDelete}
-        title={`Hapus provider "${label}"?`}
+        title={`Delete provider "${label}"?`}
         description={
           isCustom
-            ? "Semua API key dan base URL provider custom ini dihapus. Provider langsung keluar dari routing dan katalog model, dan bisa ditambahkan lagi kapan saja."
-            : "Semua akun login provider bawaan ini dihapus. Provider langsung keluar dari routing dan katalog model. Login ulang provider bawaan belum tersedia di panel, jadi pemulihannya belum bisa dari sini."
+            ? "All API keys and the base URL for this custom provider will be deleted. The provider leaves routing and the model catalog immediately, and can be added again at any time."
+            : "All sign-in accounts for this built-in provider will be deleted. The provider leaves routing and the model catalog immediately. Signing in again to a built-in provider is not available in the panel yet, so it cannot be restored from here."
         }
         onClose={() => setConfirmDelete(false)}
         size="sm"
@@ -344,7 +344,7 @@ export function ProviderToolbar({
               data-autofocus
               onClick={() => setConfirmDelete(false)}
             >
-              Batal
+              Cancel
             </Button>
             <Button
               variant="dangerSolid"
@@ -354,7 +354,7 @@ export function ProviderToolbar({
                 setConfirmDelete(false);
               }}
             >
-              {deletingProvider ? "Menghapus…" : "Hapus provider"}
+              {deletingProvider ? "Deleting…" : "Delete provider"}
             </Button>
           </>
         }

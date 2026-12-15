@@ -12,8 +12,8 @@ import {
 import UsageByProviderCardSkeleton from "@/components/skeletons/dashboard/UsageByProviderCardSkeleton";
 
 /**
- * Kartu "Pemakaian per provider": bar horizontal permintaan per provider,
- * total input/output/cache, dan model teratas pada rentang yang dipilih.
+ * "Usage by provider" card: horizontal request bars per provider,
+ * total input/output/cache, and top models in the selected range.
  */
 export default function UsageByProviderCard({
   topProviders,
@@ -38,14 +38,14 @@ export default function UsageByProviderCard({
     <Card
       className="flex flex-col xl:col-span-2"
       bodyClassName="flex-1"
-      title="Pemakaian per provider"
-      subtitle={`Sejak ${fmtTime(start)} · diurutkan dari permintaan terbanyak`}
+      title="Usage by provider"
+      subtitle={`Since ${fmtTime(start)} · sorted by most requests`}
       actions={
         <Link
           to="/logs"
           className="text-[12px] font-medium text-accent hover:underline"
         >
-          Lihat logs
+          View logs
         </Link>
       }
     >
@@ -56,8 +56,8 @@ export default function UsageByProviderCard({
       ) : topProviders.length === 0 ? (
         <EmptyState
           className="flex h-full flex-col items-center justify-center"
-          title="Belum ada pemakaian pada rentang ini"
-          hint="Kirim request ke API, lalu pilih rentang yang lebih panjang atau muat ulang halaman."
+          title="No usage in this range yet"
+          hint="Send a request to the API, then choose a longer range or reload the page."
         />
       ) : (
         <div className="flex h-full flex-col">
@@ -91,7 +91,7 @@ export default function UsageByProviderCard({
               {[
                 { label: "Total input", value: inputTokens },
                 { label: "Total output", value: totals?.completion_tokens },
-                { label: "Cache (bagian input)", value: totals?.cached_tokens },
+                { label: "Cache (part of input)", value: totals?.cached_tokens },
               ].map((t) => (
                 <div
                   key={t.label}
@@ -108,7 +108,7 @@ export default function UsageByProviderCard({
             {topModels.length > 0 && (
               <div>
                 <p className="mb-1.5 text-[11px] font-semibold text-ink">
-                  Model teratas
+                  Top models
                 </p>
                 <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
                   {topModels.map((m) => (

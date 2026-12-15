@@ -25,7 +25,7 @@ import ComboRow from "./ComboRow";
 /**
  * Combo management: a scan-friendly list where each combo expands inline
  * to reorder its members (that order is the fallback priority). Reordering
- * edits a local draft until "Simpan urutan" sends the whole member list at
+ * edits a local draft until "Save order" sends the whole member list at
  * once. Create/edit/delete go through ComboDialog.
  */
 export default function ComboPage() {
@@ -130,12 +130,12 @@ export default function ComboPage() {
       void qc.invalidateQueries({ queryKey: qk.adminCombos });
       toast.success(
         <>
-          Urutan prioritas <strong>{v.name}</strong> disimpan.
+          Priority order for <strong>{v.name}</strong> saved.
         </>,
       );
     },
     onError: (e) =>
-      toast.error(`Gagal menyimpan urutan: ${(e as Error).message}`),
+      toast.error(`Failed to save order: ${(e as Error).message}`),
   });
 
   const removeCombo = useMutation({
@@ -151,12 +151,12 @@ export default function ComboPage() {
       void qc.invalidateQueries({ queryKey: qk.adminCombos });
       toast.success(
         <>
-          Combo <strong>{name}</strong> dihapus.
+          Combo <strong>{name}</strong> deleted.
         </>,
       );
     },
     onError: (e) =>
-      toast.error(`Gagal menghapus combo: ${(e as Error).message}`),
+      toast.error(`Failed to delete combo: ${(e as Error).message}`),
   });
 
   // Same reorder primitive as drag-and-drop (arrayMove): the arrows just move a
@@ -209,12 +209,12 @@ export default function ComboPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Combo"
-        description="Urutan model fallback per combo. Model pertama dicoba lebih dulu, berikutnya dipakai saat gagal."
+        title="Combos"
+        description="Fallback model order per combo. The first model is tried first; the next one is used when it fails."
         actions={
           <Button onClick={() => setDialog({ mode: "create" })}>
             <Plus size={16} aria-hidden="true" />
-            Buat combo
+            Create combo
           </Button>
         }
       />
@@ -224,8 +224,8 @@ export default function ComboPage() {
           <SearchInput
             value={search}
             onChange={handleSearchChange}
-            placeholder="Cari combo / model"
-            ariaLabel="Cari combo atau model"
+            placeholder="Search combos / models"
+            ariaLabel="Search combos or models"
             className="w-full sm:w-64"
           />
           <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -237,7 +237,7 @@ export default function ComboPage() {
                       <span className="font-medium text-ink">
                         {fmtNum(filtered.length)}
                       </span>{" "}
-                      dari {fmtNum(names.length)} combo
+                      of {fmtNum(names.length)} combos
                     </>
                   ) : (
                     <>
@@ -251,14 +251,14 @@ export default function ComboPage() {
                 <span aria-hidden="true" className="text-border-strong">
                   ·
                 </span>
-                <span>{fmtNum(visibleMembers)} model</span>
+                <span>{fmtNum(visibleMembers)} models</span>
                 {visibleFailures > 0 && (
                   <>
                     <span aria-hidden="true" className="text-border-strong">
                       ·
                     </span>
                     <span className="text-danger">
-                      {fmtNum(visibleFailures)} gagal
+                      {fmtNum(visibleFailures)} failed
                     </span>
                   </>
                 )}
@@ -268,7 +268,7 @@ export default function ComboPage() {
                       ·
                     </span>
                     <span className="text-warning">
-                      {fmtNum(dirtyCount)} belum disimpan
+                      {fmtNum(dirtyCount)} unsaved
                     </span>
                   </>
                 )}
@@ -285,7 +285,7 @@ export default function ComboPage() {
               ) : (
                 <ChevronsUpDown size={13} aria-hidden="true" />
               )}
-              {allFilteredExpanded ? "Tutup semua" : "Buka semua"}
+              {allFilteredExpanded ? "Close all" : "Open all"}
             </Button>
           </div>
         </div>
@@ -300,8 +300,8 @@ export default function ComboPage() {
           <div className="px-4 py-4">
             {combosUnavailable ? (
               <p className="text-[13px] text-muted">
-                Combo belum tersedia di server ini. Pastikan tabel combo
-                dikonfigurasi di server.
+                Combos are not available on this server yet. Make sure the
+                combo table is configured on the server.
               </p>
             ) : (
               <ErrorBox
@@ -313,12 +313,12 @@ export default function ComboPage() {
         ) : names.length === 0 ? (
           <div className="px-4 py-4">
             <EmptyState
-              title="Belum ada combo"
-              hint="Combo menggabungkan beberapa model menjadi satu id combo/nama. Model dicoba berurutan sampai ada yang berhasil."
+              title="No combos yet"
+              hint="A combo combines several models under one combo ID/name. Models are tried in order until one succeeds."
               action={
                 <Button onClick={() => setDialog({ mode: "create" })}>
                   <Plus size={16} aria-hidden="true" />
-                  Buat combo
+                  Create combo
                 </Button>
               }
             />
@@ -326,11 +326,11 @@ export default function ComboPage() {
         ) : filtered.length === 0 ? (
           <div className="px-4 py-4">
             <EmptyState
-              title="Tidak ada hasil"
-              hint={`Tidak ada combo atau model anggota yang cocok dengan "${search}".`}
+              title="No results"
+              hint={`No combo or member model matches "${search}".`}
               action={
                 <Button variant="ghost" onClick={() => handleSearchChange("")}>
-                  Bersihkan pencarian
+                  Clear search
                 </Button>
               }
             />
@@ -388,8 +388,8 @@ export default function ComboPage() {
 
       <ResponsiveDialog
         open={pendingDelete !== null}
-        title={`Hapus combo "${pendingDelete ?? ""}"?`}
-        description="Combo dihapus dari konfigurasi dan tidak bisa dipanggil lagi sebagai model. Tindakan ini tidak bisa dibatalkan."
+        title={`Delete combo "${pendingDelete ?? ""}"?`}
+        description="The combo is removed from the configuration and can no longer be called as a model. This cannot be undone."
         onClose={() => {
           if (!removeCombo.isPending) setPendingDelete(null);
         }}
@@ -402,7 +402,7 @@ export default function ComboPage() {
               disabled={removeCombo.isPending}
               onClick={() => setPendingDelete(null)}
             >
-              Batal
+              Cancel
             </Button>
             <Button
               variant="dangerSolid"
@@ -414,7 +414,7 @@ export default function ComboPage() {
                 });
               }}
             >
-              {removeCombo.isPending ? "Menghapus…" : "Hapus combo"}
+              {removeCombo.isPending ? "Deleting…" : "Delete combo"}
             </Button>
           </>
         }
@@ -423,9 +423,9 @@ export default function ComboPage() {
           <div className="text-[13px]">
             <p className="text-muted">
               <span className="font-medium text-ink tabular-nums">
-                {fmtNum(deleteMembers.length)} model
+                {fmtNum(deleteMembers.length)} member models
               </span>{" "}
-              anggota ikut terlepas dari combo ini:
+              will be detached from this combo:
             </p>
             <p className="mt-1.5 font-mono text-[12px] break-words text-ink">
               {deleteMembers.join(", ")}

@@ -39,11 +39,11 @@ export default function UsageStats({
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <Stat
-        label="Total request"
+        label="Total requests"
         value={<AnimatedNumber value={totals?.requests} />}
       />
       <Stat
-        label="Total token"
+        label="Total tokens"
         value={
           <AnimatedNumber
             value={totals ? tokens.total : undefined}
@@ -53,14 +53,14 @@ export default function UsageStats({
         hint={totals ? tokenHint : undefined}
       />
       <Stat
-        label="Total biaya"
+        label="Total cost"
         value={<AnimatedNumber value={totals?.cost_usd} format={fmtUsd} />}
         hint={
           avgCost === undefined
             ? totals
-              ? "Belum ada request"
+              ? "No requests yet"
               : undefined
-            : `Rata-rata ${avgCost > 0 && avgCost < 0.01 ? `$${avgCost.toFixed(4)}` : fmtUsd(avgCost)} / request`
+            : `Average ${avgCost > 0 && avgCost < 0.01 ? `$${avgCost.toFixed(4)}` : fmtUsd(avgCost)} / request`
         }
       />
       <Stat
@@ -73,7 +73,7 @@ export default function UsageStats({
         }
         hint={
           totals
-            ? `${fmtCompact(tokens.cache)} token cached dari ${fmtCompact(totalInput)} input`
+            ? `${fmtCompact(tokens.cache)} cached tokens of ${fmtCompact(totalInput)} input`
             : undefined
         }
       />

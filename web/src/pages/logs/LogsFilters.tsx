@@ -30,7 +30,7 @@ interface LogsFiltersProps {
 }
 
 /**
- * Toolbar Logs: pencarian, filter provider/status/rentang.
+ * Logs toolbar: search, provider/status/range filters.
  *
  * Text filters keep a local draft and write to the URL after a short pause
  * (useDebouncedCallback), so a keystroke neither navigates the router nor
@@ -86,8 +86,8 @@ export default function LogsFilters({
           setDraftQ(value);
           writeQ(value);
         }}
-        placeholder="Cari request ID, model, user…"
-        ariaLabel="Cari log"
+        placeholder="Search request ID, model, user…"
+        ariaLabel="Search logs"
         className="w-full sm:w-64 sm:max-w-full"
       />
       <Select
@@ -98,11 +98,11 @@ export default function LogsFilters({
           })
         }
       >
-        <SelectTrigger aria-label="Filter provider">
+        <SelectTrigger aria-label="Filter by provider">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">Semua provider</SelectItem>
+          <SelectItem value="all">All providers</SelectItem>
           {providers.map((p) => (
             <SelectItem key={p} value={p}>
               {p}
@@ -116,8 +116,8 @@ export default function LogsFilters({
           setDraftModel(value);
           writeModel(value);
         }}
-        placeholder="Model persis…"
-        ariaLabel="Filter model"
+        placeholder="Exact model…"
+        ariaLabel="Filter by model"
         className="w-full sm:w-44 sm:max-w-full"
       />
       <SearchInput
@@ -127,7 +127,7 @@ export default function LogsFilters({
           writeUser(value);
         }}
         placeholder="User (key:acme)…"
-        ariaLabel="Filter user"
+        ariaLabel="Filter by user"
         className="w-full sm:w-44 sm:max-w-full"
       />
       <Select
@@ -138,12 +138,12 @@ export default function LogsFilters({
           })
         }
       >
-        <SelectTrigger aria-label="Filter status">
+        <SelectTrigger aria-label="Filter by status">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">Semua status</SelectItem>
-          <SelectItem value="2xx">2xx sukses</SelectItem>
+          <SelectItem value="all">All statuses</SelectItem>
+          <SelectItem value="2xx">2xx success</SelectItem>
           <SelectItem value="4xx">4xx client</SelectItem>
           <SelectItem value="5xx">5xx server</SelectItem>
         </SelectContent>
@@ -156,20 +156,20 @@ export default function LogsFilters({
           })
         }
       >
-        <SelectTrigger aria-label="Filter rentang waktu">
+        <SelectTrigger aria-label="Filter by time range">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">Semua waktu</SelectItem>
-          <SelectItem value="1h">1 jam terakhir</SelectItem>
-          <SelectItem value="24h">24 jam terakhir</SelectItem>
-          <SelectItem value="7d">7 hari terakhir</SelectItem>
+          <SelectItem value="all">All time</SelectItem>
+          <SelectItem value="1h">Last hour</SelectItem>
+          <SelectItem value="24h">Last 24 hours</SelectItem>
+          <SelectItem value="7d">Last 7 days</SelectItem>
         </SelectContent>
       </Select>
       {hasFilters && (
         <Button variant="ghost" size="sm" onClick={handleReset}>
           <X size={13} aria-hidden="true" />
-          Reset filter
+          Reset filters
         </Button>
       )}
     </div>

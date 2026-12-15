@@ -1,9 +1,9 @@
-// Pemformatan angka, uang, ukuran, dan waktu. Semua helper di sini murni
-// (tanpa React) supaya bisa dipakai ulang di mana pun dan gampang diuji.
+// Number, money, size, and time formatting. Every helper here is pure
+// (no React) so it can be reused anywhere and tested easily.
 
 export function fmtNum(n: number | undefined | null): string {
   if (n === undefined || n === null || Number.isNaN(n)) return "—";
-  return new Intl.NumberFormat("id-ID").format(n);
+  return new Intl.NumberFormat("en-US").format(n);
 }
 
 const usdFmt = new Intl.NumberFormat("en-US", {
@@ -18,11 +18,11 @@ export function fmtUsd(n: number | undefined | null): string {
   return usdFmt.format(n);
 }
 
-// Perkiraan kurs untuk teks kecil biaya lokal (bukan kurs live).
+// Approximate rate for small local-cost text (not a live rate).
 const USD_TO_IDR = 16_800;
-const idrFmt = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
+const idrFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
-/** Biaya ringkas menurut bahasa browser: "Rp 7" untuk locale id, "$0,0004" untuk lainnya. */
+/** Compact cost by browser locale: "Rp 7" for id locales, "$0.0004" otherwise. */
 export function fmtCostLocal(n: number | undefined | null): string {
   if (n === undefined || n === null || Number.isNaN(n)) return "—";
   if (isIndonesianLocale()) return `Rp ${idrFmt.format(n * USD_TO_IDR)}`;
@@ -46,23 +46,23 @@ export function fmtTime(ts: string | undefined | null): string {
   if (!ts) return "—";
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return ts;
-  return d.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+  return d.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** Tanggal pendek tanpa jam: "6 Des 2026". */
+/** Short date without the time: "Dec 6, 2026". */
 export function fmtDate(ts: string | undefined | null): string {
   if (!ts) return "—";
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return ts;
-  return d.toLocaleDateString("id-ID", { dateStyle: "medium" });
+  return d.toLocaleDateString("en-US", { dateStyle: "medium" });
 }
 
-/** Jam:menit saja: "19.06". */
+/** Hour and minute only: "7:06 PM". */
 export function fmtClock(ts: string | undefined | null): string {
   if (!ts) return "—";
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return ts;
-  return d.toLocaleTimeString("id-ID", { timeStyle: "short" });
+  return d.toLocaleTimeString("en-US", { timeStyle: "short" });
 }
 
 export function fmtPercent(n: number | undefined | null): string {
@@ -70,9 +70,9 @@ export function fmtPercent(n: number | undefined | null): string {
   return `${Math.round(n)}%`;
 }
 
-const compactFmt = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 });
+const compactFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
-/** Angka ringkas untuk teks kecil: 19,2 jt -> 19,2 M, 842 rb -> 842 K, 2,1 M -> 2,1 B. */
+/** Compact numbers for small text: 19.2M, 842K, 2.1B. */
 export function fmtCompact(n: number | undefined | null): string {
   if (n === undefined || n === null || Number.isNaN(n)) return "—";
   const abs = Math.abs(n);
@@ -82,12 +82,12 @@ export function fmtCompact(n: number | undefined | null): string {
   return `${compactFmt.format(n / 1_000_000_000)} B`;
 }
 
-const secondsFmt = new Intl.NumberFormat("id-ID", {
+const secondsFmt = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
 
-/** Uptime dari detik mentah: "3 hari 4 jam", "2 jam 15 menit", "45 detik". */
+/** Uptime from raw seconds: "3 days 4 hours", "2 hours 15 minutes", "45 seconds". */
 export function fmtUptime(seconds: number | undefined | null): string {
   if (seconds === undefined || seconds === null || Number.isNaN(seconds) || seconds < 0)
     return "—";
@@ -96,13 +96,16 @@ export function fmtUptime(seconds: number | undefined | null): string {
   const hours = Math.floor((total % 86400) / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const secs = total % 60;
-  if (days > 0) return `${fmtNum(days)} hari ${fmtNum(hours)} jam`;
-  if (hours > 0) return `${fmtNum(hours)} jam ${fmtNum(minutes)} menit`;
-  if (minutes > 0) return `${fmtNum(minutes)} menit ${fmtNum(secs)} detik`;
-  return `${fmtNum(secs)} detik`;
+  if (days > 0)
+    return `${fmtNum(days)} day${days === 1 ? "" : "s"} ${fmtNum(hours)} hour${hours === 1 ? "" : "s"}`;
+  if (hours > 0)
+    return `${fmtNum(hours)} hour${hours === 1 ? "" : "s"} ${fmtNum(minutes)} minute${minutes === 1 ? "" : "s"}`;
+  if (minutes > 0)
+    return `${fmtNum(minutes)} minute${minutes === 1 ? "" : "s"} ${fmtNum(secs)} second${secs === 1 ? "" : "s"}`;
+  return `${fmtNum(secs)} second${secs === 1 ? "" : "s"}`;
 }
 
-/** Durasi: detik untuk >= 1 dtk (4,3 s), milidetik untuk di bawahnya (774 ms). */
+/** Duration: seconds at >= 1s (4.3 s), milliseconds below that (774 ms). */
 export function fmtDuration(ms: number | undefined | null): string {
   if (ms === undefined || ms === null || Number.isNaN(ms)) return "—";
   const value = Math.round(ms);
@@ -110,7 +113,7 @@ export function fmtDuration(ms: number | undefined | null): string {
   return `${secondsFmt.format(value / 1000)} s`;
 }
 
-/** Huruf awal besar, sisanya apa adanya: "antigrativy" -> "Antigrativy". */
+/** First letter capitalized, the rest as-is: "antigrativy" -> "Antigrativy". */
 export function fmtProvider(name: string | undefined | null): string {
   if (!name) return "—";
   return name.charAt(0).toUpperCase() + name.slice(1);

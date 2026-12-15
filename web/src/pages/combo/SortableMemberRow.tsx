@@ -59,8 +59,8 @@ export default function SortableMemberRow({
         {...attributes}
         {...listeners}
         disabled={saving || total < 2}
-        aria-label={`Seret untuk mengubah urutan ${model}`}
-        title="Seret untuk mengubah urutan"
+        aria-label={`Drag to reorder ${model}`}
+        title="Drag to reorder"
         className="inline-flex h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded-md text-faint transition-colors hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none active:cursor-grabbing disabled:cursor-default disabled:opacity-40"
         style={{ touchAction: "none" }}
       >
@@ -88,13 +88,13 @@ export default function SortableMemberRow({
       {hasOutcomes && stat && (
         <span
           className="hidden w-44 shrink-0 text-right text-[12px] whitespace-nowrap text-muted tabular-nums sm:block"
-          title={`${fmtNum(stat.successes)} sukses, ${fmtNum(stat.failures)} gagal${stat.skipped > 0 ? `, ${fmtNum(stat.skipped)} dilewati (cooldown)` : ""} sejak server berjalan`}
+          title={`${fmtNum(stat.successes)} succeeded, ${fmtNum(stat.failures)} failed${stat.skipped > 0 ? `, ${fmtNum(stat.skipped)} skipped (cooldown)` : ""} since server start`}
         >
-          {fmtNum(stat.successes)} sukses ·{" "}
+          {fmtNum(stat.successes)} succeeded ·{" "}
           <span className={cn(stat.failures > 0 && "text-danger")}>
-            {fmtNum(stat.failures)} gagal
+            {fmtNum(stat.failures)} failed
           </span>
-          {stat.skipped > 0 && ` · ${fmtNum(stat.skipped)} dilewati`}
+          {stat.skipped > 0 && ` · ${fmtNum(stat.skipped)} skipped`}
         </span>
       )}
       <span className="flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity group-focus-within:opacity-100 motion-reduce:transition-none lg:opacity-0 lg:group-hover:opacity-100">
@@ -103,8 +103,8 @@ export default function SortableMemberRow({
           size="sm"
           onClick={() => onMove(index, -1)}
           disabled={index === 0 || saving}
-          aria-label={`Naikkan prioritas ${model}`}
-          title="Naikkan prioritas"
+          aria-label={`Raise priority of ${model}`}
+          title="Raise priority"
           className="border-transparent bg-transparent text-muted hover:bg-surface hover:text-ink"
         >
           <ArrowUp size={14} aria-hidden="true" />
@@ -114,8 +114,8 @@ export default function SortableMemberRow({
           size="sm"
           onClick={() => onMove(index, 1)}
           disabled={index === total - 1 || saving}
-          aria-label={`Turunkan prioritas ${model}`}
-          title="Turunkan prioritas"
+          aria-label={`Lower priority of ${model}`}
+          title="Lower priority"
           className="border-transparent bg-transparent text-muted hover:bg-surface hover:text-ink"
         >
           <ArrowDown size={14} aria-hidden="true" />

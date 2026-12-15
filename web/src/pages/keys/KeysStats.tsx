@@ -47,14 +47,14 @@ export default function KeysStats({
     spendCard = <StatSkeleton />;
   } else if (usageUnavailable) {
     spendCard = (
-      <Stat label="Spend bulan ini" value="—" hint="Usage tidak tersedia" />
+      <Stat label="Spend this month" value="—" hint="Usage unavailable" />
     );
   } else {
     spendCard = (
       <Stat
-        label="Spend bulan ini"
+        label="Spend this month"
         value={fmtUsd(totalCost)}
-        hint={`${fmtNum(totalTokens)} token`}
+        hint={`${fmtNum(totalTokens)} tokens`}
       />
     );
   }
@@ -64,14 +64,14 @@ export default function KeysStats({
     limitCard = <StatSkeleton />;
   } else if (usageUnavailable) {
     limitCard = (
-      <Stat label="Key ≥75% limit" value="—" hint="Usage tidak tersedia" />
+      <Stat label="Keys at ≥75% of limit" value="—" hint="Usage unavailable" />
     );
   } else {
     limitCard = (
       <Stat
-        label="Key ≥75% limit"
+        label="Keys at ≥75% of limit"
         value={fmtNum(nearLimit)}
-        hint={`${fmtNum(overLimit)} di antaranya ≥90%`}
+        hint={`${fmtNum(overLimit)} of them ≥90%`}
       />
     );
   }
@@ -79,8 +79,8 @@ export default function KeysStats({
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <Stat
-        label="Total key"
-        value={`${fmtNum(activeCount)} dari ${fmtNum(keys.length)}`}
+        label="Total keys"
+        value={`${fmtNum(activeCount)} of ${fmtNum(keys.length)}`}
         hint={`${fmtNum(revokedCount)} revoked`}
       />
       {spendCard}

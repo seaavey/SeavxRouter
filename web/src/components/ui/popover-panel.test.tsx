@@ -26,12 +26,12 @@ describe("PopoverPanel", () => {
     const onClose = vi.fn();
     const trigger = makeAnchor();
     render(
-      <PopoverPanel open anchor={trigger} label="Pemakaian tim-backend" onClose={onClose}>
-        isi panel
+      <PopoverPanel open anchor={trigger} label="backend-team usage" onClose={onClose}>
+        panel content
       </PopoverPanel>,
     );
-    const dialog = screen.getByRole("dialog", { name: "Pemakaian tim-backend" });
-    expect(dialog.textContent).toContain("isi panel");
+    const dialog = screen.getByRole("dialog", { name: "backend-team usage" });
+    expect(dialog.textContent).toContain("panel content");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(trigger);
@@ -41,8 +41,8 @@ describe("PopoverPanel", () => {
     const onClose = vi.fn();
     const trigger = makeAnchor();
     render(
-      <PopoverPanel open anchor={trigger} label="Pemakaian" onClose={onClose}>
-        isi panel
+      <PopoverPanel open anchor={trigger} label="Usage" onClose={onClose}>
+        panel content
       </PopoverPanel>,
     );
     fireEvent.pointerDown(screen.getByRole("dialog"));
@@ -53,8 +53,8 @@ describe("PopoverPanel", () => {
 
   it("renders nothing when closed", () => {
     render(
-      <PopoverPanel open={false} anchor={null} label="Pemakaian" onClose={() => {}}>
-        isi
+      <PopoverPanel open={false} anchor={null} label="Usage" onClose={() => {}}>
+        content
       </PopoverPanel>,
     );
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -63,8 +63,8 @@ describe("PopoverPanel", () => {
   it("repositions when the page scrolls", () => {
     const trigger = makeAnchor();
     render(
-      <PopoverPanel open anchor={trigger} label="Pemakaian" onClose={() => {}}>
-        isi
+      <PopoverPanel open anchor={trigger} label="Usage" onClose={() => {}}>
+        content
       </PopoverPanel>,
     );
     const before = screen.getByRole("dialog").style.left;
