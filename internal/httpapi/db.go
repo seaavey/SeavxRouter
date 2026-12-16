@@ -143,6 +143,10 @@ func ensureSeavxSchema(db *sql.DB) error {
 		{"admin audit", auditSchema},
 		{"app secrets", appSecretsSchema},
 		{"providers", providersSchema},
+		{"combos", combosSchema},
+		{"hidden models", hiddenModelsSchema},
+		{"custom models", customModelsSchema},
+		{"pricing overrides", pricingOverridesSchema},
 	} {
 		if _, err := db.Exec(table.schema); err != nil {
 			return fmt.Errorf("creating %s table: %w", table.name, err)

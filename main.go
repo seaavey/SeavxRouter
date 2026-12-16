@@ -78,7 +78,7 @@ func main() {
 	showVersion := fs.Bool("version", false, "print version and exit")
 	listen := fs.String("listen", "127.0.0.1:20128", "listen address")
 	authFile := fs.String("auth-file", auth.DefaultPath(), "credentials file")
-	combosFile := fs.String("combos", "", "JSONC file with model combos (empty = combos.jsonc next to the credentials file)")
+	combosFile := fs.String("combos", "", "JSONC file with model combos, imported into seavx.db once in unified mode (empty = combos.jsonc next to the credentials file; legacy -db off keeps it file-backed)")
 	apiBase := fs.String("api-base", antigravity.DefaultAPIBase, "Antigravity API base URL")
 	apiKey := fs.String("api-key", "", "require this bearer token on /v1/* (empty = no auth)")
 	apiKeyFile := fs.String("api-key-file", "", "file containing the master bearer key (alternative to -api-key; keeps the secret out of argv)")
@@ -89,7 +89,7 @@ func main() {
 	webuiDir := fs.String("webui-dir", "", "admin panel static dir overriding the embedded panel (empty = embedded)")
 	compressFlag := fs.String("compress", "on", "compress large tool-result output: on|off")
 	compressMinBytes := fs.Int("compress-min-bytes", 2000, "minimum tool-result bytes to compress")
-	pricingFile := fs.String("pricing", "", "JSON file with model prices in USD per 1M tokens (empty = models.dev catalog)")
+	pricingFile := fs.String("pricing", "", "JSON file with model price overrides in USD per 1M tokens, imported into seavx.db once in unified mode (empty = models.dev catalog; legacy -db off keeps it file-backed)")
 	fs.Parse(os.Args[1:])
 	if fs.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "unknown argument %q: seavxrouter only runs the router; configure it with flags (see -h)\n", fs.Arg(0))
@@ -116,6 +116,7 @@ func main() {
 	// built. Legacy mode (-db off) keeps auth.jsonc as the store.
 	var seavxDB *httpapi.DB
 	var providerStore *httpapi.ProviderStore
+	var stateStore *httpapi.StateStore
 	store := auth.AuthStore{Path: *authFile}
 	var auths []*auth.Auth
 	var err error
@@ -131,6 +132,30 @@ func main() {
 			slog.Error("cannot import auth.jsonc into seavx db", "err", err)
 			os.Exit(1)
 		}
+		// Operator state (combos, hidden/custom models, pricing
+		// overrides) lives in seavx.db; the legacy side files import
+		// once here and are left in place as stale backups.
+		stateStore = httpapi.NewStateStore(seavxDB)
+		combosImportPath := *combosFile
+		if combosImportPath == "" {
+			combosImportPath = defaultCombosPath(*authFile)
+		}
+		// The legacy blocklist lived next to the credentials file, but
+		// the server default was ~/.seavx/hidden-models.txt; import
+		// whichever exists, credentials directory first.
+		hiddenImportPath := filepath.Join(filepath.Dir(*authFile), "hidden-models.txt")
+		if _, err := os.Stat(hiddenImportPath); err != nil {
+			if home, herr := os.UserHomeDir(); herr == nil {
+				hiddenImportPath = filepath.Join(home, ".seavx", "hidden-models.txt")
+			}
+		}
+		stateStore.ImportStateFiles(httpapi.StateImportSources{
+			CombosPath:     combosImportPath,
+			CombosExplicit: *combosFile != "",
+			HiddenPath:     hiddenImportPath,
+			CustomPath:     filepath.Join(filepath.Dir(*authFile), "custom-models.txt"),
+			PricingPath:    *pricingFile,
+		})
 		auths, err = providerStore.Accounts()
 	} else {
 		auths, err = store.Load()
@@ -165,6 +190,13 @@ func main() {
 		// Legacy-mode toggle store; unified mode replaces it with the
 		// seavx.db-backed store below.
 		Disabled: multi.NewFileDisabledProviders(filepath.Join(filepath.Dir(*authFile), "disabled-providers.txt")),
+	}
+	if unified {
+		// Routing reads combos and custom models from seavx.db; the
+		// panel writes the same store, so edits apply without restart
+		// or mtime watching.
+		multi.Combos = stateStore
+		multi.CustomModels = stateStore.CustomModels()
 	}
 	var warmup []func()
 	if len(accounts.antigravity) > 0 {
@@ -321,7 +353,11 @@ func main() {
 	}
 	slog.Info("providers ready", "antigravity", len(accounts.antigravity), "codex", len(accounts.codex), "codebuddy", len(accounts.codebuddy), "workbuddy", len(accounts.workbuddy), "qoder", len(accounts.qoder), "kiro", len(accounts.kiro), "verboo", len(accounts.verboo), "nvidia", len(accounts.nvidia), "groq", len(accounts.groq), "cloudflare", len(accounts.cloudflare), "ccode", len(accounts.ccode), "opencode", len(accounts.opencode), "custom", len(accounts.custom))
 	if names := multi.Combos.Names(); len(names) > 0 {
-		slog.Info("model combos loaded", "file", combosPath, "combos", len(names))
+		source := combosPath
+		if unified {
+			source = *dbFlag
+		}
+		slog.Info("model combos loaded", "source", source, "combos", len(names))
 	}
 	provider = multi
 
@@ -416,7 +452,6 @@ func main() {
 	serverOpts := []httpapi.ServerOption{
 		httpapi.WithCompression(compressor),
 		httpapi.WithListenAddr(*listen),
-		httpapi.WithCombos(multi.Combos),
 		httpapi.WithAuthStore(accountStore),
 		httpapi.WithDefaultModel(*defaultModel),
 		httpapi.WithAuthFile(*authFile),
@@ -460,8 +495,9 @@ func main() {
 		if !adminAuth.HasPassword() {
 			slog.Warn("no admin password set yet; the panel will ask for one on first visit (loopback only)")
 		}
-		serverOpts = append(serverOpts, httpapi.WithSeavxDB(*dbFlag), httpapi.WithProviderStore(providerStore), httpapi.WithSettingsStore(seavxDB), httpapi.WithAdminAuth(adminAuth))
+		serverOpts = append(serverOpts, httpapi.WithSeavxDB(*dbFlag), httpapi.WithProviderStore(providerStore), httpapi.WithSettingsStore(seavxDB), httpapi.WithAdminAuth(adminAuth), httpapi.WithStateStore(stateStore))
 	} else {
+		serverOpts = append(serverOpts, httpapi.WithCombos(multi.Combos))
 		if usageStore != nil {
 			serverOpts = append(serverOpts, httpapi.WithUsageDBPath(*usageDB))
 		}
@@ -548,7 +584,14 @@ func main() {
 			pricing = p
 			slog.Info("pricing loaded from models.dev", "cache", httpapi.DefaultPricingCachePath())
 		}
-		if *pricingFile != "" {
+		if unified {
+			// Panel overrides persist in seavx.db (the -pricing file was
+			// imported into it at boot); they win over the catalog.
+			pricing = stateStore.ApplyPricingOverrides(pricing)
+			if n := len(stateStore.PricingOverrides()); n > 0 {
+				slog.Info("pricing overrides loaded", "db", *dbFlag, "overrides", n)
+			}
+		} else if *pricingFile != "" {
 			p, err := pricing.MergeFile(*pricingFile)
 			if err != nil {
 				slog.Warn("cannot load pricing file, keeping current prices", "err", err)

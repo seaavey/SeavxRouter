@@ -173,6 +173,19 @@ Recovery needs filesystem access to the machine running the router:
 3. Open `http://127.0.0.1:20128/admin/` from loopback; the panel is back in
    first-run setup mode, so create a new admin password.
 
+## State
+
+Everything durable lives in one SQLite file, `seavx.db` (default
+`~/.seavx/seavx.db`, `-db` to relocate): provider credentials, usage,
+request metadata, tenant API keys, combos, hidden and custom models, and
+panel pricing overrides. Legacy side files (`auth.jsonc`,
+`combos.jsonc`, `hidden-models.txt`, `custom-models.txt`, a `-pricing`
+file) are imported once at boot and left in place as stale backups;
+after that the database is the source of truth and editing an old file
+has no effect. `-db off` keeps the legacy file layout. The only other
+file is the disposable models.dev pricing cache
+(`~/.seavx/cache/models.json`).
+
 ## Multi-tenant (SaaS)
 
 Run with `-api-key` to set the master key, then mint revocable customer keys

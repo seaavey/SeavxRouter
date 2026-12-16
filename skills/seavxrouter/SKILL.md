@@ -50,7 +50,8 @@ the same chain.
   must set `ChatResult.Account = a.Label()` (`auth.Auth.Label()` returns the
   email, else account ID, else `key:<hash>`), or request logs lose account
   attribution for that provider.
-- `combo/<name>` IDs resolve through the combo table (`~/.seavx/combos.jsonc`,
+- `combo/<name>` IDs resolve through the combo table (`combos` in
+  `seavx.db` in unified mode; legacy `-db off` keeps `~/.seavx/combos.jsonc`,
   hot-reloaded by mtime), not through a provider. Chat tries members in order
   and only fails over before any delta was emitted; non-retryable errors end the
   list. `ChatResult.Model/Provider` carry the concrete member that answered, so
@@ -134,19 +135,22 @@ the same base URL and is picked up live by `AccountCache`.
 ### Add a model combo
 
 A combo is an ordered cross-provider fallback list exposed as `combo/<name>`,
-managed on the admin panel's Combo page. The underlying file lives next to
-`auth.jsonc` and is re-read on change; for example `fast` over
+managed on the admin panel's Combo page. Combos live in `seavx.db`
+(legacy `-db off`: `combos.jsonc` next to `auth.jsonc`, re-read on
+change); for example `fast` over
 `groq/openai/gpt-oss-120b,antigravity/gemini-3.8-flash`.
 
 Request `"model": "combo/fast"`. Members are full IDs (bare IDs also resolve);
 nested `combo/` members are rejected. Quota, auth, and transient failures before
 the first delta move to the next member; a non-retryable error or a partially
 streamed answer ends the request. Usage and request logs attribute the member
-and provider account that answered. `-combos path` relocates the file.
+and provider account that answered. `-combos path` names a combos file imported into `seavx.db` once at boot
+(legacy mode: the live file).
 
 ### Debug a failing or slow request
 
-- `404 model_not_found` — `hidden-models.txt` blocks `HasModel`, or the adapter
+- `404 model_not_found` — the hidden-model blocklist (`hidden_models` in
+  `seavx.db`; legacy `hidden-models.txt`) blocks `HasModel`, or the adapter
   catalog does not list the ID.
 - 502 after an extra ~300ms — the error was retryable but not quota, so `multi`
   retried the same provider once before giving up. Check the adapter's status

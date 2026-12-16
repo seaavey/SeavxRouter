@@ -46,10 +46,12 @@ type MultiBackend struct {
 	// without a restart. Nil disables late registration.
 	CustomSync CustomProviderSyncer
 	// Combos holds named fallback lists requested as "combo/<name>".
-	Combos *Combos
+	// Legacy mode backs it with combos.jsonc; unified mode backs it with
+	// seavx.db. Nil means no combos are defined.
+	Combos ComboStore
 	// CustomModels optionally registers provider/model IDs that an upstream
 	// catalog does not list but its chat endpoint serves. Nil disables it.
-	CustomModels *CustomModels
+	CustomModels CustomModelStore
 	// Disabled optionally holds the operator toggle that takes providers
 	// out of rotation. Nil means every provider is enabled.
 	Disabled DisabledProviderStore
@@ -99,6 +101,9 @@ func (m *MultiBackend) comboMembers(model string) ([]string, bool) {
 	if !ok || name == "" {
 		return nil, false
 	}
+	if m.Combos == nil {
+		return nil, false
+	}
 	return m.Combos.Get(name)
 }
 
@@ -110,6 +115,25 @@ type CustomProviderSyncer interface {
 	// drops engines whose accounts are gone. It reports the first error that
 	// kept the engines from matching storage.
 	Sync() error
+}
+
+// ComboStore is the combo table the router reads: named ordered fallback
+// lists. Implementations serve from an in-memory snapshot (the legacy
+// combos.jsonc file, re-read on mtime change, or the seavx.db table in
+// unified mode); Get and Names run on the routing path and must be cheap.
+type ComboStore interface {
+	Get(name string) ([]string, bool)
+	Names() []string
+}
+
+// CustomModelStore is the custom-model registry: full provider/model IDs an
+// upstream serves without listing them. Legacy mode backs it with
+// custom-models.txt; unified mode backs it with seavx.db.
+type CustomModelStore interface {
+	Has(id string) bool
+	IDs() []string
+	Add(id string) (bool, error)
+	Remove(id string) (bool, error)
 }
 
 // syncCustom lets the sync source register providers added after boot. The
@@ -683,7 +707,11 @@ func (m *MultiBackend) modelsFromProviderFetch(providers []providerList, fetched
 			out = append(out, backend.Model{ID: ids[i][j], Name: mo.Name})
 		}
 	}
-	for _, name := range m.Combos.Names() {
+	comboNames := []string{}
+	if m.Combos != nil {
+		comboNames = m.Combos.Names()
+	}
+	for _, name := range comboNames {
 		out = append(out, backend.Model{ID: ComboPrefix + name, Name: ComboPrefix + name})
 	}
 	// Registered custom models join the catalog unless discovery already
