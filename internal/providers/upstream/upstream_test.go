@@ -211,6 +211,33 @@ func TestChatFoldsSSEStream(t *testing.T) {
 	}
 }
 
+// TestChatReadsDeepSeekTopLevelCacheTokens guards the DeepSeek-native usage
+// shape: prompt_cache_hit_tokens at the top level instead of
+// prompt_tokens_details.cached_tokens. Missing it bills every cached input
+// token as cold and shows 0% cache on the usage page.
+func TestChatReadsDeepSeekTopLevelCacheTokens(t *testing.T) {
+	e, _ := newTestEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(
+			"data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n" +
+				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":5,\"total_tokens\":105,\"prompt_cache_hit_tokens\":96,\"prompt_cache_miss_tokens\":4}}\n\n" +
+				"data: [DONE]\n\n"))
+	})
+	res, err := e.Chat(context.Background(), &backend.ChatRequest{
+		Model:    "deepseek/deepseek-v4.1-flash-1214-free",
+		Messages: []backend.ChatMessage{{Role: "user", Content: "hi"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Usage.CacheReadTokens != 96 {
+		t.Fatalf("cache_read_tokens = %d, want 96", res.Usage.CacheReadTokens)
+	}
+	if res.Usage.InputTokens != 100 || res.Usage.OutputTokens != 5 {
+		t.Fatalf("usage = %+v", res.Usage)
+	}
+}
+
 func TestChatStreamErrorBeforeContentIsFailoverEligible(t *testing.T) {
 	e, _ := newTestEngine(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

@@ -330,6 +330,9 @@ type wireUsage struct {
 	PromptTokensDetails struct {
 		CachedTokens int `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
+	// DeepSeek-native gateways (e.g. tokenrouter) report cache hits at the
+	// top level instead of inside prompt_tokens_details.
+	PromptCacheHitTokens    int `json:"prompt_cache_hit_tokens"`
 	CompletionTokensDetails struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
@@ -565,11 +568,17 @@ func decodeJSONResponse(body io.Reader, onDelta func(backend.ChatDelta)) (*backe
 }
 
 func toUsage(u *wireUsage) backend.Usage {
+	cached := u.PromptTokensDetails.CachedTokens
+	if cached == 0 {
+		// DeepSeek-native gateways report the cache hit count at the top
+		// level; fall back to it so those rows are not counted as cold input.
+		cached = u.PromptCacheHitTokens
+	}
 	return backend.Usage{
 		InputTokens:     u.PromptTokens,
 		OutputTokens:    u.CompletionTokens,
 		ThinkingTokens:  u.CompletionTokensDetails.ReasoningTokens,
-		CacheReadTokens: u.PromptTokensDetails.CachedTokens,
+		CacheReadTokens: cached,
 		TotalTokens:     u.TotalTokens,
 	}
 }
