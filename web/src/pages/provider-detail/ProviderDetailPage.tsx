@@ -10,7 +10,10 @@ import useProviderLogs from "@/hooks/useProviderLogs";
 import useProviderUsage from "@/hooks/useProviderUsage";
 import AccountStatsStrip from "@/components/AccountStatsStrip";
 import AccountTable from "@/components/AccountTable";
+import { LogIn, Plus } from "lucide-react";
+import { AddProviderDialog, ProviderLoginDialog } from "@/components/dialogs";
 import {
+  Button,
   Card,
   EmptyState,
   ErrorBox,
@@ -88,6 +91,8 @@ export default function ProviderDetailPage() {
   // Background refetches like range changes or window focus use no
   // skeleton; the old data stays visible.
   const [reloading, setReloading] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [addKeyOpen, setAddKeyOpen] = useState(false);
   const refreshSkeleton = usePresence(reloading, { delayMs: 0, minMs: 300 });
   const refresh = () => {
     if (reloading) return;
@@ -289,7 +294,23 @@ export default function ProviderDetailPage() {
           (name, base URL, default model) no longer show here: the name
           is already in the header, the default model is marked in the
           Models table, and none of their values can be changed here. */}
-      <Card title="Account health" bodyClassName="!px-0 !py-0">
+      <Card
+        title="Account health"
+        bodyClassName="!px-0 !py-0"
+        actions={
+          provider.loginSupported ? (
+            <Button size="sm" onClick={() => setLoginOpen(true)}>
+              <LogIn size={13} aria-hidden="true" />
+              Add account
+            </Button>
+          ) : provider.type === "custom" ? (
+            <Button size="sm" onClick={() => setAddKeyOpen(true)}>
+              <Plus size={13} aria-hidden="true" />
+              Add API key
+            </Button>
+          ) : undefined
+        }
+      >
         {(quotaQ.isPending || accounts.length > 0) && (
           <AccountStatsStrip stats={stats} pending={quotaQ.isPending} />
         )}
@@ -322,6 +343,20 @@ export default function ProviderDetailPage() {
         loading={logsQ.isPending}
         error={logsQ.isError ? logsQ.error : undefined}
         onRetry={() => logsQ.refetch()}
+      />
+
+      <ProviderLoginDialog
+        provider={loginOpen ? provider.name : null}
+        onClose={() => setLoginOpen(false)}
+      />
+      <AddProviderDialog
+        open={addKeyOpen}
+        onClose={() => setAddKeyOpen(false)}
+        initial={{ name: provider.name, baseUrl: provider.baseUrl ?? "" }}
+        onAdded={() => {
+          void adminQ.refetch();
+          void quotaQ.refetch();
+        }}
       />
     </div>
   );

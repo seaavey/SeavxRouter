@@ -97,8 +97,8 @@ function MenuItem({
  * away); enabling applies immediately.
  *
  * Deleting drops every stored account for the provider, built-in or custom;
- * a built-in provider cannot be logged in again from the panel yet, a
- * custom one must be added again. The server reads stored accounts per request, so the
+ * accounts are added again from the detail page (sign-in where the server
+ * supports it, a new API key for custom providers). The server reads stored accounts per request, so the
  * provider leaves routing and the model catalog immediately — no restart.
  */
 export function ProviderToolbar({
@@ -333,7 +333,7 @@ export function ProviderToolbar({
         description={
           isCustom
             ? "All API keys and the base URL for this custom provider will be deleted. The provider leaves routing and the model catalog immediately, and can be added again at any time."
-            : "All sign-in accounts for this built-in provider will be deleted. The provider leaves routing and the model catalog immediately. Signing in again to a built-in provider is not available in the panel yet, so it cannot be restored from here."
+            : "All sign-in accounts for this built-in provider will be deleted. The provider leaves routing and the model catalog immediately. Accounts can be added again from this page where sign-in is supported."
         }
         onClose={() => setConfirmDelete(false)}
         size="sm"

@@ -1,9 +1,9 @@
 import { useMemo, useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper } from "@tanstack/react-table";
-import { Blocks, ChevronDown, ChevronRight, LogIn } from "lucide-react";
+import { Blocks, ChevronDown, ChevronRight } from "lucide-react";
 import ProviderAvatar from "@/components/ProviderAvatar";
-import { Badge, Button, StatusDot, fmtNum } from "@/components/ui";
+import { Badge, StatusDot, fmtNum } from "@/components/ui";
 import {
   AUTH_LABEL,
   HEALTH_LABEL,
@@ -51,12 +51,9 @@ function HealthBadge({ health }: { health: ProviderHealth }) {
 export function useProviderColumns({
   expanded,
   onToggleExpanded,
-  onSignIn,
 }: {
   expanded: Set<string>;
   onToggleExpanded: (name: string) => void;
-  /** Open the panel sign-in dialog; only offered when the server supports it. */
-  onSignIn?: (name: string) => void;
 }) {
   // Column definitions must stay stable: TanStack's flexRender uses the
   // cell function as a component type, so recreating it on every toggle
@@ -158,18 +155,8 @@ export function useProviderColumns({
           const isOpen = expandedRef.current.has(row.name);
           return (
             <div className="flex flex-nowrap items-center justify-end gap-0.5 sm:gap-1">
-              {row.loginSupported && onSignIn && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="min-h-9 sm:min-h-7"
-                  onClick={() => onSignIn(row.name)}
-                  aria-label={`Sign in ${row.name}`}
-                >
-                  <LogIn size={12} aria-hidden="true" />
-                  Sign in
-                </Button>
-              )}
+              {/* No sign-in here: adding an account lives on the detail page,
+                  which the whole row (and this link) opens. */}
               <button
                 onClick={() => onToggleExpanded(row.name)}
                 aria-expanded={isOpen}
@@ -193,9 +180,9 @@ export function useProviderColumns({
                 to="/providers/$name"
                 params={{ name: row.name }}
                 aria-label={`Details ${row.name}`}
-                className="hidden h-8 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[12px] font-medium whitespace-nowrap text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none min-[480px]:inline-flex"
+                className="inline-flex h-8 min-w-11 shrink-0 items-center justify-center gap-0.5 rounded-md px-1.5 text-[12px] font-medium whitespace-nowrap text-muted hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none sm:min-w-0"
               >
-                <span>Details</span>
+                <span className="hidden min-[480px]:inline">Details</span>
                 <ChevronRight size={14} aria-hidden="true" />
               </Link>
             </div>
@@ -203,7 +190,7 @@ export function useProviderColumns({
         },
       }),
     ],
-    [onToggleExpanded, onSignIn],
+    [onToggleExpanded],
   );
 }
 

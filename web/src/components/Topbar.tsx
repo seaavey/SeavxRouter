@@ -74,7 +74,11 @@ export default function Topbar({
             <li aria-hidden="true" className="hidden text-faint lg:block">
               /
             </li>
-            <li className="min-w-0">
+            {/* On phones a two-segment breadcrumb truncates both segments
+                into useless ellipses, and the detail page already carries
+                its own back link, so below sm only the current segment
+                (the provider name) shows, whole. */}
+            <li className={providerName ? "hidden min-w-0 sm:block" : "min-w-0"}>
               {providerName ? (
                 <Link
                   to="/providers"
@@ -93,7 +97,7 @@ export default function Topbar({
             </li>
             {providerName && (
               <>
-                <li aria-hidden="true" className="text-faint">
+                <li aria-hidden="true" className="hidden text-faint sm:block">
                   /
                 </li>
                 <li aria-current="page" className="min-w-0">

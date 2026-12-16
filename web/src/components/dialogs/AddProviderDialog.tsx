@@ -45,10 +45,13 @@ export function AddProviderDialog({
   open,
   onClose,
   onAdded,
+  initial,
 }: {
   open: boolean
   onClose: () => void
   onAdded?: (result: CustomProviderResult) => void
+  /** Prefill for adding another API key to an existing custom provider. */
+  initial?: Partial<CustomProviderInput>
 }) {
   const [value, setValue] = useState<CustomProviderInput>(EMPTY)
   const [touched, setTouched] = useState(false)
@@ -62,16 +65,26 @@ export function AddProviderDialog({
   const typeId = useId()
 
   // Reset form tiap kali dialog dibuka; batalkan request yang masih jalan saat ditutup.
+  // Depend on the prefill fields, not the object, so a parent re-render with a
+  // fresh object literal does not wipe what the user already typed.
+  const initialName = initial?.name
+  const initialBaseUrl = initial?.baseUrl
+  const initialType = initial?.type
   useEffect(() => {
     if (open) {
-      setValue(EMPTY)
+      setValue({
+        ...EMPTY,
+        ...(initialName ? { name: initialName } : {}),
+        ...(initialBaseUrl ? { baseUrl: initialBaseUrl } : {}),
+        ...(initialType ? { type: initialType } : {}),
+      })
       setTouched(false)
       setBusy(false)
       setResult(null)
       return
     }
     abortRef.current?.abort()
-  }, [open])
+  }, [open, initialName, initialBaseUrl, initialType])
 
   const errors = validate(value)
   const hasErrors = Object.keys(errors).length > 0
@@ -116,7 +129,7 @@ export function AddProviderDialog({
     <ResponsiveDialog
       open={open}
       onClose={close}
-      title={result ? 'Provider Added' : 'Add Custom Provider'}
+      title={result ? 'Provider Added' : initial?.name ? 'Add API key' : 'Add Custom Provider'}
       description={
         result
           ? result.restart_required
