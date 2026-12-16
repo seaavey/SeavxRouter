@@ -34,13 +34,32 @@ var Commit = version.Commit
 // lowercase, starts with a letter, a-z 0-9 _ - only, max 32 chars.
 var comboNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
-// comboStore is the subset of multi.Combos the admin handlers need.
+// comboStore is the combo table the admin handlers read and write: the
+// legacy combos.jsonc file, or seavx.db in unified mode (StateStore).
 type comboStore interface {
 	Names() []string
 	Get(name string) ([]string, bool)
 	Path() string
-	// Reload forces a re-read after a save (see multi.Combos.Reload).
-	Reload()
+	Entries() (map[string][]string, error)
+	Save(entries map[string][]string) error
+}
+
+// fileComboStore adapts the legacy combos.jsonc table to comboStore.
+type fileComboStore struct{ combos *multi.Combos }
+
+func (f fileComboStore) Names() []string                  { return f.combos.Names() }
+func (f fileComboStore) Get(name string) ([]string, bool) { return f.combos.Get(name) }
+func (f fileComboStore) Path() string                     { return f.combos.Path() }
+func (f fileComboStore) Entries() (map[string][]string, error) {
+	return multi.LoadCombosFile(f.combos.Path())
+}
+func (f fileComboStore) Save(entries map[string][]string) error {
+	if err := multi.SaveCombosFile(f.combos.Path(), entries); err != nil {
+		return err
+	}
+	// The mtime check alone can miss a save in the same mtime tick.
+	f.combos.Reload()
+	return nil
 }
 
 // providerLister exposes the configured provider backends
@@ -75,10 +94,17 @@ func WithListenAddr(addr string) ServerOption {
 	return func(s *Server) { s.listenAddr = addr }
 }
 
-// WithCombos installs the combo table backing the /v1/admin/combos endpoints.
-// Without it those endpoints answer 503.
-func WithCombos(c comboStore) ServerOption {
-	return func(s *Server) { s.combos = c }
+// WithCombos installs the legacy file combo table backing the
+// /v1/admin/combos endpoints. Unified mode uses WithStateStore instead.
+// Without either those endpoints answer 503.
+func WithCombos(c multi.ComboStore) ServerOption {
+	return func(s *Server) {
+		if file, ok := c.(*multi.Combos); ok {
+			s.combos = fileComboStore{file}
+		} else if store, ok := c.(comboStore); ok {
+			s.combos = store
+		}
+	}
 }
 
 func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
@@ -160,10 +186,14 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		"models":              models,
 		"combos":              combos,
 		"config": map[string]any{
-			"listen_addr":        s.listenAddr,
-			"default_model":      s.defaultModel,
-			"auth_file":          authFile,
-			"credentials_in_db":  s.unifiedDB,
+			"listen_addr":       s.listenAddr,
+			"default_model":     s.defaultModel,
+			"auth_file":         authFile,
+			"credentials_in_db": s.unifiedDB,
+			// Combos, hidden/custom models and pricing overrides live
+			// in seavx.db too; the *_file fields then report only the
+			// legacy import sources (empty once migrated).
+			"state_in_db":        s.stateStore != nil,
 			"combos_file":        combosPath,
 			"hidden_models_file": hiddenPath,
 			"pricing_file":       s.pricingFile,
@@ -374,24 +404,23 @@ func (s *Server) handleAdminCombos(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// saveCombos persists the combo table and forces a reload. The mtime check
-// alone can miss a save that lands in the same mtime tick as the previous
-// write, so the reload is explicit. Callers hold adminMu.
+// saveCombos persists the combo table (file in legacy mode, seavx.db in
+// unified mode) and makes it visible to routing immediately. Callers hold
+// adminMu.
 func (s *Server) saveCombos(entries map[string][]string) *apiError {
-	if err := multi.SaveCombosFile(s.combos.Path(), entries); err != nil {
+	if err := s.combos.Save(entries); err != nil {
 		return &apiError{http.StatusInternalServerError, fmt.Sprintf("cannot save combos: %v", err), "server_error", "combos_save_failed"}
 	}
-	s.combos.Reload()
 	return nil
 }
 
-// loadCombos reads the combo table from disk. It returns a non-zero status
-// when combos are not configured or the file cannot be read.
+// loadCombos reads the combo table. It returns a non-zero status when
+// combos are not configured or the store cannot be read.
 func (s *Server) loadCombos() (map[string][]string, int, string) {
-	if s.combos == nil || s.combos.Path() == "" {
+	if s.combos == nil {
 		return nil, http.StatusServiceUnavailable, "combos are not configured on this server"
 	}
-	entries, err := multi.LoadCombosFile(s.combos.Path())
+	entries, err := s.combos.Entries()
 	if err != nil {
 		return nil, http.StatusInternalServerError, fmt.Sprintf("cannot read combos: %v", err)
 	}
@@ -697,7 +726,7 @@ func (s *Server) adminModelList(ctx context.Context) ([]adminModel, []string, st
 // hide_except, add, remove or list. The action envelope leaves room for
 // future actions without new routes.
 func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) {
-	if s.hidden == nil || s.hidden.Path() == "" {
+	if s.hidden == nil || !s.hidden.Configured() {
 		writeError(w, &apiError{http.StatusServiceUnavailable, "hidden models are not configured on this server", "server_error", "hidden_models_unavailable"})
 		return
 	}
@@ -800,7 +829,7 @@ func (s *Server) handleAdminModelAction(w http.ResponseWriter, r *http.Request) 
 // catalog except the keep-list. A keeper is either a full model ID or a
 // provider prefix ("respan/") matching the model's attributed owner, so
 // bare antigravity/codex IDs can be kept by provider too. The snapshot is
-// deliberately not a stored dynamic rule: the resulting hidden-models.txt
+// deliberately not a stored dynamic rule: the resulting blocklist
 // shows exactly what is hidden, per-model unhide keeps working, and models
 // a provider adds later simply appear until hide_except runs again.
 // Disabled providers are absent from the catalog, so their models are not
@@ -1011,22 +1040,10 @@ func (s *Server) writeAdminModel(w http.ResponseWriter, id string) {
 	})
 }
 
-// saveHiddenModels replaces the blocklist file with ids (sorted, one per
-// line) and reloads it so the change applies immediately.
+// saveHiddenModels replaces the blocklist (file in legacy mode, seavx.db
+// in unified mode) and makes it apply immediately.
 func (s *Server) saveHiddenModels(ids []string) error {
-	sort.Strings(ids)
-	var b strings.Builder
-	for _, id := range ids {
-		b.WriteString(id)
-		b.WriteByte('\n')
-	}
-	if err := writeFileAtomic(s.hidden.Path(), []byte(b.String()), 0o600); err != nil {
-		return err
-	}
-	// Force the reload: the mtime check alone can miss a save that lands
-	// in the same mtime tick as the previous write.
-	s.hidden.reload()
-	return nil
+	return s.hidden.SaveHidden(ids)
 }
 
 // fileSizeOrZero reports a file's size, or 0 when it cannot be stat'ed.
@@ -1051,10 +1068,10 @@ func (s *Server) handleAdminPricing(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleAdminSetPricing installs one live price override. When a pricing
-// file is configured the override is also persisted there (merged over the
-// file's current entries); otherwise it applies only until restart and the
-// response says so via "persisted":false.
+// handleAdminSetPricing installs one live price override and persists it:
+// to seavx.db in unified mode, else to the -pricing file when one is
+// configured. With neither it applies only until restart and the response
+// says so via "persisted":false.
 func (s *Server) handleAdminSetPricing(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key    string  `json:"key"`
@@ -1077,7 +1094,13 @@ func (s *Server) handleAdminSetPricing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	persisted := false
-	if s.pricingFile != "" {
+	if s.stateStore != nil {
+		if err := s.stateStore.SetPricingOverride(key, price); err != nil {
+			writeError(w, &apiError{http.StatusInternalServerError, "cannot save pricing override: " + err.Error(), "server_error", "pricing_save_failed"})
+			return
+		}
+		persisted = true
+	} else if s.pricingFile != "" {
 		if err := persistPricingOverride(s.pricingFile, key, price); err != nil {
 			writeError(w, &apiError{http.StatusInternalServerError, "cannot save pricing file: " + err.Error(), "server_error", "pricing_save_failed"})
 			return

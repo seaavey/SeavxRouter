@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,17 @@ func defaultAuthPath() string {
 		return "auth.jsonc"
 	}
 	return filepath.Join(home, ".seavx", "auth.jsonc")
+}
+
+// hiddenStore is the blocklist the server reads and the admin endpoints
+// write: the legacy hidden-models.txt file, or seavx.db in unified mode
+// (StateStore). Hidden runs on the routing path and must be cheap.
+type hiddenStore interface {
+	Hidden(id string) bool
+	IDs() []string
+	Path() string
+	SaveHidden(ids []string) error
+	Configured() bool
 }
 
 // HiddenModels is an operator-maintained blocklist of model IDs that must not
@@ -161,16 +173,39 @@ func (h *HiddenModels) IDs() []string {
 	return out
 }
 
+// SaveHidden replaces the blocklist file with ids (sorted, one per line)
+// and reloads it so the change applies immediately. Legacy mode only;
+// unified mode writes seavx.db through StateStore.SaveHidden.
+func (h *HiddenModels) SaveHidden(ids []string) error {
+	sorted := append([]string(nil), ids...)
+	sort.Strings(sorted)
+	var b strings.Builder
+	for _, id := range sorted {
+		b.WriteString(id)
+		b.WriteByte('\n')
+	}
+	if err := writeFileAtomic(h.path, []byte(b.String()), 0o600); err != nil {
+		return err
+	}
+	// Force the reload: the mtime check alone can miss a save that lands
+	// in the same mtime tick as the previous write.
+	h.reload()
+	return nil
+}
+
+// Configured reports whether a blocklist file path was given.
+func (h *HiddenModels) Configured() bool { return h != nil && h.path != "" }
+
 // hiddenBackend wraps a backend and filters its model catalog. Everything else
 // passes through untouched, so routing, failover and quota are unaffected.
 type hiddenBackend struct {
 	backend.BackendAPI
-	hidden *HiddenModels
+	hidden hiddenStore
 }
 
 // WithHiddenModels wraps b so hidden models disappear from Models() and are
 // rejected by HasModel, so a hidden ID can be neither discovered nor requested.
-func WithHiddenModels(b backend.BackendAPI, h *HiddenModels) backend.BackendAPI {
+func WithHiddenModels(b backend.BackendAPI, h hiddenStore) backend.BackendAPI {
 	if b == nil || h == nil {
 		return b
 	}

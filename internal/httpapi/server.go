@@ -46,7 +46,7 @@ type Server struct {
 	compressor *compress.Engine
 	pricing    atomic.Pointer[Pricing]
 	wire       *completions.Server
-	hidden     *HiddenModels
+	hidden     hiddenStore
 	// startedAt is when the server was built, for uptime in /v1/admin/status.
 	startedAt time.Time
 	// listenAddr is the -listen value, reported by /v1/admin/status.
@@ -82,6 +82,10 @@ type Server struct {
 	dbPath      string
 	unifiedDB   bool
 	pricingFile string
+	// stateStore is the unified-mode operator state (combos, hidden and
+	// custom models, pricing overrides in seavx.db). Nil in legacy mode,
+	// where the side files stay the store.
+	stateStore *StateStore
 	// adminMu serializes the admin write paths (combo create/delete and
 	// model hide/unhide), which each do a file read-modify-write. Without
 	// it, concurrent writes can silently lose each other's update.
@@ -186,8 +190,21 @@ func WithSeavxDB(path string) ServerOption {
 	}
 }
 
-// WithPricingFile records the -pricing file: overrides set from the panel
-// are persisted there. Empty means overrides are live-only.
+// WithStateStore installs the unified-mode operator state store: combos,
+// hidden models and pricing overrides read/write seavx.db, and panel
+// writes apply to the running server immediately. It also selects the
+// hidden-model blocklist, replacing the legacy file.
+func WithStateStore(store *StateStore) ServerOption {
+	return func(s *Server) {
+		s.stateStore = store
+		s.hidden = store
+		s.combos = store
+	}
+}
+
+// WithPricingFile records the -pricing file. In legacy mode overrides set
+// from the panel persist there; in unified mode the file is a one-time
+// import source and overrides persist in seavx.db. Empty means no file.
 func WithPricingFile(path string) ServerOption {
 	return func(s *Server) { s.pricingFile = path }
 }
