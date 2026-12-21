@@ -5,6 +5,7 @@ describe('providerIcon', () => {
   it('memakai logo lokal untuk provider bawaan', () => {
     expect(providerIcon('antigravity')).toMatch(/providers\/antigravity\.png$/)
     expect(providerIcon('nvidia')).toMatch(/providers\/nvidia\.png$/)
+    expect(providerIcon('claude')).toMatch(/providers\/claude\.png$/)
     expect(providerIcon('Antigravity', 'https://api.example.dev/v1')).toMatch(
       /providers\/antigravity\.png$/,
     )

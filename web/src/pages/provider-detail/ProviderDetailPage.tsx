@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import usePresence from "@/hooks/usePresence";
 import useDelayedFlag from "@/hooks/useDelayedFlag";
 import useDeleteProvider from "@/hooks/useDeleteProvider";
+import useDeleteProviderAccount from "@/hooks/useDeleteProviderAccount";
 import useProviderDetail from "@/hooks/useProviderDetail";
 import useProviderEnabled from "@/hooks/useProviderEnabled";
 import useProviderLogs from "@/hooks/useProviderLogs";
@@ -11,18 +12,20 @@ import useProviderUsage from "@/hooks/useProviderUsage";
 import AccountStatsStrip from "@/components/AccountStatsStrip";
 import AccountTable from "@/components/AccountTable";
 import { LogIn, Plus } from "lucide-react";
-import { AddProviderDialog, ProviderLoginDialog } from "@/components/dialogs";
+import { AddAccountDialog, ProviderLoginDialog } from "@/components/dialogs";
 import {
   Button,
   Card,
   EmptyState,
   ErrorBox,
+  ResponsiveDialog,
   fmtCompact,
   fmtCostLocal,
   fmtNum,
   fmtUsd,
 } from "@/components/ui";
-import { accountStats, accountsForRow } from "@/lib/providers";
+import { accountIdentity, accountStats, accountsForRow } from "@/lib/providers";
+import type { AccountQuota } from "@/lib/apiTypes";
 import { RECENT_LIMIT, type OverviewMetric } from "@/lib/providerRanges";
 import { qk } from "@/lib/queryKeys";
 import { ProviderToolbar, BackLink } from "./ProviderToolbar";
@@ -40,6 +43,7 @@ export default function ProviderDetailPage() {
   const detail = useProviderDetail(name);
   const setProviderEnabled = useProviderEnabled();
   const deleteProvider = useDeleteProvider();
+  const deleteAccount = useDeleteProviderAccount();
   // Deleting drops the provider from the catalog; go back to the list instead
   // of leaving the user on a detail page whose data no longer exists.
   const removeProvider = () =>
@@ -93,6 +97,7 @@ export default function ProviderDetailPage() {
   const [reloading, setReloading] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [addKeyOpen, setAddKeyOpen] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState<AccountQuota | null>(null);
   const refreshSkeleton = usePresence(reloading, { delayMs: 0, minMs: 300 });
   const refresh = () => {
     if (reloading) return;
@@ -303,7 +308,7 @@ export default function ProviderDetailPage() {
               <LogIn size={13} aria-hidden="true" />
               Add account
             </Button>
-          ) : provider.type === "custom" ? (
+          ) : provider.addAccountSupported ? (
             <Button size="sm" onClick={() => setAddKeyOpen(true)}>
               <Plus size={13} aria-hidden="true" />
               Add API key
@@ -314,7 +319,11 @@ export default function ProviderDetailPage() {
         {(quotaQ.isPending || accounts.length > 0) && (
           <AccountStatsStrip stats={stats} pending={quotaQ.isPending} />
         )}
-        <AccountTable accounts={accounts} pending={quotaQ.isPending} />
+        <AccountTable
+          accounts={accounts}
+          pending={quotaQ.isPending}
+          onDeleteAccount={setDeletingAccount}
+        />
       </Card>
 
       {/* E. Models: combined catalog table (public + admin) with per-row
@@ -349,15 +358,56 @@ export default function ProviderDetailPage() {
         provider={loginOpen ? provider.name : null}
         onClose={() => setLoginOpen(false)}
       />
-      <AddProviderDialog
-        open={addKeyOpen}
+      <AddAccountDialog
+        provider={addKeyOpen ? provider : null}
         onClose={() => setAddKeyOpen(false)}
-        initial={{ name: provider.name, baseUrl: provider.baseUrl ?? "" }}
         onAdded={() => {
           void adminQ.refetch();
           void quotaQ.refetch();
         }}
       />
+
+      <ResponsiveDialog
+        open={deletingAccount !== null}
+        onClose={() => !deleteAccount.isPending && setDeletingAccount(null)}
+        title="Delete account"
+        description="It leaves routing and this table immediately."
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => setDeletingAccount(null)}
+              disabled={deleteAccount.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="dangerSolid"
+              disabled={deleteAccount.isPending}
+              onClick={() => {
+                if (!deletingAccount) return;
+                deleteAccount.mutate(
+                  { provider: provider.name, account: deletingAccount },
+                  { onSuccess: () => setDeletingAccount(null) },
+                );
+              }}
+            >
+              {deleteAccount.isPending ? "Deleting…" : "Delete account"}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-muted">
+          Account{" "}
+          <span className="font-medium break-all text-ink">
+            {deletingAccount ? accountIdentity(deletingAccount) : ""}
+          </span>{" "}
+          is marked deleted and stops being used at once. Its stored entry is
+          kept with <span className="font-mono text-[12px]">deleted_at</span> as a
+          backup, so it can be restored later.
+        </p>
+      </ResponsiveDialog>
     </div>
   );
 }

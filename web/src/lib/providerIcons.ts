@@ -28,6 +28,7 @@ const ALIASES: Record<string, string> = {
 // Logo lokal yang tersedia di public/providers.
 const LOCAL_LOGOS = new Set([
   'antigravity',
+  'claude',
   'cloudflare-ai',
   'codebuddy-intl',
   'codex',

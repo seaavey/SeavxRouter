@@ -36,6 +36,16 @@ describe("usage skeletons", () => {
     expect(container.querySelectorAll("tfoot td")).toHaveLength(9);
   });
 
+  it("UsageBreakdownSkeleton hides the same columns as the real table", () => {
+    const { container } = render(<UsageBreakdownSkeleton />);
+    const headers = Array.from(container.querySelectorAll("thead th"));
+    // Token columns appear at lg, the share meter at md.
+    for (const index of [2, 3, 4, 5]) {
+      expect(headers[index].className).toContain("hidden lg:table-cell");
+    }
+    expect(headers[8].className).toContain("hidden md:table-cell");
+  });
+
   it("UsagePageSkeleton stacks trend card then breakdown card", () => {
     const { container } = render(<UsagePageSkeleton />);
     expect(container.querySelectorAll("figure")).toHaveLength(3);

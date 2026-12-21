@@ -34,6 +34,8 @@ export interface ProviderRow {
   disabled: boolean
   /** Server menyatakan provider ini bisa login dari panel (Sign in). */
   loginSupported: boolean
+  /** Server menyatakan panel boleh menambah akun (sign-in atau API key). */
+  addAccountSupported: boolean
 }
 
 /**
@@ -54,7 +56,7 @@ export const AUTH_LABEL: Record<ProviderAuthType, string> = {
  * akun OAuth tidak membawa email (kiro memakai token perangkat), sehingga data
  * akun saja tidak cukup untuk membedakannya dari provider API key.
  */
-const OAUTH_PROVIDERS = new Set(['antigravity', 'codex', 'codebuddy', 'workbuddy', 'qoder', 'kiro', 'verboo'])
+const OAUTH_PROVIDERS = new Set(['antigravity', 'codex', 'codebuddy', 'workbuddy', 'claude', 'qoder', 'kiro', 'verboo'])
 
 /**
  * Tentukan cara autentikasi. Field `auth_type` dari server dipakai bila ada;
@@ -129,6 +131,7 @@ export function buildProviderRows(
         health,
         disabled: admin?.disabled === true || q?.disabled === true,
         loginSupported: admin?.login_supported === true,
+        addAccountSupported: admin?.add_account_supported === true,
       }
     })
 }
@@ -150,6 +153,8 @@ export function accountsForRow(row: ProviderRow): AccountQuota[] {
   if (row.accounts.length > 0) return row.accounts
   return (row.adminAccounts ?? []).map((a) => ({
     provider: row.name,
+    id: typeof a.id === 'string' ? a.id : undefined,
+    label: typeof a.label === 'string' ? a.label : undefined,
     email: typeof a.email === 'string' ? a.email : undefined,
     account_id: typeof a.account_id === 'string' ? a.account_id : undefined,
     project_id: typeof a.project_id === 'string' ? a.project_id : undefined,
@@ -163,6 +168,15 @@ export function accountsForRow(row: ProviderRow): AccountQuota[] {
     // "Remaining quota" tampak kosong padahal akun punya sisa kuota.
     windows: Array.isArray(a.windows) ? a.windows : [],
   }))
+}
+
+/**
+ * Display identity of one account: email, then upstream account ID, then the
+ * server's fingerprint label (API-key accounts without an email), then a
+ * placeholder.
+ */
+export function accountIdentity(a: AccountQuota): string {
+  return a.email || a.account_id || a.label || 'Unidentified account'
 }
 
 export interface AccountStats {
@@ -247,7 +261,7 @@ const STATUS_GROUP_RANK: Record<AccountStatusGroup, number> = {
  * dari server.
  */
 export function sortedAccountsByUsage(accounts: AccountQuota[]): AccountQuota[] {
-  const identity = (a: AccountQuota) => a.email || a.account_id || ''
+  const identity = (a: AccountQuota) => accountIdentity(a)
   const hottestUsed = (a: AccountQuota): number | undefined => {
     let hottest: number | undefined
     for (const w of a.windows ?? []) {

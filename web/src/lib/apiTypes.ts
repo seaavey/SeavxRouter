@@ -23,6 +23,10 @@ export interface QuotaWindow {
 }
 export interface AccountQuota {
   provider: string
+  /** Stable handle for account actions (delete); never a secret. */
+  id?: string
+  /** Display identity: email, account ID, or a short key fingerprint. */
+  label?: string
   email?: string
   account_id?: string
   project_id?: string
@@ -211,6 +215,8 @@ export interface AdminStatus {
   [k: string]: unknown
 }
 export interface AdminProviderAccount {
+  id?: string
+  label?: string
   email?: string
   account_id?: string
   project_id?: string
@@ -237,6 +243,8 @@ export interface AdminProvider {
   disabled?: boolean
   /** True bila provider terhubung ke framework login panel (tombol Sign in). */
   login_supported?: boolean
+  /** True bila panel boleh menambah akun: sign-in OAuth atau form API key. */
+  add_account_supported?: boolean
   [k: string]: unknown
 }
 /** Balasan POST /v1/admin/providers/{name}/login; auth_url hanya muncul di sini. */
@@ -247,6 +255,8 @@ export interface ProviderLoginStart {
   expires_at: string
   status: 'pending'
   restart_required: boolean
+  /** True when the sign-in ends with a code the operator pastes back. */
+  code_submit?: boolean
 }
 /** Balasan GET/DELETE /v1/admin/providers/{name}/login/{attempt_id}. */
 export interface ProviderLoginStatus {
@@ -339,4 +349,29 @@ export interface AdminSession {
   object: string
   token: string
   expires_at: string
+}
+
+/** Which stored account an admin action targets; id comes from AccountQuota. */
+export interface AccountSelector {
+  id?: string
+  email?: string
+  account_id?: string
+}
+
+/** Respons POST /v1/admin/providers/{name}/accounts: a verified API key. */
+export interface AddedProviderAccount {
+  provider: string
+  id?: string
+  label?: string
+  note?: string
+  /** True when the running server has no engine yet for this provider. */
+  restart_required: boolean
+}
+
+/** Respons DELETE /v1/admin/providers/{name}/accounts (soft delete). */
+export interface DeletedProviderAccount {
+  provider: string
+  /** Number of accounts marked deleted; their entries stay as a backup. */
+  removed: number
+  restart_required: boolean
 }

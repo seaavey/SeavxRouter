@@ -11,7 +11,7 @@ export default function UsageStatsSkeleton() {
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {Array.from({ length: 4 }).map((_, i) => (
         <CardSkeleton key={i} className="px-4 py-3">
-          <Skeleton className="h-[15px] w-24" />
+          <Skeleton className="h-[18px] w-24" />
           <Skeleton className="mt-1 h-7 w-28" />
           <Skeleton className="mt-0.5 h-4 w-32" />
         </CardSkeleton>

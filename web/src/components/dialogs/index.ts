@@ -2,6 +2,7 @@
 // ditemukan. Primitifnya sendiri tetap di `@/components/ui`
 // (ResponsiveDialog); berkas di sini hanya merangkai form/isi dialog.
 export { default as AddModelDialog } from "./AddModelDialog";
+export { default as AddAccountDialog } from "./AddAccountDialog";
 export { AddProviderDialog } from "./AddProviderDialog";
 export { default as ComboDialog } from "./ComboDialog";
 export { default as TenantKeyDialog } from "./TenantKeyDialog";

@@ -43,6 +43,10 @@ export default function ProviderLoginDialog({
   const providerRef = useRef(provider);
   providerRef.current = provider;
   const [round, setRound] = useState(0);
+  // Manual-paste sign-ins (code_submit) take the code the page shows.
+  const [code, setCode] = useState("");
+  const [codeError, setCodeError] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
 
   const start = useMutation({
     mutationFn: (name: string) => api.startProviderLogin(name),
@@ -72,6 +76,20 @@ export default function ProviderLoginDialog({
     },
   });
 
+  const submitCode = useMutation({
+    mutationFn: () =>
+      api.submitProviderLoginCode(provider ?? "", attempt?.attempt_id ?? "", code.trim()),
+    onSuccess: () => {
+      // The server's poller finishes the sign-in; the status query picks it up.
+      setCode("");
+      setCodeError("");
+      setCodeSent(true);
+    },
+    onError: (err) => {
+      setCodeError(errorMessage(err, "Couldn't submit the code. Check it and try again."));
+    },
+  });
+
   const status = useQuery({
     queryKey: ["provider-login", provider, attempt?.attempt_id],
     queryFn: () => api.providerLoginStatus(provider ?? "", attempt?.attempt_id ?? ""),
@@ -93,6 +111,9 @@ export default function ProviderLoginDialog({
     setAttempt(null);
     setResult(null);
     setFailure("");
+    setCode("");
+    setCodeError("");
+    setCodeSent(false);
     start.mutate(provider);
     // start.mutate stabil; yang memicu hanya provider/round.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -205,6 +226,46 @@ export default function ProviderLoginDialog({
               <ExternalLink size={13} aria-hidden="true" />
               Open sign-in page
             </a>
+            {attempt.code_submit && (
+              <form
+                className="space-y-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (code.trim() !== "" && !submitCode.isPending) submitCode.mutate();
+                }}
+              >
+                <label htmlFor="provider-login-code" className="block text-[12px] font-medium text-ink">
+                  Paste the code from the sign-in page
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="provider-login-code"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    placeholder="code#state"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="min-h-9 min-w-0 flex-1 rounded-lg border border-border bg-surface px-3 font-mono text-[13px] text-ink placeholder:text-muted focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none sm:min-h-8"
+                  />
+                  <Button
+                    type="submit"
+                    disabled={code.trim() === "" || submitCode.isPending}
+                  >
+                    {submitCode.isPending ? "Submitting…" : "Submit code"}
+                  </Button>
+                </div>
+                {codeError && (
+                  <p className="text-[12px] text-danger" role="alert">
+                    {codeError}
+                  </p>
+                )}
+                {codeSent && !codeError && (
+                  <p className="text-[12px]" role="status">
+                    Code received. Finishing sign-in…
+                  </p>
+                )}
+              </form>
+            )}
             <p className="text-[12px]">
               Closing this dialog doesn't cancel sign-in — the server keeps
               waiting until it finishes or expires. Use "Cancel sign-in" to

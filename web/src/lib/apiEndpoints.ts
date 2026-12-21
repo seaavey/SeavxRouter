@@ -1,5 +1,5 @@
 import { apiFetch } from './apiClient'
-import type { AdminAuthInfo, AdminCombo, AdminModel, AdminProvider, AdminSession, AdminStatus, AuditEntry, CompressionResponse, CreatedTenantKey, CustomProviderResult, LogBucketsResponse, LogEntry, LogHistoryParams, LogStatsResponse, LogsResponse, ModelItem, ModelsResponse, ProviderLoginStart, ProviderLoginStatus, QuotaResponse, TenantKey, UsageResponse } from './apiTypes'
+import type { AccountSelector, AddedProviderAccount, AdminAuthInfo, AdminCombo, AdminModel, AdminProvider, AdminSession, AdminStatus, AuditEntry, CompressionResponse, CreatedTenantKey, CustomProviderResult, DeletedProviderAccount, LogBucketsResponse, LogEntry, LogHistoryParams, LogStatsResponse, LogsResponse, ModelItem, ModelsResponse, ProviderLoginStart, ProviderLoginStatus, QuotaResponse, TenantKey, UsageResponse } from './apiTypes'
 
 // ---------------------------------------------------------------------------
 // Pemanggilan endpoint
@@ -113,6 +113,28 @@ export const api = {
       { method: 'DELETE' },
     ),
   /**
+   * Add one API-key account to an existing provider (an upstream built-in
+   * such as nvidia/groq/cloudflare/ccode, or a custom provider). The server
+   * verifies the key first; base_url is custom-only, account_id for Cloudflare.
+   */
+  addProviderAccount: (
+    name: string,
+    input: { api_key: string; base_url?: string; account_id?: string; probe_model?: string },
+  ) =>
+    apiFetch<AddedProviderAccount>(
+      `/v1/admin/providers/${encodeURIComponent(name)}/accounts`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  /**
+   * Soft-delete one provider account: it leaves routing and the panel at
+   * once, while its stored entry keeps deleted_at as a backup.
+   */
+  deleteProviderAccount: (name: string, selector: AccountSelector) =>
+    apiFetch<DeletedProviderAccount>(
+      `/v1/admin/providers/${encodeURIComponent(name)}/accounts`,
+      { method: 'DELETE', body: JSON.stringify(selector) },
+    ),
+  /**
    * Mulai login OAuth provider bawaan dari panel. Balasan membawa
    * auth_url sekali saja; server yang polling upstream sampai selesai
    * atau kedaluwarsa, jadi tab panel boleh ditutup.
@@ -124,6 +146,16 @@ export const api = {
   providerLoginStatus: (name: string, attemptId: string) =>
     apiFetch<ProviderLoginStatus>(
       `/v1/admin/providers/${encodeURIComponent(name)}/login/${encodeURIComponent(attemptId)}`,
+    ),
+  /**
+   * Submit the code pasted from the sign-in page for a manual-paste login.
+   * The server hands it to the provider; completion still arrives through
+   * status polling, so this only confirms the code was accepted.
+   */
+  submitProviderLoginCode: (name: string, attemptId: string, code: string) =>
+    apiFetch<unknown>(
+      `/v1/admin/providers/${encodeURIComponent(name)}/login/${encodeURIComponent(attemptId)}/code`,
+      { method: 'POST', body: JSON.stringify({ code }) },
     ),
   cancelProviderLogin: (name: string, attemptId: string) =>
     apiFetch<ProviderLoginStatus>(

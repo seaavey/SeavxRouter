@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Trash2 } from "lucide-react";
 import type { AccountQuota } from "@/lib/apiTypes";
 import {
   hottestWindow,
@@ -7,7 +7,7 @@ import {
   TONE_BG,
   usedPercent,
 } from "@/lib/accountFormatters";
-import { sortedAccountsByUsage } from "@/lib/providers";
+import { accountIdentity, sortedAccountsByUsage } from "@/lib/providers";
 import useCollapsible from "@/hooks/useCollapsible";
 import {
   CollapsibleRegion,
@@ -35,10 +35,13 @@ const TABLE_PREVIEW = 10;
 export default function AccountTable({
   accounts,
   pending = false,
+  onDeleteAccount,
 }: {
   accounts: AccountQuota[];
   /** Kuota masih dimuat: tampilkan baris akun tiruan, bukan empty state. */
   pending?: boolean;
+  /** Bila diisi, tiap baris menampilkan tombol hapus akun. */
+  onDeleteAccount?: (account: AccountQuota) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -105,19 +108,20 @@ export default function AccountTable({
                 Reset
               </th>
               <th scope="col" className="w-[40px] px-2 py-1.5">
-                <span className="sr-only">Detail</span>
+                <span className="sr-only">Actions</span>
               </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {shown.map((a, i) => {
-              const key = `${a.email ?? a.account_id ?? "akun"}-${i}`;
+              const key = `${a.id ?? a.email ?? a.account_id ?? a.label ?? "akun"}-${i}`;
               return (
                 <AccountTableRow
                   key={key}
                   account={a}
                   isOpen={expanded.has(key)}
                   onToggle={() => toggle(key)}
+                  onDelete={onDeleteAccount}
                 />
               );
             })}
@@ -156,13 +160,18 @@ function AccountTableRow({
   account: a,
   isOpen,
   onToggle,
+  onDelete,
 }: {
   account: AccountQuota;
   isOpen: boolean;
   onToggle: () => void;
+  onDelete?: (account: AccountQuota) => void;
 }) {
   const region = useCollapsible(isOpen);
-  const identity = a.email || a.account_id || "Unidentified account";
+  const identity = accountIdentity(a);
+  // The server needs some identity to target the stored account; rows from
+  // an older server may carry none, so no delete button is offered then.
+  const deletable = Boolean(a.id || a.email || a.account_id);
   const hot = hottestWindow(a);
   const used = hot ? usedPercent(hot) : undefined;
   const label = hot ? hot.group || hot.name || "Quota" : "Quota";
@@ -220,22 +229,34 @@ function AccountTableRow({
           {hot?.resets_at ? fmtClock(hot.resets_at) : "—"}
         </td>
         <td className="px-2 py-1.5 text-right">
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-expanded={isOpen}
-            aria-label={`${isOpen ? "Close" : "Open"} details for ${identity}`}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-          >
-            <ChevronDown
-              size={13}
-              aria-hidden="true"
-              className="transition-transform duration-250 ease-out"
-              style={{
-                transform: isOpen ? "rotate(180deg)" : "rotate(0deg)",
-              }}
-            />
-          </button>
+          <div className="inline-flex items-center gap-1">
+            {onDelete && deletable && (
+              <button
+                type="button"
+                onClick={() => onDelete(a)}
+                aria-label={`Delete account ${identity}`}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-danger-soft hover:text-danger focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+              >
+                <Trash2 size={13} aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-expanded={isOpen}
+              aria-label={`${isOpen ? "Close" : "Open"} details for ${identity}`}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+            >
+              <ChevronDown
+                size={13}
+                aria-hidden="true"
+                className="transition-transform duration-250 ease-out"
+                style={{
+                  transform: isOpen ? "rotate(180deg)" : "rotate(0deg)",
+                }}
+              />
+            </button>
+          </div>
         </td>
       </tr>
       {region.mounted && (

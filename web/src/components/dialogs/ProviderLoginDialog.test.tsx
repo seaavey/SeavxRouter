@@ -198,4 +198,84 @@ describe('ProviderLoginDialog', () => {
     expect(await screen.findByText('Sign-in failed.')).toBeTruthy()
     expect(screen.getByText(/not supported yet/)).toBeTruthy()
   })
+
+  it('takes the pasted code for manual-paste sign-in and completes after it is accepted', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    let submitted: unknown = null
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (method === 'POST' && url === '/v1/admin/providers/workbuddy/login') {
+        return jsonResponse({ ...START, code_submit: true }, 201)
+      }
+      if (method === 'POST' && url === '/v1/admin/providers/workbuddy/login/attempt-1/code') {
+        submitted = JSON.parse(String(init?.body))
+        return jsonResponse(
+          { object: 'admin_provider_login', provider: 'workbuddy', attempt_id: 'attempt-1', status: 'pending' },
+          202,
+        )
+      }
+      if (method === 'GET') {
+        if (submitted === null) {
+          return jsonResponse({ provider: 'workbuddy', attempt_id: 'attempt-1', status: 'pending', restart_required: false })
+        }
+        return jsonResponse({
+          provider: 'workbuddy',
+          attempt_id: 'attempt-1',
+          status: 'complete',
+          account: 'op@example.com',
+          restart_required: false,
+        })
+      }
+      throw new Error(`unexpected fetch ${method} ${url}`)
+    })
+    renderDialog()
+
+    const input = (await screen.findByLabelText(/Paste the code from the sign-in page/)) as HTMLInputElement
+    const submit = screen.getByRole('button', { name: 'Submit code' }) as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+
+    fireEvent.change(input, { target: { value: '  abc123#state-1  ' } })
+    expect(submit.disabled).toBe(false)
+    fireEvent.click(submit)
+
+    await waitFor(() => {
+      expect(submitted).toEqual({ code: 'abc123#state-1' })
+    })
+    expect(
+      await screen.findByText(/op@example\.com/, undefined, { timeout: 4000 }),
+    ).toBeTruthy()
+  })
+
+  it('keeps the code form and shows the refusal when the server rejects the code', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (method === 'POST' && url === '/v1/admin/providers/workbuddy/login') {
+        return jsonResponse({ ...START, code_submit: true }, 201)
+      }
+      if (method === 'POST' && url.endsWith('/code')) {
+        return jsonResponse(
+          {
+            error: {
+              message: 'the code was not accepted; paste the full code#state from the sign-in page',
+              code: 'login_code_rejected',
+            },
+          },
+          400,
+        )
+      }
+      return jsonResponse({ provider: 'workbuddy', attempt_id: 'attempt-1', status: 'pending', restart_required: false })
+    })
+    renderDialog()
+
+    const input = (await screen.findByLabelText(/Paste the code from the sign-in page/)) as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'wrong' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit code' }))
+
+    expect(await screen.findByText(/was not accepted/)).toBeTruthy()
+    expect(screen.getByLabelText(/Paste the code from the sign-in page/)).toBeTruthy()
+    expect(screen.queryByText('Sign-in failed.')).toBeNull()
+  })
 })

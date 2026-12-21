@@ -130,4 +130,28 @@ describe('AccountTable', () => {
     expect(screen.getByRole('status').textContent).toContain('Loading accounts…')
     expect(screen.queryByText('No accounts detected')).toBeNull()
   })
+
+  it('offers a per-row delete that reports the account', () => {
+    const deleted: AccountQuota[] = []
+    render(
+      <AccountTable
+        accounts={[
+          acc({ email: 'a@x.y', id: 'email:a@x.y' }),
+          acc({ label: 'key:abc', id: 'key:abc' }),
+        ]}
+        onDeleteAccount={(a) => deleted.push(a)}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Delete account a@x.y' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete account key:abc' }))
+    expect(deleted.map((a) => a.id)).toEqual(['email:a@x.y', 'key:abc'])
+  })
+
+  it('shows no delete button without a handler or a targetable identity', () => {
+    const { rerender } = render(<AccountTable accounts={[acc({ email: 'a@x.y' })]} />)
+    expect(screen.queryByRole('button', { name: /Delete account/ })).toBeNull()
+
+    rerender(<AccountTable accounts={[acc({})]} onDeleteAccount={() => {}} />)
+    expect(screen.queryByRole('button', { name: /Delete account/ })).toBeNull()
+  })
 })
