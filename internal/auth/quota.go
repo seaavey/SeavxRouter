@@ -19,7 +19,13 @@ type QuotaWindow struct {
 
 // AccountQuota is the public status of one backend account.
 type AccountQuota struct {
-	Provider             string        `json:"provider"`
+	Provider string `json:"provider"`
+	// ID is the stable handle the panel sends back to target this account
+	// (delete). It is derived from identity fields, never a secret.
+	ID string `json:"id,omitempty"`
+	// Label is the display identity: email, upstream account ID, or a short
+	// key fingerprint.
+	Label                string        `json:"label,omitempty"`
 	Email                string        `json:"email,omitempty"`
 	AccountID            string        `json:"account_id,omitempty"`
 	ProjectID            string        `json:"project_id,omitempty"`
@@ -46,6 +52,8 @@ type ProviderQuota struct {
 func AccountStatus(provider string, a *Auth, limited map[*Auth]time.Time) AccountQuota {
 	q := AccountQuota{
 		Provider:  provider,
+		ID:        a.Identity(),
+		Label:     a.Label(),
 		Email:     a.Email,
 		AccountID: a.AccountID,
 		ProjectID: a.ProjectID,

@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,6 +60,16 @@ type LoginProvider interface {
 	StartSignIn(ctx context.Context) (state, authURL string, err error)
 	PollSignIn(ctx context.Context, state string) (account *auth.Auth, done bool, err error)
 	StoreSignInAccount(account *auth.Auth) (label string, err error)
+}
+
+// LoginCodeSubmitter is implemented by a LoginProvider whose sign-in ends
+// with a value the operator pastes back from the provider's page (Claude's
+// code#state). The framework hands the attempt's upstream state together
+// with the pasted text. The provider validates the pair and records the
+// code for the attempt's poller, which then completes the sign-in as usual.
+// Errors must not echo the pasted value or the state.
+type LoginCodeSubmitter interface {
+	SubmitSignInCode(state, pasted string) error
 }
 
 // LoginRegistration wires one provider into the login framework.
@@ -272,6 +284,7 @@ func (s *Server) handleAdminProviderLoginStart(w http.ResponseWriter, r *http.Re
 
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusCreated)
+	_, manualCode := reg.Provider.(LoginCodeSubmitter)
 	writeJSON(w, map[string]any{
 		"object":           "admin_provider_login",
 		"provider":         name,
@@ -280,6 +293,82 @@ func (s *Server) handleAdminProviderLoginStart(w http.ResponseWriter, r *http.Re
 		"expires_at":       expiresAt.UTC().Format(time.RFC3339),
 		"status":           "pending",
 		"restart_required": restartRequired,
+		"code_submit":      manualCode,
+	})
+}
+
+// handleAdminProviderLoginCode accepts the pasted code of a manual-paste
+// sign-in. The code goes straight to the provider and is never stored on
+// the router or logged; the attempt's poller performs the exchange and
+// completes or fails the attempt. Only a pending, unexpired attempt takes
+// a code, and the provider accepts one code per attempt.
+func (s *Server) handleAdminProviderLoginCode(w http.ResponseWriter, r *http.Request) {
+	name := multi.CanonicalProviderName(r.PathValue("name"))
+	id := r.PathValue("attempt_id")
+	reg, ok := s.login.registration(name)
+	if !ok {
+		writeError(w, &apiError{http.StatusNotImplemented,
+			fmt.Sprintf("login for provider %q is not supported yet", name),
+			"invalid_request_error", "login_not_supported"})
+		return
+	}
+	submitter, ok := reg.Provider.(LoginCodeSubmitter)
+	if !ok {
+		writeError(w, &apiError{http.StatusNotImplemented,
+			fmt.Sprintf("login for provider %q does not take a pasted code", name),
+			"invalid_request_error", "login_code_not_supported"})
+		return
+	}
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_json"})
+		return
+	}
+	pasted := strings.TrimSpace(req.Code)
+	if pasted == "" {
+		writeError(w, &apiError{http.StatusBadRequest,
+			"paste the code from the sign-in page", "invalid_request_error", "missing_login_code"})
+		return
+	}
+
+	s.login.mu.Lock()
+	s.login.purgeLocked()
+	att := s.login.lookupLocked(name, id)
+	var state string
+	pending := att != nil && att.status == "pending" && !att.finishing && !s.login.now().After(att.expiresAt)
+	if pending {
+		state = att.state
+	}
+	s.login.mu.Unlock()
+	if att == nil {
+		writeError(w, &apiError{http.StatusNotFound,
+			"login attempt not found", "invalid_request_error", "login_attempt_not_found"})
+		return
+	}
+	if !pending {
+		writeError(w, &apiError{http.StatusConflict,
+			"this sign-in attempt is no longer pending; start a new one",
+			"invalid_request_error", "login_attempt_closed"})
+		return
+	}
+	if err := submitter.SubmitSignInCode(state, pasted); err != nil {
+		// The provider's reason can describe the mismatch, but never the
+		// pasted value or the state, so the message stays generic.
+		writeError(w, &apiError{http.StatusBadRequest,
+			"the code was not accepted; paste the full code#state from the sign-in page",
+			"invalid_request_error", "login_code_rejected"})
+		return
+	}
+	s.audit("provider.login.code", name, "")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusAccepted)
+	writeJSON(w, map[string]any{
+		"object":     "admin_provider_login",
+		"provider":   name,
+		"attempt_id": id,
+		"status":     "pending",
 	})
 }
 

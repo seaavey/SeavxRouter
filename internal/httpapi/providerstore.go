@@ -252,7 +252,13 @@ func (s *ProviderStore) loadAccountCounts() map[string]int {
 			slog.Warn("cannot decode stored provider accounts", "provider", name, "err", err)
 			return nil
 		}
-		counts[canonicalProviderName(name)] += len(auths)
+		for _, a := range auths {
+			// Soft-deleted accounts stay stored as a backup but do not
+			// keep the provider in routing.
+			if a != nil && !a.Deleted() {
+				counts[canonicalProviderName(name)]++
+			}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,5 +151,66 @@ func TestAccountCacheRefreshDB(t *testing.T) {
 	// The unchanged account keeps its pointer; the new one is adopted.
 	if current[0] != first {
 		t.Fatalf("existing account lost its pointer")
+	}
+}
+
+func TestAuthStoreDBSoftDeleteAccount(t *testing.T) {
+	db, _ := newTestDB(t)
+	store := dbStore(db)
+	gone := &Auth{Provider: "nvidia", AccessToken: "nvapi-gone"}
+	kept := &Auth{Provider: "nvidia", AccessToken: "nvapi-kept"}
+	if err := store.Save([]*Auth{gone, kept}); err != nil {
+		t.Fatal(err)
+	}
+	// Two distinct API keys of one provider must stay two accounts.
+	if auths, _ := store.Load(); len(auths) != 2 {
+		t.Fatalf("stored accounts = %+v, want two", auths)
+	}
+
+	removed, err := store.DeleteAccount("nvidia", AccountSelector{ID: gone.Identity()})
+	if err != nil || removed != 1 {
+		t.Fatalf("DeleteAccount = %d, %v", removed, err)
+	}
+	auths, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(auths) != 1 || auths[0].AccessToken != "nvapi-kept" {
+		t.Fatalf("active accounts after delete = %+v", auths)
+	}
+	var raw string
+	if err := db.QueryRow(`SELECT accounts FROM providers WHERE name = 'nvidia'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(raw, "nvapi-gone") || !strings.Contains(raw, "deleted_at") {
+		t.Fatalf("deleted account is not kept as a backup: %s", raw)
+	}
+
+	// Deleting the last active account leaves the row (and its backup) and
+	// makes Load report ErrNoAccounts.
+	if removed, err := store.DeleteAccount("nvidia", AccountSelector{ID: kept.Identity()}); err != nil || removed != 1 {
+		t.Fatalf("delete last = %d, %v", removed, err)
+	}
+	if _, err := store.Load(); err != ErrNoAccounts {
+		t.Fatalf("Load after deleting every account = %v, want ErrNoAccounts", err)
+	}
+}
+
+func TestAccountCacheRefreshDBDropsLastAccount(t *testing.T) {
+	db, path := newTestDB(t)
+	store := dbStore(db)
+	if err := store.Save([]*Auth{{Provider: "codebuddy", Email: "a@example.com", AccessToken: "tok-a"}}); err != nil {
+		t.Fatal(err)
+	}
+	c := NewAccountCache(AuthStore{Path: path, DB: db, ReadDB: db}, "codebuddy")
+	current := c.Refresh(nil)
+	if len(current) != 1 {
+		t.Fatalf("refresh = %+v", current)
+	}
+	if _, err := store.DeleteAccount("codebuddy", AccountSelector{ID: current[0].Identity()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Refresh(current); len(got) != 0 {
+		t.Fatalf("deleted last account still served: %+v", got)
 	}
 }

@@ -334,9 +334,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/admin/combos/{name}", s.auth(s.requireMaster(s.handleAdminDeleteCombo)))
 	mux.HandleFunc("GET /v1/admin/audit", s.auth(s.requireMaster(s.handleAdminAudit)))
 	mux.HandleFunc("DELETE /v1/admin/providers/{name}", s.auth(s.requireMaster(s.handleAdminDeleteProvider)))
+	mux.HandleFunc("POST /v1/admin/providers/{name}/accounts", s.auth(s.requireMaster(s.handleAdminAddProviderAccount)))
+	mux.HandleFunc("DELETE /v1/admin/providers/{name}/accounts", s.auth(s.requireMaster(s.handleAdminDeleteProviderAccount)))
 	mux.HandleFunc("POST /v1/admin/providers/{name}/login", s.auth(s.requireMaster(s.handleAdminProviderLoginStart)))
 	mux.HandleFunc("GET /v1/admin/providers/{name}/login/{attempt_id}", s.auth(s.requireMaster(s.handleAdminProviderLoginStatus)))
 	mux.HandleFunc("DELETE /v1/admin/providers/{name}/login/{attempt_id}", s.auth(s.requireMaster(s.handleAdminProviderLoginCancel)))
+	mux.HandleFunc("POST /v1/admin/providers/{name}/login/{attempt_id}/code", s.auth(s.requireMaster(s.handleAdminProviderLoginCode)))
 	mux.HandleFunc("PATCH /v1/admin/providers/{name}", s.auth(s.requireMaster(s.handleAdminSetProviderDisabled)))
 	mux.HandleFunc("GET /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModels)))
 	mux.HandleFunc("POST /v1/admin/models", s.auth(s.requireMaster(s.handleAdminModelAction)))
@@ -555,8 +558,9 @@ func (s *Server) limits(next http.HandlerFunc) http.HandlerFunc {
 // records the route shape, never the value.
 func redactedLogPath(path string) string {
 	parts := strings.Split(path, "/")
-	// /v1/admin/providers/{name}/login/{attempt_id}
-	if len(parts) == 7 && parts[1] == "v1" && parts[2] == "admin" &&
+	// /v1/admin/providers/{name}/login/{attempt_id}[/code]
+	if (len(parts) == 7 || (len(parts) == 8 && parts[7] == "code")) &&
+		parts[1] == "v1" && parts[2] == "admin" &&
 		parts[3] == "providers" && parts[5] == "login" && parts[6] != "" {
 		parts[6] = "{attempt_id}"
 		return strings.Join(parts, "/")

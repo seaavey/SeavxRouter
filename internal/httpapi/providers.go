@@ -31,8 +31,8 @@ var reservedCustomNames = map[string]bool{
 // a custom provider cannot shadow them. Mirrors main.go isBuiltinProvider.
 var builtinProviderNames = map[string]bool{
 	"antigravity": true, "codex": true, "codebuddy": true, "workbuddy": true,
-	"qoder": true,
-	"kiro":  true, "verboo": true, "nvidia": true, "groq": true,
+	"claude": true, "qoder": true,
+	"kiro": true, "verboo": true, "nvidia": true, "groq": true,
 	"cloudflare": true, "ccode": true, "opencode": true,
 }
 
@@ -71,6 +71,7 @@ func normalizeCustomBaseURL(raw string) (string, error) {
 type providerAccountsStore interface {
 	Load() ([]*auth.Auth, error)
 	Save(auths []*auth.Auth) error
+	DeleteAccount(provider string, sel auth.AccountSelector) (int, error)
 	RemoveProvider(provider string) (int, error)
 }
 
@@ -239,6 +240,224 @@ func (s *Server) handleAdminDeleteProvider(w http.ResponseWriter, r *http.Reques
 		"object":           "admin_provider",
 		"name":             name,
 		"removed_accounts": removed,
+		"restart_required": false,
+	})
+}
+
+// handleAdminAddProviderAccount stores one API-key account for an existing
+// provider: a built-in upstream vendor (nvidia, groq, cloudflare, ccode) or a
+// custom OpenAI-compatible provider. The key is verified against the endpoint
+// before anything is written.
+//
+// Adding to a provider whose engine already runs needs no restart: engines
+// hot-reload their accounts through auth.AccountCache. A provider with no
+// engine yet is stored but only active after a restart, which the response
+// reports honestly. OAuth providers are not accepted here; they sign in
+// through the login framework instead.
+func (s *Server) handleAdminAddProviderAccount(w http.ResponseWriter, r *http.Request) {
+	accounts := s.providerAccounts()
+	if accounts == nil {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "adding accounts is not enabled on this server", "server_error", "providers_unavailable"})
+		return
+	}
+	name := multi.CanonicalProviderName(r.PathValue("name"))
+	if name == "" || reservedCustomNames[name] {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid provider name", "invalid_request_error", "invalid_provider_name"})
+		return
+	}
+	var req struct {
+		APIKey     string `json:"api_key"`
+		BaseURL    string `json:"base_url"`
+		AccountID  string `json:"account_id"`
+		ProbeModel string `json:"probe_model"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_json"})
+		return
+	}
+	key := strings.TrimSpace(req.APIKey)
+	if key == "" {
+		writeError(w, &apiError{http.StatusBadRequest, "API key is required", "invalid_request_error", "missing_api_key"})
+		return
+	}
+
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+
+	existing, err := accounts.Load()
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, auth.ErrNoAccounts) {
+		writeError(w, &apiError{http.StatusInternalServerError, "could not read credentials: " + err.Error(), "server_error", "auth_load_failed"})
+		return
+	}
+	storedBase := ""
+	for _, a := range existing {
+		if a != nil && multi.CanonicalProviderName(a.Provider) == name && a.BaseURL != "" {
+			storedBase = strings.TrimRight(strings.TrimSpace(a.BaseURL), "/")
+			break
+		}
+	}
+	requestBase := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+	if requestBase != "" {
+		requestBase, err = normalizeCustomBaseURL(requestBase)
+		if err != nil {
+			writeError(w, &apiError{http.StatusBadRequest, err.Error(), "invalid_request_error", "invalid_base_url"})
+			return
+		}
+	}
+	if storedBase != "" && requestBase != "" && requestBase != storedBase {
+		writeError(w, &apiError{http.StatusConflict, "provider " + name + " already points to " + storedBase + "; delete it before adding it again", "invalid_request_error", "provider_conflict"})
+		return
+	}
+
+	acct := &auth.Auth{Provider: name, AccessToken: key}
+	note := ""
+	custom := false
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	if p, builtin := upstream.Providers[name]; builtin {
+		if requestBase != "" {
+			writeError(w, &apiError{http.StatusBadRequest, "the base URL of built-in provider " + name + " is fixed", "invalid_request_error", "invalid_base_url"})
+			return
+		}
+		acct.AccountID = strings.TrimSpace(req.AccountID)
+		if p.AccountIDEnv != "" && acct.AccountID == "" {
+			writeError(w, &apiError{http.StatusBadRequest, "account ID is required for " + name, "invalid_request_error", "missing_account_id"})
+			return
+		}
+		if _, err := p.Probe(ctx, acct); err != nil {
+			writeError(w, &apiError{http.StatusUnprocessableEntity, "API key verification failed: " + err.Error(), "invalid_request_error", "probe_failed"})
+			return
+		}
+	} else {
+		base := storedBase
+		if base == "" {
+			base = requestBase
+		}
+		if base == "" {
+			writeError(w, &apiError{http.StatusBadRequest, "provider " + name + " does not accept an API key here; use its sign-in instead", "invalid_request_error", "provider_requires_login"})
+			return
+		}
+		custom = true
+		acct.BaseURL = base
+		_, note, err = upstream.ProbeKey(ctx, name, base, key, strings.TrimSpace(req.ProbeModel))
+		if err != nil {
+			writeError(w, &apiError{http.StatusUnprocessableEntity, "API key verification failed: " + err.Error(), "invalid_request_error", "probe_failed"})
+			return
+		}
+	}
+
+	if err := accounts.Save([]*auth.Auth{acct}); err != nil {
+		writeError(w, &apiError{http.StatusInternalServerError, "could not save credentials: " + err.Error(), "server_error", "auth_save_failed"})
+		return
+	}
+	s.audit("provider.account.add", name, acct.Label())
+	if s.providerStore != nil {
+		s.providerStore.InvalidateAccounts()
+	}
+	restartRequired := false
+	if custom {
+		if s.providerSync != nil {
+			s.providerSync.Invalidate()
+			if err := s.providerSync.Sync(); err != nil {
+				slog.Warn("account stored but provider not active yet", "provider", name, "err", err)
+				restartRequired = true
+			}
+		} else {
+			restartRequired = true
+		}
+	} else if !s.providerEngineRegistered(name) {
+		restartRequired = true
+	}
+	writeJSON(w, map[string]any{
+		"object":           "admin_provider_account",
+		"provider":         name,
+		"id":               acct.Identity(),
+		"label":            acct.Label(),
+		"note":             note,
+		"restart_required": restartRequired,
+	})
+}
+
+// providerEngineRegistered reports whether the running router already has an
+// engine for name. Such an engine hot-reloads its accounts, so a new key
+// applies at once; a provider with no engine yet needs a restart.
+func (s *Server) providerEngineRegistered(name string) bool {
+	lister, ok := s.backend.(providerLister)
+	if !ok {
+		return false
+	}
+	name = multi.CanonicalProviderName(name)
+	for _, e := range lister.Providers() {
+		if multi.CanonicalProviderName(e.Name) == name && e.Backend != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// handleAdminDeleteProviderAccount soft-deletes one account of a provider:
+// the account leaves routing and the panel immediately, while its stored
+// entry keeps deleted_at as a restorable backup. It is the per-row delete,
+// not the whole-provider DELETE /v1/admin/providers/{name}.
+func (s *Server) handleAdminDeleteProviderAccount(w http.ResponseWriter, r *http.Request) {
+	accounts := s.providerAccounts()
+	if accounts == nil {
+		writeError(w, &apiError{http.StatusServiceUnavailable, "account management is not enabled on this server", "server_error", "providers_unavailable"})
+		return
+	}
+	name := multi.CanonicalProviderName(r.PathValue("name"))
+	if name == "" || reservedCustomNames[name] {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid provider name", "invalid_request_error", "invalid_provider_name"})
+		return
+	}
+	var sel auth.AccountSelector
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&sel); err != nil {
+		writeError(w, &apiError{http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_json"})
+		return
+	}
+	sel.ID = strings.TrimSpace(sel.ID)
+	sel.Email = strings.TrimSpace(sel.Email)
+	sel.AccountID = strings.TrimSpace(sel.AccountID)
+	if sel.Empty() {
+		writeError(w, &apiError{http.StatusBadRequest, "id, email or account_id is required", "invalid_request_error", "missing_account_identity"})
+		return
+	}
+
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+
+	removed, err := accounts.DeleteAccount(name, sel)
+	if err != nil {
+		writeError(w, &apiError{http.StatusInternalServerError, "cannot delete account: " + err.Error(), "server_error", "auth_save_failed"})
+		return
+	}
+	if removed == 0 {
+		writeError(w, &apiError{http.StatusNotFound, "no matching stored account for provider " + name, "invalid_request_error", "account_not_found"})
+		return
+	}
+	detail := sel.ID
+	if detail == "" {
+		detail = sel.Email
+	}
+	if detail == "" {
+		detail = sel.AccountID
+	}
+	s.audit("provider.account.delete", name, detail)
+	// The write may not move the storage stat stamp, so both hot-reload
+	// layers are invalidated explicitly.
+	if s.providerStore != nil {
+		s.providerStore.InvalidateAccounts()
+	}
+	if s.providerSync != nil {
+		s.providerSync.Invalidate()
+		if err := s.providerSync.Sync(); err != nil {
+			slog.Warn("account deleted but provider not reconciled yet", "provider", name, "err", err)
+		}
+	}
+	writeJSON(w, map[string]any{
+		"object":           "admin_provider_account",
+		"provider":         name,
+		"removed":          removed,
 		"restart_required": false,
 	})
 }

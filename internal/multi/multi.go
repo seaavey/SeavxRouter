@@ -28,7 +28,10 @@ type MultiBackend struct {
 	// SetWorkBuddy); all reads go through workBuddy() so activation
 	// never races routing. Boot wiring may also assign it directly
 	// before serving starts.
-	WorkBuddy  backend.BackendAPI
+	WorkBuddy backend.BackendAPI
+	// Claude follows WorkBuddy's live-activation rule: panel sign-in
+	// registers it through SetClaude, and reads go through claudeBackend().
+	Claude     backend.BackendAPI
 	Qoder      backend.BackendAPI
 	Kiro       backend.BackendAPI
 	Verboo     backend.BackendAPI
@@ -93,6 +96,22 @@ func (m *MultiBackend) workBuddy() backend.BackendAPI {
 	m.builtinMu.RLock()
 	defer m.builtinMu.RUnlock()
 	return m.WorkBuddy
+}
+
+// SetClaude registers or replaces the Claude engine while the router is
+// serving, e.g. when panel sign-in stores the first Claude account. In-flight
+// requests keep the engine they already resolved. A nil backend unregisters.
+func (m *MultiBackend) SetClaude(b backend.BackendAPI) {
+	m.builtinMu.Lock()
+	defer m.builtinMu.Unlock()
+	m.Claude = b
+}
+
+// claudeBackend reads the current Claude engine under the builtin lock.
+func (m *MultiBackend) claudeBackend() backend.BackendAPI {
+	m.builtinMu.RLock()
+	defer m.builtinMu.RUnlock()
+	return m.Claude
 }
 
 // comboMembers returns the ordered models of a combo/<name> ID.
@@ -286,6 +305,8 @@ func (m *MultiBackend) providerBackendFor(name string) (backend.BackendAPI, stri
 		return m.CodeBuddy, name
 	case "workbuddy":
 		return m.workBuddy(), name
+	case "claude":
+		return m.claudeBackend(), name
 	case "qoder":
 		return m.Qoder, name
 	case "kiro":
@@ -368,6 +389,7 @@ func (m *MultiBackend) Providers() []ProviderEntry {
 	add("codex", m.Codex, false)
 	add("codebuddy", m.CodeBuddy, false)
 	add("workbuddy", m.workBuddy(), false)
+	add("claude", m.claudeBackend(), false)
 	add("qoder", m.Qoder, false)
 	add("kiro", m.Kiro, false)
 	add("verboo", m.Verboo, false)
@@ -426,6 +448,9 @@ func (m *MultiBackend) Default() string {
 	}
 	if wb := m.workBuddy(); wb != nil && m.providerConfigured("workbuddy") {
 		return wb.Default()
+	}
+	if cl := m.claudeBackend(); cl != nil && m.providerConfigured("claude") {
+		return cl.Default()
 	}
 	if m.Qoder != nil && m.providerConfigured("qoder") {
 		return m.Qoder.Default()
@@ -545,6 +570,17 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 				return nil, "", "", fmt.Errorf("workbuddy provider cannot resolve model %q", id)
 			}
 			return wb, workbuddy.ModelID(id), name, nil
+		case "claude":
+			// Claude is reachable only through the claude/ prefix; bare IDs
+			// never fall through to it, like WorkBuddy's bare chain entry.
+			cl := m.claudeBackend()
+			if cl == nil {
+				return nil, "", "", fmt.Errorf("claude provider not configured; add an account in the admin panel")
+			}
+			if !cl.HasModel(ctx, id) {
+				return nil, "", "", fmt.Errorf("claude provider cannot resolve model %q", id)
+			}
+			return cl, id, name, nil
 		case "qoder":
 			if m.Qoder == nil {
 				return nil, "", "", fmt.Errorf("qoder provider not configured; add an account in the admin panel")
@@ -849,6 +885,7 @@ func (m *MultiBackend) providerLists() []providerList {
 	add("codex", m.Codex)
 	add("codebuddy", m.CodeBuddy)
 	add("workbuddy", m.workBuddy())
+	add("claude", m.claudeBackend())
 	add("qoder", m.Qoder)
 	add("kiro", m.Kiro)
 	add("verboo", m.Verboo)
@@ -1212,7 +1249,7 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 		switch name {
 		case "cloudflare", "opencode":
 			return name
-		case "codex", "antigravity", "codebuddy", "workbuddy", "qoder", "kiro", "verboo", "nvidia", "groq", "ccode":
+		case "codex", "antigravity", "codebuddy", "workbuddy", "claude", "qoder", "kiro", "verboo", "nvidia", "groq", "ccode":
 			return name
 		}
 		if _, ok := m.custom(name); ok {
@@ -1286,7 +1323,7 @@ type quotaReporter interface {
 // consumers (such as dashboard alerts) can go quiet about them.
 func (m *MultiBackend) Quota() []auth.ProviderQuota {
 	out := []auth.ProviderQuota{}
-	for _, b := range []backend.BackendAPI{m.Antigravity, m.Codex, m.CodeBuddy, m.workBuddy(), m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.CCode, m.OpenCode} {
+	for _, b := range []backend.BackendAPI{m.Antigravity, m.Codex, m.CodeBuddy, m.workBuddy(), m.claudeBackend(), m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.CCode, m.OpenCode} {
 		if b == nil {
 			continue
 		}

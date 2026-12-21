@@ -1,9 +1,18 @@
 package auth
 
 import (
+	"errors"
 	"os"
+	"sync/atomic"
 	"time"
 )
+
+// storeGeneration bumps after every in-process account write. Hot-reload
+// caches compare it so a write applies even when SQLite does not move the file
+// stat between two fast transactions.
+var storeGeneration atomic.Uint64
+
+func bumpStoreGeneration() { storeGeneration.Add(1) }
 
 // AccountCache follows one provider's accounts in the credentials file so
 // accounts added or removed while the server runs (for example through
@@ -14,10 +23,11 @@ type AccountCache struct {
 	store    AuthStore
 	provider string
 
-	modTime time.Time
-	size    int64
-	walTime time.Time
-	walSize int64
+	generation uint64
+	modTime    time.Time
+	size       int64
+	walTime    time.Time
+	walSize    int64
 }
 
 // NewAccountCache prepares a cache for one provider. The first Refresh always
@@ -30,20 +40,27 @@ func NewAccountCache(store AuthStore, provider string) AccountCache {
 // Refresh returns the provider's accounts as currently stored. Entries whose
 // credentials match a current entry keep its *Auth pointer; entries with
 // rotated or replaced credentials come from storage; added accounts are
-// appended and deleted ones dropped. Unreadable or unchanged storage leaves
-// current untouched.
+// appended and deleted ones dropped. Unreadable storage leaves current
+// untouched.
 func (c *AccountCache) Refresh(current []*Auth) []*Auth {
 	if c.store.dbMode() {
 		return c.refreshDB(current)
 	}
+	gen := storeGeneration.Load()
 	st, err := os.Stat(c.store.Path)
-	if err != nil || (st.ModTime().Equal(c.modTime) && st.Size() == c.size) {
-		return current
-	}
-	all, err := c.store.Load()
 	if err != nil {
 		return current
 	}
+	if gen == c.generation && st.ModTime().Equal(c.modTime) && st.Size() == c.size {
+		return current
+	}
+	all, err := c.store.Load()
+	// ErrNoAccounts is a readable store with nothing active left (every
+	// account deleted); a parse or IO error is not.
+	if err != nil && !errors.Is(err, ErrNoAccounts) {
+		return current
+	}
+	c.generation = gen
 	c.modTime, c.size = st.ModTime(), st.Size()
 	return c.reconcile(current, filterProvider(all, c.provider))
 }
@@ -51,14 +68,17 @@ func (c *AccountCache) Refresh(current []*Auth) []*Auth {
 // refreshDB is Refresh for unified mode: the seavx.db file (and its WAL
 // sibling) changing is the signal to re-read this provider's row.
 func (c *AccountCache) refreshDB(current []*Auth) []*Auth {
-	if !c.dbChanged() {
+	changed := c.dbChanged()
+	gen := storeGeneration.Load()
+	if !changed && gen == c.generation {
 		return current
 	}
 	fresh, err := c.store.accountsDB(canonicalProvider(c.provider))
 	if err != nil {
 		return current
 	}
-	return c.reconcile(current, fresh)
+	c.generation = gen
+	return c.reconcile(current, activeAuths(fresh))
 }
 
 // dbChanged reports whether seavx.db changed since the last refresh and
@@ -93,11 +113,10 @@ func filterProvider(all []*Auth, provider string) []*Auth {
 }
 
 // reconcile merges fresh accounts into current, preserving pointers for
-// accounts whose credentials did not change.
+// accounts whose credentials did not change. An empty fresh list means the
+// provider has no active accounts left, so the result is empty too: the
+// caller already decided a failed read is not empty.
 func (c *AccountCache) reconcile(current, fresh []*Auth) []*Auth {
-	if len(fresh) == 0 {
-		return current
-	}
 	next := make([]*Auth, 0, len(fresh))
 	for _, f := range fresh {
 		merged := f

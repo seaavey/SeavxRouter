@@ -174,6 +174,13 @@ func Login(ctx context.Context, p Provider, store auth.AuthStore, in io.Reader, 
 	return nil
 }
 
+// Probe verifies acct against this provider's endpoint by listing its model
+// catalog. It is the built-in counterpart of ProbeKey, used when an operator
+// adds an API-key account from the admin panel.
+func (p Provider) Probe(ctx context.Context, acct *auth.Auth) ([]string, error) {
+	return probeKey(ctx, p, acct)
+}
+
 // probeKey confirms the key actually authenticates by listing the catalog.
 func probeKey(ctx context.Context, p Provider, acct *auth.Auth) ([]string, error) {
 	e, err := NewProviderEngine(p, auth.AuthStore{}, []*auth.Auth{acct})

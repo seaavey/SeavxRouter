@@ -2,6 +2,7 @@ package auth
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -202,5 +203,104 @@ func TestSameAccountWorkBuddyBearer(t *testing.T) {
 	}
 	if SameAccount(a, &Auth{Provider: "codebuddy", AccessToken: "tok-a"}) {
 		t.Fatal("workbuddy and codebuddy accounts merged")
+	}
+}
+
+// Built-in API-key providers have no refresh token either; their keys must
+// stay distinct instead of all comparing equal on an empty refresh token.
+func TestSameAccountDistinctAPIKeys(t *testing.T) {
+	a := &Auth{Provider: "nvidia", AccessToken: "nvapi-a"}
+	b := &Auth{Provider: "nvidia", AccessToken: "nvapi-b"}
+	if SameAccount(a, b) {
+		t.Fatal("distinct nvidia keys merged on empty refresh token")
+	}
+	if !SameAccount(a, &Auth{Provider: "nvidia", AccessToken: "nvapi-a"}) {
+		t.Fatal("same nvidia key not recognized as same account")
+	}
+	// Cloudflare serves many accounts from one token: the account ID is
+	// part of the identity.
+	cf1 := &Auth{Provider: "cloudflare", AccessToken: "tok", AccountID: "acc-1"}
+	cf2 := &Auth{Provider: "cloudflare", AccessToken: "tok", AccountID: "acc-2"}
+	if SameAccount(cf1, cf2) {
+		t.Fatal("cloudflare accounts with the same token but different account IDs merged")
+	}
+}
+
+func TestAuthIdentity(t *testing.T) {
+	cases := []struct {
+		name string
+		a    Auth
+		want string
+	}{
+		{"email", Auth{Email: "A@X.dev", AccessToken: "tok"}, "email:a@x.dev"},
+		{"account id", Auth{AccountID: "acc"}, "account:acc"},
+		{"key fingerprint", Auth{AccessToken: "tok"}, "key:" + fingerprint("tok")},
+		{"refresh fingerprint", Auth{RefreshToken: "rt"}, "refresh:" + fingerprint("rt")},
+		{"empty", Auth{}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.a.Identity(); got != tc.want {
+				t.Fatalf("Identity() = %q, want %q", got, tc.want)
+			}
+			// The identity must never carry the raw secret.
+			if tc.a.AccessToken != "" && strings.Contains(tc.want, tc.a.AccessToken) {
+				t.Fatalf("Identity() leaks the access token: %q", tc.want)
+			}
+		})
+	}
+}
+
+func TestDeleteAccountKeepsBackup(t *testing.T) {
+	store := AuthStore{Path: t.TempDir() + "/auth.jsonc"}
+	gone := &Auth{Provider: "groq", AccessToken: "gsk-gone"}
+	kept := &Auth{Provider: "groq", AccessToken: "gsk-kept"}
+	if err := store.Save([]*Auth{gone, kept}); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := store.DeleteAccount("groq", AccountSelector{ID: gone.Identity()})
+	if err != nil || removed != 1 {
+		t.Fatalf("DeleteAccount = %d, %v", removed, err)
+	}
+	out, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 1 || out[0].AccessToken != "gsk-kept" {
+		t.Fatalf("active accounts after delete = %+v", out)
+	}
+	raw, err := os.ReadFile(store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "gsk-gone") || !strings.Contains(string(raw), "deleted_at") {
+		t.Fatalf("deleted account is not kept as a backup: %s", raw)
+	}
+
+	// A later save of another account must preserve the backup.
+	if err := store.Save([]*Auth{{Provider: "groq", AccessToken: "gsk-new"}}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(store.Path)
+	if !strings.Contains(string(raw), "gsk-gone") {
+		t.Fatalf("a later save dropped the deleted backup: %s", raw)
+	}
+	if out, err := store.Load(); err != nil || len(out) != 2 {
+		t.Fatalf("active accounts after save = %+v, %v", out, err)
+	}
+
+	// Re-adding the same key restores it instead of duplicating it.
+	if err := store.Save([]*Auth{{Provider: "groq", AccessToken: "gsk-gone"}}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = store.Load()
+	if len(out) != 3 {
+		t.Fatalf("accounts after restore = %+v, want three active", out)
+	}
+	for _, a := range out {
+		if a.AccessToken == "gsk-gone" && a.DeletedAt != nil {
+			t.Fatalf("re-added account is still marked deleted: %+v", a)
+		}
 	}
 }

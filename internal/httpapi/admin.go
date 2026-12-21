@@ -229,6 +229,7 @@ var builtinProviders = []struct {
 	{"codex", "oauth"},
 	{"codebuddy", "oauth"},
 	{"workbuddy", "oauth"},
+	{"claude", "oauth"},
 	{"qoder", "oauth"},
 	{"kiro", "oauth"},
 	{"verboo", "oauth"},
@@ -256,6 +257,10 @@ type adminProvider struct {
 	// panel OAuth login framework, so it may offer "Sign in" — also at
 	// zero accounts. Providers without it refuse login starts.
 	LoginSupported bool `json:"login_supported"`
+	// AddAccountSupported tells the panel the provider accepts a new
+	// account from here: OAuth sign-in when LoginSupported, or an API-key
+	// form for built-in upstream vendors and custom providers.
+	AddAccountSupported bool `json:"add_account_supported"`
 }
 
 func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +339,7 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 	for i := range out {
 		seen[out[i].Name] = true
 		out[i].LoginSupported = s.login.supported(out[i].Name)
+		out[i].AddAccountSupported = s.addAccountSupported(out[i].Name, out[i].Type)
 		for _, b := range builtinProviders {
 			if out[i].Name == b.name {
 				out[i].AuthType = b.authType
@@ -344,11 +350,12 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 		if !seen[b.name] {
 			seen[b.name] = true
 			out = append(out, adminProvider{
-				Name:           b.name,
-				Type:           "builtin",
-				AuthType:       b.authType,
-				Accounts:       []auth.AccountQuota{},
-				LoginSupported: s.login.supported(b.name),
+				Name:                b.name,
+				Type:                "builtin",
+				AuthType:            b.authType,
+				Accounts:            []auth.AccountQuota{},
+				LoginSupported:      s.login.supported(b.name),
+				AddAccountSupported: s.addAccountSupported(b.name, "builtin"),
 			})
 		}
 	}
@@ -358,11 +365,12 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 	for _, name := range s.login.registeredNames() {
 		if !seen[name] {
 			out = append(out, adminProvider{
-				Name:           name,
-				Type:           "builtin",
-				AuthType:       "oauth",
-				Accounts:       []auth.AccountQuota{},
-				LoginSupported: true,
+				Name:                name,
+				Type:                "builtin",
+				AuthType:            "oauth",
+				Accounts:            []auth.AccountQuota{},
+				LoginSupported:      true,
+				AddAccountSupported: true,
 			})
 		}
 	}
@@ -371,6 +379,20 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 		"object": "admin_providers",
 		"data":   out,
 	})
+}
+
+// addAccountSupported reports whether the panel can add an account for name:
+// OAuth sign-in when the login framework has it, or an API-key form for the
+// built-in upstream vendors and custom providers.
+func (s *Server) addAccountSupported(name, providerType string) bool {
+	name = multi.CanonicalProviderName(name)
+	if s.login.supported(name) {
+		return true
+	}
+	if _, ok := upstream.Providers[name]; ok {
+		return true
+	}
+	return providerType == "custom"
 }
 
 type adminCombo struct {

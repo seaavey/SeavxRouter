@@ -330,3 +330,23 @@ func TestProviderStoreMissingFileDoesNotBlockLaterImport(t *testing.T) {
 		t.Fatalf("accounts = %+v, %v; want the later file imported", auths, err)
 	}
 }
+
+// A soft-deleted account must not keep its provider in routing: the stored
+// count used by the StoredAccounts guard only counts active entries.
+func TestProviderStoreHasAccountsIgnoresSoftDeleted(t *testing.T) {
+	_, store, _ := newProviderStoreDB(t)
+	acct := &auth.Auth{Provider: "nvidia", AccessToken: "nvapi-a"}
+	if err := store.authStore.Save([]*auth.Auth{acct}); err != nil {
+		t.Fatal(err)
+	}
+	if !store.HasAccounts("nvidia") {
+		t.Fatal("a stored account must keep the provider configured")
+	}
+	if _, err := store.authStore.DeleteAccount("nvidia", auth.AccountSelector{ID: acct.Identity()}); err != nil {
+		t.Fatal(err)
+	}
+	store.InvalidateAccounts()
+	if store.HasAccounts("nvidia") {
+		t.Fatal("a soft-deleted account still keeps the provider in routing")
+	}
+}

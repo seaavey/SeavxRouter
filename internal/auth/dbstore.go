@@ -37,7 +37,7 @@ func (s AuthStore) loadDB() ([]*Auth, error) {
 		if err := json.Unmarshal([]byte(raw), &providerAuths); err != nil {
 			return nil, fmt.Errorf("decoding provider accounts: %w", err)
 		}
-		auths = append(auths, providerAuths...)
+		auths = append(auths, activeAuths(providerAuths)...)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -51,11 +51,12 @@ func (s AuthStore) loadDB() ([]*Auth, error) {
 	return auths, nil
 }
 
-// ErrNoAccounts is reported when seavx.db holds no provider accounts, so the
-// server prints the same "run seavxrouter login" hint as an empty auth.jsonc.
-// Callers that treat "nothing stored yet" as empty (rather than an error)
-// match it with errors.Is alongside os.ErrNotExist.
-var ErrNoAccounts = errors.New("seavx.db contains no provider accounts")
+// ErrNoAccounts is reported when the store holds no active provider accounts,
+// so the server prints the same "run seavxrouter login" hint for an empty
+// auth.jsonc and an empty seavx.db. Callers that treat "nothing stored yet" as
+// empty (rather than an error) match it with errors.Is alongside
+// os.ErrNotExist.
+var ErrNoAccounts = errors.New("no provider accounts stored")
 
 // saveDB merges auths into each provider's row, mirroring the file store's
 // merge semantics (an existing account is replaced in place, a new one is
@@ -99,7 +100,34 @@ func (s AuthStore) removeProviderDB(provider string) (int, error) {
 	return len(current), nil
 }
 
-// accountsDB reads one provider's stored accounts.
+// deleteAccountDB marks the matching stored accounts deleted and writes the
+// row back with them still present, so the backup survives in providers.accounts.
+func (s AuthStore) deleteAccountDB(provider string, sel AccountSelector, now time.Time) (int, error) {
+	current, err := s.accountsDB(provider)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, a := range current {
+		if a == nil || !a.Matches(sel) {
+			continue
+		}
+		t := now
+		a.DeletedAt = &t
+		removed++
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	if err := s.writeAccountsDB(provider, current); err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
+
+// accountsDB reads one provider's stored accounts exactly as stored, so
+// writers (Save, DeleteAccount) keep soft-deleted backups. Readers that serve
+// engines filter with activeAuths.
 func (s AuthStore) accountsDB(name string) ([]*Auth, error) {
 	var raw string
 	err := s.ReadDB.QueryRow(`SELECT accounts FROM providers WHERE name = ?`, name).Scan(&raw)

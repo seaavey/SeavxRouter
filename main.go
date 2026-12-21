@@ -23,6 +23,7 @@ import (
 	"seavxrouter/internal/httpapi"
 	"seavxrouter/internal/multi"
 	"seavxrouter/internal/providers/antigravity"
+	"seavxrouter/internal/providers/claude"
 	"seavxrouter/internal/providers/codebuddy"
 	"seavxrouter/internal/providers/codex"
 	"seavxrouter/internal/providers/kiro"
@@ -219,6 +220,15 @@ func main() {
 		warmup = append(warmup, warmModels("codex", engine, ctx))
 		multi.Codex = engine
 	}
+	if len(accounts.claude) > 0 {
+		engine, err := claude.NewEngine(accountStore, accounts.claude)
+		if err != nil {
+			slog.Error("cannot start claude", "err", err)
+			os.Exit(1)
+		}
+		warmup = append(warmup, warmModels("claude", engine, ctx))
+		multi.SetClaude(engine)
+	}
 	if len(accounts.codebuddy) > 0 {
 		engine, err := codebuddy.NewCodeBuddyEngine(accountStore, accounts.codebuddy)
 		if err != nil {
@@ -351,7 +361,7 @@ func main() {
 		defer engine.Close()
 		multi.OpenCode = engine
 	}
-	slog.Info("providers ready", "antigravity", len(accounts.antigravity), "codex", len(accounts.codex), "codebuddy", len(accounts.codebuddy), "workbuddy", len(accounts.workbuddy), "qoder", len(accounts.qoder), "kiro", len(accounts.kiro), "verboo", len(accounts.verboo), "nvidia", len(accounts.nvidia), "groq", len(accounts.groq), "cloudflare", len(accounts.cloudflare), "ccode", len(accounts.ccode), "opencode", len(accounts.opencode), "custom", len(accounts.custom))
+	slog.Info("providers ready", "antigravity", len(accounts.antigravity), "codex", len(accounts.codex), "codebuddy", len(accounts.codebuddy), "workbuddy", len(accounts.workbuddy), "claude", len(accounts.claude), "qoder", len(accounts.qoder), "kiro", len(accounts.kiro), "verboo", len(accounts.verboo), "nvidia", len(accounts.nvidia), "groq", len(accounts.groq), "cloudflare", len(accounts.cloudflare), "ccode", len(accounts.ccode), "opencode", len(accounts.opencode), "custom", len(accounts.custom))
 	if names := multi.Combos.Names(); len(names) > 0 {
 		source := combosPath
 		if unified {
@@ -467,6 +477,15 @@ func main() {
 				Provider: workbuddy.NewSignInEngine(accountStore),
 				OnComplete: func(_ context.Context, _ string, _ *auth.Auth) error {
 					return activateWorkBuddy(multi, accountStore, *defaultModel)
+				},
+			},
+			// Claude signs in by pasting code#state from the browser page
+			// (see httpapi LoginCodeSubmitter). OnComplete registers the
+			// serving engine live, like WorkBuddy.
+			"claude": {
+				Provider: claude.NewSignInEngine(accountStore),
+				OnComplete: func(_ context.Context, _ string, _ *auth.Auth) error {
+					return activateClaude(multi, accountStore)
 				},
 			},
 		}),
@@ -640,6 +659,29 @@ func activateWorkBuddy(m *multi.MultiBackend, store auth.AuthStore, defaultModel
 	return nil
 }
 
+// activateClaude builds the serving Claude engine from the accounts currently
+// in the store and registers it live. It is the Claude login OnComplete hook;
+// returning an error makes the panel report restart_required instead.
+func activateClaude(m *multi.MultiBackend, store auth.AuthStore) error {
+	auths, err := store.Load()
+	if err != nil {
+		return err
+	}
+	var accounts []*auth.Auth
+	for _, a := range auths {
+		if a.Provider == "claude" {
+			accounts = append(accounts, a)
+		}
+	}
+	engine, err := claude.NewEngine(store, accounts)
+	if err != nil {
+		return err
+	}
+	m.SetClaude(engine)
+	slog.Info("claude engine activated", "accounts", len(accounts))
+	return nil
+}
+
 func warmModels(name string, engine backend.BackendAPI, parent context.Context) func() {
 	return func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), backend.DefaultFetchTimeout)
@@ -664,6 +706,7 @@ type providerAccounts struct {
 	codex       []*auth.Auth
 	codebuddy   []*auth.Auth
 	workbuddy   []*auth.Auth
+	claude      []*auth.Auth
 	qoder       []*auth.Auth
 	kiro        []*auth.Auth
 	verboo      []*auth.Auth
@@ -689,6 +732,8 @@ func groupAuths(auths []*auth.Auth) providerAccounts {
 			accounts.codebuddy = append(accounts.codebuddy, a)
 		case "workbuddy":
 			accounts.workbuddy = append(accounts.workbuddy, a)
+		case "claude":
+			accounts.claude = append(accounts.claude, a)
 		case "qoder":
 			accounts.qoder = append(accounts.qoder, a)
 		case "kiro":
