@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/apiEndpoints";
 import type { AccountQuota } from "@/lib/apiTypes";
 import { accountIdentity, formatProviderName } from "@/lib/providers";
-import { qk } from "@/lib/queryKeys";
+import { invalidateProviderData } from "@/lib/invalidateProviderData";
 import useSonner from "@/hooks/useSonner";
 
 /**
@@ -28,11 +28,7 @@ export default function useDeleteProviderAccount() {
         account_id: account.account_id,
       }),
     onSuccess: (data, { provider, account }) => {
-      void qc.invalidateQueries({ queryKey: qk.adminProviders });
-      void qc.invalidateQueries({ queryKey: qk.adminModels });
-      void qc.invalidateQueries({ queryKey: qk.models });
-      void qc.invalidateQueries({ queryKey: qk.quota });
-      void qc.invalidateQueries({ queryKey: qk.adminStatus });
+      void invalidateProviderData(qc);
       const count = data.removed > 1 ? `${data.removed} accounts` : "Account";
       toast.success(
         `${count} ${accountIdentity(account)} deleted from ${formatProviderName(provider)}. The stored entry is kept as a backup.`,

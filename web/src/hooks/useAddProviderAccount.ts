@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/apiEndpoints";
 import { formatProviderName } from "@/lib/providers";
-import { qk } from "@/lib/queryKeys";
+import { invalidateProviderData } from "@/lib/invalidateProviderData";
 import useSonner from "@/hooks/useSonner";
 
 export interface AddProviderAccountInput {
@@ -24,11 +24,7 @@ export default function useAddProviderAccount() {
     mutationFn: ({ name, ...input }: AddProviderAccountInput) =>
       api.addProviderAccount(name, input),
     onSuccess: (data) => {
-      void qc.invalidateQueries({ queryKey: qk.adminProviders });
-      void qc.invalidateQueries({ queryKey: qk.adminModels });
-      void qc.invalidateQueries({ queryKey: qk.models });
-      void qc.invalidateQueries({ queryKey: qk.quota });
-      void qc.invalidateQueries({ queryKey: qk.adminStatus });
+      void invalidateProviderData(qc);
       const label = formatProviderName(data.provider);
       toast.success(
         data.restart_required

@@ -84,6 +84,9 @@ describe('ProviderLoginDialog', () => {
     expect(screen.getByText(/active right away, with no restart/)).toBeTruthy()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['admin-providers'] })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['quota'] })
+    // The new account's models must load without a manual reload.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['models'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['admin-models'] })
   })
 
   it('states restart required when the server says so', async () => {

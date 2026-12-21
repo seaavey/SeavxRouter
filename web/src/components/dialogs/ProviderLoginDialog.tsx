@@ -5,7 +5,7 @@ import { api } from "@/lib/apiEndpoints";
 import { ApiError } from "@/lib/apiClient";
 import type { ProviderLoginStart, ProviderLoginStatus } from "@/lib/apiTypes";
 import { formatProviderName } from "@/lib/providers";
-import { qk } from "@/lib/queryKeys";
+import { invalidateProviderData } from "@/lib/invalidateProviderData";
 import { Button, ResponsiveDialog } from "@/components/ui";
 
 type Phase = "starting" | "pending" | "complete" | "expired" | "failed" | "cancelled";
@@ -127,8 +127,7 @@ export default function ProviderLoginDialog({
       setResult(data);
       setPhase("complete");
       // Daftar akun/provider segar tanpa reload manual.
-      void queryClient.invalidateQueries({ queryKey: qk.adminProviders });
-      void queryClient.invalidateQueries({ queryKey: qk.quota });
+      void invalidateProviderData(queryClient);
     } else if (data.status === "expired") {
       setResult(data);
       setPhase("expired");
