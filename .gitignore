@@ -19,3 +19,5 @@ tmp/
 web/node_modules/
 web/dist/
 web/tsconfig.tsbuildinfo
+# Stray copy of an old panel build; the embedded one lives in internal/webui/web/dist
+/dist/
