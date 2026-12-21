@@ -311,9 +311,9 @@ func (s *Server) handleAdminProviders(w http.ResponseWriter, r *http.Request) {
 				if eng, ok := e.Backend.(*upstream.Engine); ok {
 					p.BaseURL = eng.BaseURL
 				}
-				// A disabled provider's catalog is not fetched: it
-				// reports models 0 with no error while off.
-				if !e.Disabled {
+				// A disabled or account-less provider's catalog is not
+				// fetched: it reports models 0 with no error.
+				if !e.Disabled && !e.Unconfigured {
 					models, err := e.Backend.Models(ctx)
 					if err != nil {
 						p.ModelsError = err.Error()

@@ -211,6 +211,44 @@ func TestQuotaStillReportsDisabledProviders(t *testing.T) {
 	}
 }
 
+// Re-enabling a provider that has no accounts must clear its Disabled flag in
+// both the provider list and the quota report: "no accounts" is a separate
+// state, and conflating the two left the panel badge stuck on Disabled after
+// the operator turned the provider back on.
+func TestReenabledProviderWithoutAccountsIsNotReportedDisabled(t *testing.T) {
+	agy := &quotaFakeBackend{fakeBackend: fakeBackend{models: map[string]bool{"gemini-x": true}}, provider: "antigravity"}
+	store := NewFileDisabledProviders(filepath.Join(t.TempDir(), "disabled-providers.txt"))
+	stored := &storedAccountsStub{present: map[string]bool{}}
+	m := &MultiBackend{Antigravity: agy, Disabled: store, StoredAccounts: stored}
+
+	state := func() (ProviderEntry, auth.ProviderQuota) {
+		entries := m.Providers()
+		quota := m.Quota()
+		if len(entries) != 1 || len(quota) != 1 {
+			t.Fatalf("entries=%+v quota=%+v, want one each", entries, quota)
+		}
+		return entries[0], quota[0]
+	}
+
+	if err := store.SetDisabled("antigravity", "builtin", true); err != nil {
+		t.Fatal(err)
+	}
+	if e, q := state(); !e.Disabled || !q.Disabled {
+		t.Fatalf("disabled provider: entry.Disabled=%v quota.Disabled=%v, want both true", e.Disabled, q.Disabled)
+	}
+
+	if err := store.SetDisabled("antigravity", "builtin", false); err != nil {
+		t.Fatal(err)
+	}
+	e, q := state()
+	if e.Disabled || q.Disabled {
+		t.Fatalf("re-enabled provider: entry.Disabled=%v quota.Disabled=%v, want both false", e.Disabled, q.Disabled)
+	}
+	if !e.Unconfigured {
+		t.Fatal("a provider with no stored accounts must still be reported Unconfigured")
+	}
+}
+
 // storedAccountsStub is a StoredAccountsStore whose answer the test flips,
 // standing in for a provider deleted from the panel.
 type storedAccountsStub struct {
@@ -260,8 +298,11 @@ func TestDeletedProviderExcludedWithoutRestart(t *testing.T) {
 	}
 	entries := m.Providers()
 	for _, e := range entries {
-		if e.Name == "antigravity" && !e.Disabled {
-			t.Fatal("the deleted provider must be reported as out of rotation")
+		if e.Name == "antigravity" && !e.Unconfigured {
+			t.Fatal("the deleted provider must be reported as unconfigured")
+		}
+		if e.Name == "antigravity" && e.Disabled {
+			t.Fatal("deleting accounts must not read as the operator toggle")
 		}
 	}
 

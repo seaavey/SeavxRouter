@@ -264,7 +264,13 @@ func (m *MultiBackend) providerConfigured(name string) bool {
 	if m.providerDisabled(name) {
 		return false
 	}
-	return m.StoredAccounts == nil || m.StoredAccounts.HasAccounts(name)
+	return m.providerHasAccounts(name)
+}
+
+// providerHasAccounts reports whether the provider still holds a stored
+// account. An unconfigured account store means every provider counts.
+func (m *MultiBackend) providerHasAccounts(name string) bool {
+	return m.StoredAccounts == nil || m.StoredAccounts.HasAccounts(CanonicalProviderName(name))
 }
 
 // IsProviderDisabled reports whether the named provider is currently
@@ -370,7 +376,12 @@ type ProviderEntry struct {
 	// Disabled reports whether the operator has taken this provider out
 	// of rotation. Disabled providers stay enumerated so the panel can
 	// re-enable them; only routing and catalog surfaces honor the flag.
+	// It is the operator toggle alone: a provider without accounts is
+	// Unconfigured, not Disabled, so re-enabling it clears the badge.
 	Disabled bool
+	// Unconfigured reports that the provider holds no stored account, so
+	// it cannot serve requests and its catalog is not worth fetching.
+	Unconfigured bool
 	// Backend serves this provider's models.
 	Backend backend.BackendAPI
 }
@@ -382,7 +393,13 @@ func (m *MultiBackend) Providers() []ProviderEntry {
 	entries := make([]ProviderEntry, 0, 16)
 	add := func(name string, b backend.BackendAPI, custom bool) {
 		if b != nil {
-			entries = append(entries, ProviderEntry{Name: name, Custom: custom, Disabled: !m.providerConfigured(name), Backend: b})
+			entries = append(entries, ProviderEntry{
+				Name:         name,
+				Custom:       custom,
+				Disabled:     m.providerDisabled(name),
+				Unconfigured: !m.providerHasAccounts(name),
+				Backend:      b,
+			})
 		}
 	}
 	add("antigravity", m.Antigravity, false)
@@ -1320,7 +1337,9 @@ type quotaReporter interface {
 // Quota aggregates per-account quota across providers that expose it.
 // Disabled providers keep reporting: their accounts stay observable in the
 // panel while the provider is off, and the Disabled flag rides along so
-// consumers (such as dashboard alerts) can go quiet about them.
+// consumers (such as dashboard alerts) can go quiet about them. Disabled is
+// the operator toggle only; a provider with no accounts is reported as
+// enabled with an empty account list.
 func (m *MultiBackend) Quota() []auth.ProviderQuota {
 	out := []auth.ProviderQuota{}
 	for _, b := range []backend.BackendAPI{m.Antigravity, m.Codex, m.CodeBuddy, m.workBuddy(), m.claudeBackend(), m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.CCode, m.OpenCode} {
@@ -1329,14 +1348,14 @@ func (m *MultiBackend) Quota() []auth.ProviderQuota {
 		}
 		if q, ok := b.(quotaReporter); ok {
 			quota := q.Quota()
-			quota.Disabled = !m.providerConfigured(quota.Provider)
+			quota.Disabled = m.providerDisabled(quota.Provider)
 			out = append(out, quota)
 		}
 	}
 	for _, name := range m.customNames() {
 		if q, ok := m.customProvider(name).(quotaReporter); ok {
 			quota := q.Quota()
-			quota.Disabled = !m.providerConfigured(quota.Provider)
+			quota.Disabled = m.providerDisabled(quota.Provider)
 			out = append(out, quota)
 		}
 	}
