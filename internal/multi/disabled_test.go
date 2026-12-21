@@ -312,3 +312,40 @@ func TestDeletedProviderExcludedWithoutRestart(t *testing.T) {
 		t.Fatalf("re-logged provider must resolve again: %v", err)
 	}
 }
+
+// A provider whose first account is added from the panel while the router is
+// serving becomes routable at once: SetAntigravity swaps the engine in under
+// the builtin lock and every read goes through it.
+func TestSetAntigravityRoutesWithoutRestart(t *testing.T) {
+	ctx := context.Background()
+	m := &MultiBackend{}
+	if _, _, _, err := m.resolveNamed(ctx, "antigravity/gemini-x"); err == nil {
+		t.Fatal("an unconfigured antigravity must not resolve")
+	}
+	for _, e := range m.Providers() {
+		if e.Name == "antigravity" {
+			t.Fatal("an unregistered engine must not be listed")
+		}
+	}
+
+	m.SetAntigravity(&fakeBackend{models: map[string]bool{"gemini-x": true}, def: "gemini-x"})
+
+	if _, _, name, err := m.resolveNamed(ctx, "antigravity/gemini-x"); err != nil || name != "antigravity" {
+		t.Fatalf("after SetAntigravity: name=%q err=%v", name, err)
+	}
+	if got := m.Default(); got != "gemini-x" {
+		t.Fatalf("Default() = %q, want gemini-x", got)
+	}
+	found := false
+	for _, e := range m.Providers() {
+		found = found || e.Name == "antigravity"
+	}
+	if !found {
+		t.Fatal("the registered engine must be listed")
+	}
+
+	m.SetAntigravity(nil)
+	if _, _, _, err := m.resolveNamed(ctx, "antigravity/gemini-x"); err == nil {
+		t.Fatal("a nil engine must unregister the provider")
+	}
+}

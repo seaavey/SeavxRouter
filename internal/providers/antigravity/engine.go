@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -26,6 +25,7 @@ const (
 	agyClientSecret = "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"
 	agyAuthURL      = "https://accounts.google.com/o/oauth2/auth"
 	agyTokenURL     = "https://oauth2.googleapis.com/token"
+	agyUserInfoURL  = "https://www.googleapis.com/oauth2/v2/userinfo"
 	agyUserAgent    = "antigravity/cli/1.5.5 linux/amd64"
 	DefaultAPIBase  = "https://daily-cloudcode-pa.googleapis.com"
 	fallbackProject = "aicode-consumers"
@@ -58,6 +58,13 @@ type Engine struct {
 	quotaLive map[*auth.Auth]liveQuota
 
 	backend.QuotaTracker
+
+	// signIn holds the pending panel sign-ins (see signin.go).
+	signMu  sync.Mutex
+	signIns map[string]*signIn
+	// tokenURL and userInfoURL override the Google endpoints in tests.
+	tokenURL    string
+	userInfoURL string
 }
 
 func (e *Engine) Default() string {
@@ -110,110 +117,18 @@ func NewEngine(store auth.AuthStore, baseURL string, auths []*auth.Auth) (*Engin
 	return e, nil
 }
 
-// Login runs the loopback OAuth flow and adds the account to the store.
-func (e *Engine) Login(ctx context.Context) error {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
+func (e *Engine) tokenEndpoint() string {
+	if e.tokenURL != "" {
+		return e.tokenURL
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	redirectURI := fmt.Sprintf("http://localhost:%d", port)
-	state := backend.UUID()
+	return agyTokenURL
+}
 
-	type callback struct {
-		code string
-		err  error
+func (e *Engine) userInfoEndpoint() string {
+	if e.userInfoURL != "" {
+		return e.userInfoURL
 	}
-	ch := make(chan callback, 1)
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		if q.Get("state") != state {
-			http.Error(w, "state mismatch", http.StatusBadRequest)
-			return
-		}
-		if e := q.Get("error"); e != "" {
-			fmt.Fprintf(w, "Login failed: %s", e)
-			ch <- callback{err: fmt.Errorf("oauth: %s", e)}
-			return
-		}
-		fmt.Fprint(w, "SeavxRouter login successful. You can close this tab.")
-		ch <- callback{code: q.Get("code")}
-	})}
-	go srv.Serve(listener)
-	defer srv.Close()
-
-	params := url.Values{
-		"client_id":              {agyClientID},
-		"redirect_uri":           {redirectURI},
-		"scope":                  {strings.Join(agyScopes, " ")},
-		"response_type":          {"code"},
-		"access_type":            {"offline"},
-		"prompt":                 {"consent"},
-		"include_granted_scopes": {"true"},
-		"state":                  {state},
-	}
-	authURL := agyAuthURL + "?" + params.Encode()
-	fmt.Println("Open this URL to sign in:\n\n" + authURL + "\n")
-	auth.OpenBrowser(authURL)
-
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	var cb callback
-	select {
-	case cb = <-ch:
-	case <-ctx.Done():
-		return fmt.Errorf("login timed out")
-	}
-	if cb.err != nil {
-		return cb.err
-	}
-
-	tok, err := e.tokenRequest(ctx, url.Values{
-		"grant_type":    {"authorization_code"},
-		"code":          {cb.code},
-		"client_id":     {agyClientID},
-		"client_secret": {agyClientSecret},
-		"redirect_uri":  {redirectURI},
-	})
-	if err != nil {
-		return err
-	}
-	acct := &auth.Auth{
-		Provider:     "antigravity",
-		AccessToken:  tok.AccessToken,
-		RefreshToken: tok.RefreshToken,
-		Expiry:       time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second),
-	}
-	if acct.RefreshToken == "" {
-		return fmt.Errorf("google did not return a refresh_token")
-	}
-	acct.Email = e.fetchEmail(ctx, acct.AccessToken)
-	acct.ProjectID, acct.Tier = e.loadCodeAssist(ctx, acct.AccessToken)
-
-	existing, _ := e.Store.Load()
-	own := make([]*auth.Auth, 0, len(existing)+1)
-	for _, a := range existing {
-		if a.Provider == "antigravity" {
-			own = append(own, a)
-		}
-	}
-	merged := false
-	for i, a := range own {
-		if acct.Email != "" && strings.EqualFold(a.Email, acct.Email) {
-			own[i] = acct
-			merged = true
-			break
-		}
-	}
-	if !merged {
-		own = append(own, acct)
-	}
-	e.Replace(own)
-	if err := e.Store.Save(own); err != nil {
-		return err
-	}
-	fmt.Printf("Logged in as %s (tier: %s, project: %s)\n%d account(s) stored in %s\n", acct.Email, acct.Tier, acct.ProjectID, len(own), e.Store.Path)
-	return nil
+	return agyUserInfoURL
 }
 
 type tokenResponse struct {
@@ -225,7 +140,7 @@ type tokenResponse struct {
 }
 
 func (e *Engine) tokenRequest(ctx context.Context, form url.Values) (*tokenResponse, error) {
-	req, err := http.NewRequestWithContext(ctx, "POST", agyTokenURL, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, "POST", e.tokenEndpoint(), strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +161,7 @@ func (e *Engine) tokenRequest(ctx context.Context, form url.Values) (*tokenRespo
 }
 
 func (e *Engine) fetchEmail(ctx context.Context, accessToken string) string {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://www.googleapis.com/oauth2/v2/userinfo", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", e.userInfoEndpoint(), nil)
 	if err != nil {
 		return ""
 	}

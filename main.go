@@ -208,7 +208,7 @@ func main() {
 		}
 		engine.DefaultModel = *defaultModel
 		warmup = append(warmup, warmModels("antigravity", engine, ctx))
-		multi.Antigravity = engine
+		multi.SetAntigravity(engine)
 	}
 	if len(accounts.codex) > 0 {
 		engine, err := codex.NewCodexEngine(accountStore, accounts.codex)
@@ -467,12 +467,19 @@ func main() {
 		httpapi.WithAuthFile(*authFile),
 		httpapi.WithPricingFile(*pricingFile),
 		httpapi.WithProviderSync(providerSync),
-		// Panel OAuth sign-in: WorkBuddy is the first (and only v1)
-		// provider wired into the generic login framework. OnComplete
-		// reconciles the serving engine live, so the first sign-in
-		// works without a restart; if activation fails the framework
-		// reports restart_required honestly.
+		// Panel OAuth sign-in: providers wired into the generic login
+		// framework. OnComplete reconciles the serving engine live, so
+		// the first sign-in works without a restart; if activation
+		// fails the framework reports restart_required honestly.
 		httpapi.WithLoginProviders(map[string]httpapi.LoginRegistration{
+			// Antigravity signs in through a loopback redirect: the browser
+			// must run on the machine hosting the router.
+			"antigravity": {
+				Provider: antigravity.NewSignInEngine(accountStore),
+				OnComplete: func(_ context.Context, _ string, _ *auth.Auth) error {
+					return activateAntigravity(multi, accountStore, *apiBase, *defaultModel)
+				},
+			},
 			"workbuddy": {
 				Provider: workbuddy.NewSignInEngine(accountStore),
 				OnComplete: func(_ context.Context, _ string, _ *auth.Auth) error {
@@ -656,6 +663,31 @@ func activateWorkBuddy(m *multi.MultiBackend, store auth.AuthStore, defaultModel
 	}
 	m.SetWorkBuddy(engine)
 	slog.Info("workbuddy engine activated", "accounts", len(accounts))
+	return nil
+}
+
+// activateAntigravity builds the serving Antigravity engine from the accounts
+// currently in the store and registers it live. It is the Antigravity login
+// OnComplete hook; returning an error makes the panel report restart_required
+// instead.
+func activateAntigravity(m *multi.MultiBackend, store auth.AuthStore, apiBase, defaultModel string) error {
+	auths, err := store.Load()
+	if err != nil {
+		return err
+	}
+	var accounts []*auth.Auth
+	for _, a := range auths {
+		if a.Provider == "antigravity" {
+			accounts = append(accounts, a)
+		}
+	}
+	engine, err := antigravity.NewEngine(store, apiBase, accounts)
+	if err != nil {
+		return err
+	}
+	engine.DefaultModel = defaultModel
+	m.SetAntigravity(engine)
+	slog.Info("antigravity engine activated", "accounts", len(accounts))
 	return nil
 }
 

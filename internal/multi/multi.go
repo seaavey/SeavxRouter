@@ -21,6 +21,9 @@ import (
 // "seavxrouter provider add" are resolved from Custom. Bare IDs go to codex
 // only when codex lists that model, otherwise to antigravity.
 type MultiBackend struct {
+	// Antigravity follows WorkBuddy's live-activation rule: panel sign-in
+	// registers it through SetAntigravity, and reads go through
+	// antigravityBackend().
 	Antigravity backend.BackendAPI
 	Codex       backend.BackendAPI
 	CodeBuddy   backend.BackendAPI
@@ -105,6 +108,24 @@ func (m *MultiBackend) SetClaude(b backend.BackendAPI) {
 	m.builtinMu.Lock()
 	defer m.builtinMu.Unlock()
 	m.Claude = b
+}
+
+// SetAntigravity registers or replaces the Antigravity engine while the router
+// is serving, e.g. when panel sign-in stores the first Antigravity account.
+// In-flight requests keep the engine they already resolved. A nil backend
+// unregisters.
+func (m *MultiBackend) SetAntigravity(b backend.BackendAPI) {
+	m.builtinMu.Lock()
+	defer m.builtinMu.Unlock()
+	m.Antigravity = b
+}
+
+// antigravityBackend reads the current Antigravity engine under the builtin
+// lock.
+func (m *MultiBackend) antigravityBackend() backend.BackendAPI {
+	m.builtinMu.RLock()
+	defer m.builtinMu.RUnlock()
+	return m.Antigravity
 }
 
 // claudeBackend reads the current Claude engine under the builtin lock.
@@ -304,7 +325,7 @@ func (m *MultiBackend) ForgetDisabledProvider(name string) error {
 func (m *MultiBackend) providerBackendFor(name string) (backend.BackendAPI, string) {
 	switch name {
 	case "antigravity":
-		return m.Antigravity, name
+		return m.antigravityBackend(), name
 	case "codex":
 		return m.Codex, name
 	case "codebuddy":
@@ -402,7 +423,7 @@ func (m *MultiBackend) Providers() []ProviderEntry {
 			})
 		}
 	}
-	add("antigravity", m.Antigravity, false)
+	add("antigravity", m.antigravityBackend(), false)
 	add("codex", m.Codex, false)
 	add("codebuddy", m.CodeBuddy, false)
 	add("workbuddy", m.workBuddy(), false)
@@ -454,8 +475,8 @@ func (m *MultiBackend) customServingModel(ctx context.Context, model string) (se
 func (m *MultiBackend) Default() string {
 	// Disabled providers are skipped, never stopped at: the default must
 	// come from a provider that can actually serve requests.
-	if m.Antigravity != nil && m.providerConfigured("antigravity") {
-		return m.Antigravity.Default()
+	if ag := m.antigravityBackend(); ag != nil && m.providerConfigured("antigravity") {
+		return ag.Default()
 	}
 	if m.Codex != nil && m.providerConfigured("codex") {
 		return m.Codex.Default()
@@ -563,13 +584,14 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 			}
 			return m.Codex, normalizeModel(id), name, nil
 		case "antigravity":
-			if m.Antigravity == nil {
+			ag := m.antigravityBackend()
+			if ag == nil {
 				return nil, "", "", fmt.Errorf("antigravity provider not configured; add an account in the admin panel")
 			}
-			if !m.Antigravity.HasModel(ctx, normalizeModel(id)) {
+			if !ag.HasModel(ctx, normalizeModel(id)) {
 				return nil, "", "", fmt.Errorf("antigravity provider cannot resolve model %q", id)
 			}
-			return m.Antigravity, normalizeModel(id), name, nil
+			return ag, normalizeModel(id), name, nil
 		case "codebuddy":
 			if m.CodeBuddy == nil {
 				return nil, "", "", fmt.Errorf("codebuddy provider not configured; add an account in the admin panel")
@@ -687,8 +709,8 @@ func (m *MultiBackend) resolveNamed(ctx context.Context, model string) (backend.
 	if m.Codex != nil && m.providerConfigured("codex") && model != "" && m.Codex.HasModel(ctx, model) {
 		return m.Codex, model, "codex", nil
 	}
-	if m.Antigravity != nil && m.providerConfigured("antigravity") {
-		return m.Antigravity, model, "antigravity", nil
+	if ag := m.antigravityBackend(); ag != nil && m.providerConfigured("antigravity") {
+		return ag, model, "antigravity", nil
 	}
 	if m.Codex != nil && m.providerConfigured("codex") {
 		return m.Codex, model, "codex", nil
@@ -898,7 +920,7 @@ func (m *MultiBackend) providerLists() []providerList {
 			providers = append(providers, providerList{name: name, backend: b})
 		}
 	}
-	add("antigravity", m.Antigravity)
+	add("antigravity", m.antigravityBackend())
 	add("codex", m.Codex)
 	add("codebuddy", m.CodeBuddy)
 	add("workbuddy", m.workBuddy())
@@ -1286,7 +1308,7 @@ func (m *MultiBackend) Provider(ctx context.Context, model string) string {
 	if m.Codex != nil && m.providerConfigured("codex") && model != "" && m.Codex.HasModel(ctx, model) {
 		return "codex"
 	}
-	if m.Antigravity != nil && m.providerConfigured("antigravity") {
+	if m.antigravityBackend() != nil && m.providerConfigured("antigravity") {
 		return "antigravity"
 	}
 	if m.Codex != nil && m.providerConfigured("codex") {
@@ -1342,7 +1364,7 @@ type quotaReporter interface {
 // enabled with an empty account list.
 func (m *MultiBackend) Quota() []auth.ProviderQuota {
 	out := []auth.ProviderQuota{}
-	for _, b := range []backend.BackendAPI{m.Antigravity, m.Codex, m.CodeBuddy, m.workBuddy(), m.claudeBackend(), m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.CCode, m.OpenCode} {
+	for _, b := range []backend.BackendAPI{m.antigravityBackend(), m.Codex, m.CodeBuddy, m.workBuddy(), m.claudeBackend(), m.Qoder, m.Kiro, m.Verboo, m.NVIDIA, m.Groq, m.Cloudflare, m.CCode, m.OpenCode} {
 		if b == nil {
 			continue
 		}
