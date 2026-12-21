@@ -185,20 +185,25 @@ func main() {
 	if combosPath == "" {
 		combosPath = defaultCombosPath(*authFile)
 	}
-	multi := &multi.MultiBackend{
-		Combos:       multi.NewCombos(combosPath),
-		CustomModels: multi.NewCustomModels(filepath.Join(filepath.Dir(*authFile), "custom-models.txt")),
-		// Legacy-mode toggle store; unified mode replaces it with the
-		// seavx.db-backed store below.
-		Disabled: multi.NewFileDisabledProviders(filepath.Join(filepath.Dir(*authFile), "disabled-providers.txt")),
-	}
+	router := &multi.MultiBackend{}
 	if unified {
-		// Routing reads combos and custom models from seavx.db; the
-		// panel writes the same store, so edits apply without restart
-		// or mtime watching.
-		multi.Combos = stateStore
-		multi.CustomModels = stateStore.CustomModels()
+		// Unified mode reads and writes seavx.db only: combos, custom
+		// models, the provider toggle and the stored-accounts guard all
+		// live there, and panel edits apply without a restart. No side
+		// file is opened to build these stores.
+		router.Combos = stateStore
+		router.CustomModels = stateStore.CustomModels()
+		router.Disabled = providerStore
+		// Deleting a provider drops its accounts; the guard reads that set
+		// per request so the provider leaves routing immediately.
+		router.StoredAccounts = providerStore
+	} else {
+		// Legacy mode (-db off) keeps the side files.
+		router.Combos = multi.NewCombos(combosPath)
+		router.CustomModels = multi.NewCustomModels(filepath.Join(filepath.Dir(*authFile), "custom-models.txt"))
+		router.Disabled = multi.NewFileDisabledProviders(filepath.Join(filepath.Dir(*authFile), "disabled-providers.txt"))
 	}
+	multi := router
 	var warmup []func()
 	if len(accounts.antigravity) > 0 {
 		engine, err := antigravity.NewEngine(accountStore, *apiBase, accounts.antigravity)
@@ -377,10 +382,6 @@ func main() {
 		// In unified mode the legacy flags are read-only import sources and
 		// every new write goes to seavx.db.
 		slog.Info("unified database enabled", "db", *dbFlag)
-		multi.Disabled = providerStore
-		// Deleting a provider drops its accounts; the guard reads that set
-		// per request so the provider leaves routing immediately.
-		multi.StoredAccounts = providerStore
 		if !storeDisabled(*usageDB) && *usageDB != httpapi.DefaultUsageDBPath() {
 			slog.Warn("legacy -usage-db path is import-only; new data goes to -db", "usage_db", *usageDB, "db", *dbFlag)
 		}
